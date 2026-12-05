@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.05.11",
+  "version": "2026.12.05.16",
   "streamBaseUrl": "",
   "heroTitle": "This Week Special",
   "heroSlugs": [
@@ -1452,6 +1452,184 @@
         "Kaala Tamil Teaser",
         "Kaala Tamil Movie Teaser",
         "Kaala Tamil Movie"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "madharasapattinam-pookkal-pookkum-video-aarya-amy-jackson",
+      "title": "Madharasapattinam - Pookkal Pookkum Video | Aarya, Amy Jackson",
+      "subtitle": "Tamil",
+      "description": "Watch Pookkal Pookkum Official Full Song Video from the Movie Madharasapattinam Song Name - Pookkal Pookkum Movie - Madharasapattinam Singer - Roop Kumar Rathod, Harini, Andrea Jer...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "6m 25s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "https://i.ytimg.com/vi/nWxGhq_lBII/hqdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/nWxGhq_lBII/hqdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "Madharasapattinam Pookkal Pookkum Lyric",
+        "Madharasapattinam",
+        "Madharasapattinam Songs",
+        "Madharasapattinam Videos",
+        "Madharasapattinam Trailers"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "baana-en-nenjil-video-yuvanshankar-raja",
+      "title": "Baana - En Nenjil Video | Yuvanshankar Raja",
+      "subtitle": "SonyMusicSouthVEVO • Official Feature",
+      "description": "Watch En Nenjil Official Song Video from the Movie Baana Song Name - En Nenjil Movie - Baana Singer - Sadhana Sargam Music - Yuvanshankar Raja Lyrics - Na. Muthukumar Director - Ba...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 54s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "https://i.ytimg.com/vi/DFbkbRihe9U/maxresdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/DFbkbRihe9U/maxresdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "Baana En Nenjil Video",
+        "Baana",
+        "Bana",
+        "Baanna",
+        "Banna"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "ar-rahman-hit-songs-ennai-kaanavillaye-song-kadhal-desam-tamil-m",
+      "title": "AR Rahman Hit Songs | Ennai Kaanavillaye Song | Kadhal Desam Tamil Movie | Vineeth | Tabu | Abbas",
+      "subtitle": "API Tamil Songs • Official Feature",
+      "description": "AR Rahman Hit Songs. Ennai Kaanavillaye Song from Kadhal Desam Tamil Movie. Kadhal Desam Tamil movie ft. Vineeth, Abbas and Tabu, music by AR Rahman, direcetd by Kathir and produce...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "5m 47s",
+      "quality": "HD Stream",
+      "sizeLabel": "18.3 MB",
+      "poster": "https://i.ytimg.com/vi/AbKB9JZnFWM/hqdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/AbKB9JZnFWM/hqdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "AR Rahman Hit Songs",
+        "Ennai Kaanavillaye Song",
+        "Kadhal Desam Tamil Movie",
+        "Vineeth",
+        "Tabu"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "video-ttdt1glm4z8",
+      "title": "Video ttDT1GlM4Z8",
+      "subtitle": "LUMINA Cinema • Official Feature",
+      "description": "Video in LUMINA Cinema.",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "https://i.ytimg.com/vi/ttDT1GlM4Z8/hqdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/ttDT1GlM4Z8/hqdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "nee-yeppo-pulla",
+      "title": "Nee Yeppo Pulla",
+      "subtitle": "SonyMusicSouthVEVO • Official Feature",
+      "description": "Watch Nee Yeppo Pulla Official Song Video from the Movie Kumki Song Name - Nee Yeppo Pulla Movie - Kumki Singer - Alphons Joseph Music - D. Imman Lyrics - Yugabharathi Director - P...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "3m 52s",
+      "quality": "HD Stream",
+      "sizeLabel": "11.3 MB",
+      "poster": "https://i.ytimg.com/vi/ttDT1GlM4Z8/maxresdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/ttDT1GlM4Z8/maxresdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "Kumki Nee Yeppo Pulla Video",
+        "Kumki",
+        "Kumki Songs",
+        "Kumki Videos",
+        "Kumki Trailers"
       ],
       "chapters": [
         {
