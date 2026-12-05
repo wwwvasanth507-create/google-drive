@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.wrangler/
+
+# Environment & local secrets
+.env
+.env.local
+.dev.vars
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
