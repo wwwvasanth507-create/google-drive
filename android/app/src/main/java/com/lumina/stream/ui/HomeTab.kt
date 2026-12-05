@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +45,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.lumina.stream.R
@@ -66,6 +71,7 @@ import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
+import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 @Composable
@@ -100,7 +106,18 @@ fun HomeTab(
         else shuffledShows.filter { it.category == selectedCategory }
     }
 
-    val heroShow = shuffledShows.firstOrNull()
+    val heroList = remember(shuffledShows) {
+        shuffledShows.take(5)
+    }
+    val heroPagerState = rememberPagerState(pageCount = { heroList.size.coerceAtLeast(1) })
+
+    LaunchedEffect(heroPagerState.currentPage, heroPagerState.isScrollInProgress, heroList.size) {
+        if (heroList.size > 1 && !heroPagerState.isScrollInProgress) {
+            delay(4500L)
+            val nextPage = (heroPagerState.currentPage + 1) % heroList.size
+            heroPagerState.animateScrollToPage(nextPage)
+        }
+    }
 
     val continueShows = remember(shows, history) {
         val seenShowIds = mutableSetOf<String>()
@@ -148,7 +165,8 @@ fun HomeTab(
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "LUMINA",
-                    style = MaterialTheme.typography.titleLarge
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
             }
 
@@ -182,112 +200,134 @@ fun HomeTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 104.dp)
         ) {
-            // JioHotstar-style Full Visual Hero Poster (NO text clutter!)
-            heroShow?.let { hero ->
-                val heroPrimary = hero.primaryItem
-                val heroLiked = hero.episodes.any { likedSlugs.contains(it.slug) }
-                val heroSaved = hero.episodes.any { savedSlugs.contains(it.slug) }
-
+            // Auto-Scrolling Hero Carousel (ONLY Name above Watch + Clean Dot Indicators)
+            if (heroList.isNotEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .clickable { onPlayShow(hero) },
-                        border = BorderStroke(1.5.dp, LuminaGradients.Prism),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-                    ) {
-                        Box(
+                    HorizontalPager(
+                        state = heroPagerState,
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        pageSpacing = 12.dp
+                    ) { page ->
+                        val hero = heroList[page]
+                        val heroPrimary = hero.primaryItem
+                        val heroLiked = hero.episodes.any { likedSlugs.contains(it.slug) }
+                        val heroSaved = hero.episodes.any { savedSlugs.contains(it.slug) }
+
+                        Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(0.86f)
+                                .clip(RoundedCornerShape(26.dp))
+                                .clickable { onPlayShow(hero) },
+                            border = BorderStroke(1.5.dp, LuminaGradients.Prism),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                         ) {
-                            AsyncImage(
-                                model = hero.posterUrl,
-                                contentDescription = hero.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(130.dp)
-                                    .align(Alignment.BottomCenter)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, Color(0xEC060914))
+                                    .aspectRatio(0.86f)
+                            ) {
+                                AsyncImage(
+                                    model = hero.posterUrl,
+                                    contentDescription = hero.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(175.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, Color(0xF2060914))
+                                            )
                                         )
+                                )
+
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(16.dp)
+                                ) {
+                                    Text(
+                                        text = hero.title,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                            )
-
-                            // Minimal visual pill (Seasons / Quality)
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(14.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(LuminaGradients.Sunset)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = if (hero.isSeries) {
-                                        "${hero.seasons.size} Seasons • ${hero.episodes.size} Ep"
-                                    } else {
-                                        hero.quality
-                                    },
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        GradientActionButton(
+                                            text = "Watch",
+                                            icon = Icons.Rounded.PlayArrow,
+                                            brush = LuminaGradients.Prism,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onPlayShow(hero) }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0x55FFFFFF)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            IconButton(onClick = { onToggleLike(heroPrimary) }) {
+                                                Icon(
+                                                    imageVector = if (heroLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = "Like",
+                                                    tint = if (heroLiked) Color(0xFFFF4D79) else Color.White
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0x55FFFFFF)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            IconButton(onClick = { onToggleSave(heroPrimary) }) {
+                                                Icon(
+                                                    imageVector = if (heroSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                    contentDescription = "Save",
+                                                    tint = if (heroSaved) Color(0xFF60A5FA) else Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
+                    }
 
-                            // Big Universal Play + Like + Save actions at bottom
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                GradientActionButton(
-                                    text = "Watch",
-                                    icon = Icons.Rounded.PlayArrow,
-                                    brush = LuminaGradients.Prism,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onPlayShow(hero) }
+                    if (heroList.size > 1) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(heroList.size) { idx ->
+                                val active = heroPagerState.currentPage == idx
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 3.dp)
+                                        .height(6.dp)
+                                        .width(if (active) 20.dp else 6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (active) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        )
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x55FFFFFF)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    IconButton(onClick = { onToggleLike(heroPrimary) }) {
-                                        Icon(
-                                            imageVector = if (heroLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = "Like",
-                                            tint = if (heroLiked) Color(0xFFFF4D79) else Color.White
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x55FFFFFF)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    IconButton(onClick = { onToggleSave(heroPrimary) }) {
-                                        Icon(
-                                            imageVector = if (heroSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                            contentDescription = "Save",
-                                            tint = if (heroSaved) Color(0xFF60A5FA) else Color.White
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -321,7 +361,8 @@ fun HomeTab(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "For You",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -353,6 +394,7 @@ fun HomeTab(
                     Text(
                         text = "Continue",
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     Spacer(modifier = Modifier.height(10.dp))

@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.05.7",
+  "version": "2026.12.05.8",
   "streamBaseUrl": "",
   "items": [
     {
@@ -1375,6 +1375,42 @@
         "Enna Vilai Azhage Song",
         "Enna Vilai Azhage Video Song",
         "Enna Vilai Azhage 4K Video Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "psycho-neenga-mudiyuma-lyric-udhayanidhi-stalin-ilayaraja-mysski",
+      "title": "Psycho - Neenga Mudiyuma Lyric| Udhayanidhi Stalin | Ilayaraja | Mysskin | Aditi Rao Hydari",
+      "subtitle": "TAMIL SONGS",
+      "description": "All about yearning, all about pain! #Maestro strikes yet again with the heart-warming #NeengaMudiyuma from #Psycho. Sung by #SidSriram in #Kabilan’s words this number is sure to le...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 47s",
+      "quality": "HD Stream",
+      "sizeLabel": "12.3 MB",
+      "poster": "/posters/psycho-neenga-mudiyuma-lyric-udhayanidhi-stalin-ilayaraja-mysski.jpg",
+      "banner": "/posters/psycho-neenga-mudiyuma-lyric-udhayanidhi-stalin-ilayaraja-mysski.jpg",
+      "directUrl": "",
+      "tags": [
+        "Sony Music South",
+        "Sony Music",
+        "Latest Song",
+        "Tamil song",
+        "Tamil Latest Song"
       ],
       "chapters": [
         {

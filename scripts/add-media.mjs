@@ -351,10 +351,25 @@ async function probeR2Metadata(r2Url) {
   }
 }
 
-async function resolvePosterPath(posterInput, baseSlug, dryRun = false) {
+async function resolvePosterPath(posterInput, baseSlug, dryRun = false, externalOnly = false) {
   const clean = String(posterInput || '').trim();
   if (!clean) return '/posters/solo-leveling-poster.jpg';
   if (clean.startsWith('/posters/')) return clean;
+
+  if (clean.includes('drive.google.com')) {
+    const driveId = extractDriveId(clean);
+    if (driveId) {
+      const cdnUrl = `https://lh3.googleusercontent.com/d/${driveId}=w1000`;
+      if (externalOnly) return cdnUrl;
+    }
+  }
+
+  if (externalOnly && /^https?:\/\//i.test(clean)) {
+    const ytId = extractYouTubeId(clean);
+    return ytId && clean.includes('youtu')
+      ? `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`
+      : clean;
+  }
 
   fs.mkdirSync(POSTERS_DIR, { recursive: true });
 
@@ -592,6 +607,7 @@ async function processSeriesBatch(opts) {
     tags = [seriesTitle, category, `Season ${season}`],
     durationLabel = '24m',
     directR2 = false,
+    externalPoster = false,
     dryRun = false,
     syncAssets = true,
   } = opts;
@@ -599,9 +615,9 @@ async function processSeriesBatch(opts) {
   const catalog = loadJson(CATALOG_PATH);
   const vault = loadJson(VAULT_PATH);
 
-  const poster = await resolvePosterPath(posterRaw, `${seriesId}-poster`, dryRun);
+  const poster = await resolvePosterPath(posterRaw, `${seriesId}-poster`, dryRun, externalPoster);
   const banner = bannerRaw
-    ? await resolvePosterPath(bannerRaw, `${seriesId}-banner`, dryRun)
+    ? await resolvePosterPath(bannerRaw, `${seriesId}-banner`, dryRun, externalPoster)
     : poster;
 
   const addedSlugs = [];
@@ -752,6 +768,7 @@ async function main() {
       tags: args.tags ? String(args.tags).split(',').map((t) => t.trim()).filter(Boolean) : undefined,
       durationLabel: String(args.duration || '24m'),
       directR2: Boolean(args.direct),
+      externalPoster: Boolean(args['external-poster']),
       dryRun,
       syncAssets,
     });
@@ -794,9 +811,12 @@ async function main() {
   const poster = await resolvePosterPath(
     args.poster || autoMeta.thumbnailUrl || '',
     slug,
-    dryRun
+    dryRun,
+    Boolean(args['external-poster'])
   );
-  const banner = args.banner ? await resolvePosterPath(args.banner, `${slug}-banner`, dryRun) : poster;
+  const banner = args.banner
+    ? await resolvePosterPath(args.banner, `${slug}-banner`, dryRun, Boolean(args['external-poster']))
+    : poster;
 
   const item = {
     slug,

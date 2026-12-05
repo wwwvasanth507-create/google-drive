@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,7 +38,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
+import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.WatchHistoryEntry
+import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
@@ -44,10 +48,12 @@ import com.lumina.stream.ui.theme.LuminaGradients
 @Composable
 fun LibraryTab(
     shows: List<CatalogShow>,
+    allItems: List<MediaItem>,
     likedSlugs: Set<String>,
     savedSlugs: Set<String>,
     history: Map<String, WatchHistoryEntry>,
     onPlayShow: (CatalogShow) -> Unit,
+    onPlayQueue: (queueTitle: String, queueItems: List<MediaItem>) -> Unit,
     onToggleLike: (MediaItem) -> Unit,
     onToggleSave: (MediaItem) -> Unit
 ) {
@@ -58,6 +64,18 @@ fun LibraryTab(
     }
     val savedShows = remember(shows, savedSlugs) {
         shows.filter { show -> show.episodes.any { savedSlugs.contains(it.slug) } }
+    }
+    val likedItems = remember(allItems, likedSlugs) {
+        allItems.filter { likedSlugs.contains(it.slug) }
+    }
+    val likedSongs = remember(likedItems) {
+        likedItems.filter { RecommendationEngine.isSongItem(it) }
+    }
+    val savedItems = remember(allItems, savedSlugs) {
+        allItems.filter { savedSlugs.contains(it.slug) }
+    }
+    val savedSongs = remember(savedItems) {
+        savedItems.filter { RecommendationEngine.isSongItem(it) }
     }
     val historyShows = remember(shows, history) {
         val seen = mutableSetOf<String>()
@@ -100,7 +118,8 @@ fun LibraryTab(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "Library",
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -128,6 +147,59 @@ fun LibraryTab(
                         brush = LuminaGradients.VioletGlow,
                         onClick = { selectedTab = 2 }
                     )
+                }
+
+                // Dedicated Liked Songs & Saved Songs Continuous Play Launchers
+                if (selectedTab == 0 && (likedSongs.isNotEmpty() || likedItems.isNotEmpty())) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (likedSongs.isNotEmpty()) {
+                            GradientActionButton(
+                                text = "Liked Songs (${likedSongs.size})",
+                                icon = Icons.Rounded.MusicNote,
+                                brush = LuminaGradients.Sunset,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPlayQueue("Liked Songs", likedSongs) }
+                            )
+                        }
+                        if (likedItems.isNotEmpty() && likedItems.size != likedSongs.size) {
+                            GradientActionButton(
+                                text = "Play All (${likedItems.size})",
+                                icon = Icons.Rounded.PlayArrow,
+                                brush = LuminaGradients.Prism,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPlayQueue("Liked Library", likedItems) }
+                            )
+                        }
+                    }
+                } else if (selectedTab == 1 && (savedSongs.isNotEmpty() || savedItems.isNotEmpty())) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (savedSongs.isNotEmpty()) {
+                            GradientActionButton(
+                                text = "Saved Songs (${savedSongs.size})",
+                                icon = Icons.Rounded.MusicNote,
+                                brush = LuminaGradients.Ocean,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPlayQueue("Saved Songs", savedSongs) }
+                            )
+                        }
+                        if (savedItems.isNotEmpty() && savedItems.size != savedSongs.size) {
+                            GradientActionButton(
+                                text = "Play All (${savedItems.size})",
+                                icon = Icons.Rounded.PlayArrow,
+                                brush = LuminaGradients.Prism,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onPlayQueue("Saved Library", savedItems) }
+                            )
+                        }
+                    }
                 }
             }
         }

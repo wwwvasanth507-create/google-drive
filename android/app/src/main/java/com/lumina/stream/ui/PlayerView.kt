@@ -6,6 +6,8 @@ import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -13,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +54,9 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
@@ -101,6 +106,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import com.lumina.stream.R
 import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
@@ -122,6 +128,7 @@ fun StreamPlayerScreen(
     nextEpisode: MediaItem?,
     autoPlayNext: Boolean,
     recommendedNext: List<RecommendedItem> = emptyList(),
+    activeQueueLabel: String? = null,
     likedSlugs: Set<String>,
     savedSlugs: Set<String>,
     onToggleAutoPlayNext: () -> Unit,
@@ -132,6 +139,7 @@ fun StreamPlayerScreen(
     onToggleShowLike: (MediaItem) -> Unit = {},
     onToggleShowSave: (MediaItem) -> Unit = {},
     onMinimizeToMiniPlayer: () -> Unit,
+    onEnterPip: () -> Unit = {},
     controller: LuminaPlayerController
 ) {
     val context = LocalContext.current
@@ -144,20 +152,27 @@ fun StreamPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var captionToast by remember { mutableStateOf<String?>(null) }
     var selectedSeason by remember(item.slug) { mutableIntStateOf(item.season ?: 1) }
+    var showFullscreenUpNext by remember(item.slug, isFullscreen) { mutableStateOf(false) }
 
     var countdownSeconds by remember(item.slug, controller.isEnded) { mutableStateOf<Int?>(null) }
     var countdownCancelled by remember(item.slug) { mutableStateOf(false) }
 
-    // Trigger 5-second Auto-Play Next countdown when episode finishes
+    // Trigger brisk 3-second Auto-Play Next countdown when ANY video/song/episode ends
     LaunchedEffect(controller.isEnded, autoPlayNext, nextEpisode?.slug, countdownCancelled) {
         if (controller.isEnded && autoPlayNext && nextEpisode != null && !countdownCancelled) {
-            for (sec in 5 downTo 1) {
+            if (isFullscreen && recommendedNext.isNotEmpty()) {
+                showFullscreenUpNext = true
+            }
+            for (sec in 3 downTo 1) {
                 countdownSeconds = sec
                 delay(1000L)
             }
             countdownSeconds = null
             onSelectEpisode(nextEpisode)
         } else {
+            if (isFullscreen && controller.isEnded && recommendedNext.isNotEmpty()) {
+                showFullscreenUpNext = true
+            }
             countdownSeconds = null
         }
     }
@@ -223,6 +238,18 @@ fun StreamPlayerScreen(
                         }
                     )
                 }
+                .pointerInput(isFullscreen, recommendedNext.size) {
+                    if (isFullscreen && recommendedNext.isNotEmpty()) {
+                        detectVerticalDragGestures { _, dragAmount ->
+                            if (dragAmount < -18f) {
+                                showFullscreenUpNext = true
+                                controlsVisible = true
+                            } else if (dragAmount > 18f) {
+                                showFullscreenUpNext = false
+                            }
+                        }
+                    }
+                }
         ) {
             AndroidView(
                 factory = { ctx ->
@@ -275,7 +302,11 @@ fun StreamPlayerScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "NEXT EPISODE IN ${countdownSeconds}s",
+                        text = if (seriesShow?.isSeries == true) {
+                            "NEXT EPISODE IN ${countdownSeconds}s"
+                        } else {
+                            "UP NEXT IN ${countdownSeconds}s"
+                        },
                         color = Color(0xFF93C5FD),
                         style = MaterialTheme.typography.labelLarge
                     )
@@ -389,6 +420,14 @@ fun StreamPlayerScreen(
                                 },
                                 contentDescription = "Captions",
                                 tint = if (controller.captionsEnabled) Color(0xFF60A5FA) else Color.White
+                            )
+                        }
+
+                        IconButton(onClick = { onEnterPip() }) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Picture in Picture",
+                                tint = Color.White
                             )
                         }
 
@@ -529,6 +568,39 @@ fun StreamPlayerScreen(
                             )
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isFullscreen && recommendedNext.isNotEmpty()) {
+                                    Surface(
+                                        color = if (showFullscreenUpNext) Color(0xFF2563EB) else Color(0x66000000),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showFullscreenUpNext = !showFullscreenUpNext }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showFullscreenUpNext) {
+                                                    Icons.Rounded.KeyboardArrowDown
+                                                } else {
+                                                    Icons.Rounded.KeyboardArrowUp
+                                                },
+                                                contentDescription = "Up Next",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = "Up Next (${recommendedNext.size})",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Surface(
                                     color = Color(0x442563EB),
                                     shape = RoundedCornerShape(8.dp),
@@ -586,6 +658,118 @@ fun StreamPlayerScreen(
                     }
                 }
             }
+
+            // YouTube-style Fullscreen Bottom-Up Category-Locked 10 Recommendations Drawer
+            AnimatedVisibility(
+                visible = isFullscreen && showFullscreenUpNext && recommendedNext.isNotEmpty() && countdownSeconds == null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = if (controlsVisible) 66.dp else 12.dp, start = 12.dp, end = 12.dp)
+            ) {
+                Surface(
+                    color = Color(0xEC070C1B),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color(0x33FFFFFF))
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = activeQueueLabel ?: RecommendationEngine.nextHeadingForCategory(item.category),
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = { showFullscreenUpNext = false },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Hide Up Next",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            itemsIndexed(recommendedNext) { _, rec ->
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141C33)),
+                                    modifier = Modifier
+                                        .width(154.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            showFullscreenUpNext = false
+                                            onPlayShow(rec.show)
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(92.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = rec.show.posterUrl,
+                                            contentDescription = rec.show.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(Color.Transparent, Color(0xE6050814))
+                                                    )
+                                                )
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xAA2563EB))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = rec.reason,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Text(
+                                            text = rec.show.title,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -622,7 +806,8 @@ fun StreamPlayerScreen(
                 Spacer(modifier = Modifier.width(9.dp))
                 Text(
                     text = "LUMINA",
-                    style = MaterialTheme.typography.titleLarge
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
@@ -639,28 +824,57 @@ fun StreamPlayerScreen(
                 }
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable { onMinimizeToMiniPlayer() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onEnterPip() }
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Mini Player",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "Mini",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = "PiP",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "PiP",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onMinimizeToMiniPlayer() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Mini Player",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "Mini",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
         }
@@ -678,21 +892,19 @@ fun StreamPlayerScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (seriesShow?.isSeries == true) {
-                item {
-                    AssistChip(
-                        onClick = onToggleAutoPlayNext,
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.Repeat,
-                                contentDescription = null,
-                                tint = if (autoPlayNext) Color(0xFF10B981) else Color.Gray,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        },
-                        label = { Text(if (autoPlayNext) "Auto-Next: ON" else "Auto-Next: OFF") }
-                    )
-                }
+            item {
+                AssistChip(
+                    onClick = onToggleAutoPlayNext,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Repeat,
+                            contentDescription = null,
+                            tint = if (autoPlayNext) Color(0xFF10B981) else Color.Gray,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    },
+                    label = { Text(if (autoPlayNext) "Auto-Next: ON" else "Auto-Next: OFF") }
+                )
             }
             item {
                 AssistChip(
@@ -786,6 +998,7 @@ fun StreamPlayerScreen(
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
                     text = seriesShow.title,
+                    color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.titleLarge
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -853,8 +1066,24 @@ fun StreamPlayerScreen(
             Spacer(modifier = Modifier.height(18.dp))
         } else {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                if (!activeQueueLabel.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(LuminaGradients.Sunset)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = activeQueueLabel,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
                 Text(
                     text = item.title,
+                    color = MaterialTheme.colorScheme.onBackground,
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -870,6 +1099,7 @@ fun StreamPlayerScreen(
             Spacer(modifier = Modifier.height(18.dp))
             Text(
                 text = "Scenes",
+                color = MaterialTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -916,7 +1146,8 @@ fun StreamPlayerScreen(
         if (recommendedNext.isNotEmpty()) {
             Spacer(modifier = Modifier.height(20.dp))
             Text(
-                text = RecommendationEngine.nextHeadingForCategory(item.category),
+                text = activeQueueLabel?.let { "$it Queue" } ?: RecommendationEngine.nextHeadingForCategory(item.category),
+                color = MaterialTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )

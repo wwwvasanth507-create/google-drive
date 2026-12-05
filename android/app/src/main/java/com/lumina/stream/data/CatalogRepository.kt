@@ -113,6 +113,12 @@ class CatalogRepository(private val context: Context) {
 
     private fun resolveFastPosterUrl(rawPath: String): String {
         val clean = rawPath.trim()
+        if (clean.contains("drive.google.com", ignoreCase = true)) {
+            val m = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(clean)
+            if (m != null) {
+                return "https://lh3.googleusercontent.com/d/${m.groupValues[1]}=w1000"
+            }
+        }
         if (clean.startsWith("http")) return clean
         val filename = clean.substringAfterLast('/')
         if (filename.isNotBlank() && bundledPosters.contains(filename)) {

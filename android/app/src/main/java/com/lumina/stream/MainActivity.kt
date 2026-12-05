@@ -1,10 +1,21 @@
 package com.lumina.stream
 
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
+import android.view.LayoutInflater
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,15 +31,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.ui.PlayerView
 import coil.Coil
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
+import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.data.UserPreferencesStore
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
@@ -49,6 +64,40 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private var isInPipMode by mutableStateOf(false)
+    private var activeController: LuminaPlayerController? = null
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+        }
+        return builder.build()
+    }
+
+    private fun enterSystemPipIfPlaying() {
+        val ctrl = activeController ?: return
+        if (ctrl.activeItem != null && ctrl.isPlaying && !isInPipMode) {
+            runCatching { enterPictureInPictureMode(buildPipParams(autoEnter = true)) }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            enterSystemPipIfPlaying()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -87,9 +136,21 @@ class MainActivity : ComponentActivity() {
                     watchHistory = userStore.updateWatchPosition(slug, posMs)
                 }
             }
+            activeController = playerController
+
+            var activeQueueLabel by remember { mutableStateOf<String?>(null) }
+            var activeQueueItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+
+            LaunchedEffect(playerController.activeItem, playerController.isPlaying) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val canAutoPip = playerController.activeItem != null && playerController.isPlaying
+                    runCatching { setPictureInPictureParams(buildPipParams(canAutoPip)) }
+                }
+            }
 
             DisposableEffect(Unit) {
                 onDispose {
+                    activeController = null
                     playerController.release()
                 }
             }
@@ -141,7 +202,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun openAndPlayEpisode(item: MediaItem) {
+            fun openAndPlayEpisode(item: MediaItem, clearQueue: Boolean = true) {
+                if (clearQueue) {
+                    activeQueueLabel = null
+                    activeQueueItems = emptyList()
+                }
                 scope.launch {
                     isBusy = true
                     watchHistory = userStore.recordWatchStart(item)
@@ -151,7 +216,7 @@ class MainActivity : ComponentActivity() {
                     repository.resolveStandaloneStreamUrl(
                         item = item,
                         vault = catalog.vault,
-                        preferDataSaver = playerController.networkMode == NetworkMode.DATA_SAVER
+                        preferDataSaver = false
                     )
                         .onSuccess { resolvedStream ->
                             liveBanner = null
@@ -165,9 +230,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun openPlayQueue(label: String, queue: List<MediaItem>) {
+                if (queue.isEmpty()) return
+                activeQueueLabel = label
+                activeQueueItems = queue
+                openAndPlayEpisode(queue.first(), clearQueue = false)
+            }
+
             fun openShow(show: CatalogShow) {
                 if (!show.isSeries) {
-                    openAndPlayEpisode(show.primaryItem)
+                    openAndPlayEpisode(show.primaryItem, clearQueue = true)
                     return
                 }
                 // Resume most recently watched episode of this series, or start S1 Ep 1
@@ -177,7 +249,7 @@ class MainActivity : ComponentActivity() {
                     .maxByOrNull { it.lastWatchedAt }
                     ?.slug
                 val targetEp = show.episodes.find { it.slug == recentSlug } ?: show.primaryItem
-                openAndPlayEpisode(targetEp)
+                openAndPlayEpisode(targetEp, clearQueue = true)
             }
 
             fun handleToggleLike(item: MediaItem) {
@@ -196,7 +268,7 @@ class MainActivity : ComponentActivity() {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_STOP -> {
-                            if (!isChangingConfigurations) {
+                            if (!isChangingConfigurations && !isInPipMode) {
                                 playerController.pauseOnLeaveApp()
                             }
                         }
@@ -241,10 +313,33 @@ class MainActivity : ComponentActivity() {
             LuminaTheme(darkTheme = isDarkTheme) {
                 val playingItem = playerController.activeItem
 
-                if (playingItem != null && playerController.isExpanded) {
+                if (isInPipMode && playingItem != null) {
+                    val exo = playerController.getOrCreatePlayer()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                (LayoutInflater.from(ctx)
+                                    .inflate(R.layout.lumina_player_surface, null) as PlayerView).apply {
+                                    player = exo
+                                    useController = false
+                                    playerController.applyVisualEffects(this)
+                                }
+                            },
+                            update = { pv ->
+                                if (pv.player !== exo) pv.player = exo
+                                playerController.applyVisualEffects(pv)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else if (playingItem != null && playerController.isExpanded) {
                     val activeShow = shows.find { s -> s.episodes.any { it.slug == playingItem.slug } }
                     val prevEp = findAdjacentEpisode(catalog.items, playingItem, -1)
-                    val nextEp = findAdjacentEpisode(catalog.items, playingItem, 1)
+                    val seriesNextEp = findAdjacentEpisode(catalog.items, playingItem, 1)
                     val nextRecs = remember(
                         shows,
                         playingItem.slug,
@@ -252,27 +347,56 @@ class MainActivity : ComponentActivity() {
                         savedSlugs,
                         watchHistory,
                         catWeights,
-                        tagWeights
+                        tagWeights,
+                        activeQueueItems
                     ) {
-                        RecommendationEngine.recommendNextInCategory(
-                            shows = shows,
-                            activeItem = playingItem,
-                            likedSlugs = likedSlugs,
-                            savedSlugs = savedSlugs,
-                            history = watchHistory,
-                            categoryWeights = catWeights,
-                            tagWeights = tagWeights,
-                            limit = 10
-                        )
+                        if (activeQueueItems.size > 1) {
+                            val currIdx = activeQueueItems.indexOfFirst { it.slug == playingItem.slug }
+                            val ordered = if (currIdx >= 0) {
+                                activeQueueItems.drop(currIdx + 1) + activeQueueItems.take(currIdx)
+                            } else {
+                                activeQueueItems
+                            }
+                            ordered.take(10).mapNotNull { qItem ->
+                                shows.find { s -> s.episodes.any { it.slug == qItem.slug } }?.let { qShow ->
+                                    RecommendedItem(show = qShow, score = 100.0, reason = activeQueueLabel ?: "Queue")
+                                }
+                            }
+                        } else {
+                            RecommendationEngine.recommendNextInCategory(
+                                shows = shows,
+                                activeItem = playingItem,
+                                likedSlugs = likedSlugs,
+                                savedSlugs = savedSlugs,
+                                history = watchHistory,
+                                categoryWeights = catWeights,
+                                tagWeights = tagWeights,
+                                limit = 10
+                            )
+                        }
+                    }
+
+                    val autoNextItem = remember(playingItem.slug, activeQueueItems, seriesNextEp, nextRecs) {
+                        if (activeQueueItems.isNotEmpty()) {
+                            val idx = activeQueueItems.indexOfFirst { it.slug == playingItem.slug }
+                            if (idx >= 0 && activeQueueItems.size > 1) {
+                                activeQueueItems[(idx + 1) % activeQueueItems.size]
+                            } else {
+                                null
+                            }
+                        } else {
+                            seriesNextEp ?: nextRecs.firstOrNull()?.show?.primaryItem
+                        }
                     }
 
                     StreamPlayerScreen(
                         item = playingItem,
                         seriesShow = activeShow,
                         prevEpisode = prevEp,
-                        nextEpisode = nextEp,
+                        nextEpisode = autoNextItem,
                         autoPlayNext = autoPlayNext,
                         recommendedNext = nextRecs,
+                        activeQueueLabel = activeQueueLabel,
                         likedSlugs = likedSlugs,
                         savedSlugs = savedSlugs,
                         onToggleAutoPlayNext = {
@@ -280,13 +404,29 @@ class MainActivity : ComponentActivity() {
                             autoPlayNext = next
                             userStore.setAutoPlayNextEnabled(next)
                         },
-                        onSelectEpisode = { ep -> openAndPlayEpisode(ep) },
-                        onPlayShow = { openShow(it) },
+                        onSelectEpisode = { ep ->
+                            openAndPlayEpisode(ep, clearQueue = activeQueueItems.isEmpty())
+                        },
+                        onPlayShow = { chosenShow ->
+                            if (activeQueueItems.isNotEmpty()) {
+                                val matchingEp = activeQueueItems.find { q ->
+                                    chosenShow.episodes.any { it.slug == q.slug }
+                                }
+                                if (matchingEp != null) {
+                                    openAndPlayEpisode(matchingEp, clearQueue = false)
+                                } else {
+                                    openShow(chosenShow)
+                                }
+                            } else {
+                                openShow(chosenShow)
+                            }
+                        },
                         onToggleLike = { handleToggleLike(playingItem) },
                         onToggleSave = { handleToggleSave(playingItem) },
                         onToggleShowLike = { handleToggleLike(it) },
                         onToggleShowSave = { handleToggleSave(it) },
                         onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() },
+                        onEnterPip = { enterSystemPipIfPlaying() },
                         controller = playerController
                     )
                 } else {
@@ -331,10 +471,12 @@ class MainActivity : ComponentActivity() {
                             )
                             2 -> LibraryTab(
                                 shows = shows,
+                                allItems = catalog.items,
                                 likedSlugs = likedSlugs,
                                 savedSlugs = savedSlugs,
                                 history = watchHistory,
                                 onPlayShow = { openShow(it) },
+                                onPlayQueue = { title, list -> openPlayQueue(title, list) },
                                 onToggleLike = { handleToggleLike(it) },
                                 onToggleSave = { handleToggleSave(it) }
                             )
@@ -377,11 +519,20 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
                         ) {
-                            if (playingItem != null && !playerController.isExpanded) {
+                            AnimatedVisibility(
+                                visible = playingItem != null && !playerController.isExpanded,
+                                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                            ) {
                                 MiniPlayerBar(
                                     controller = playerController,
                                     onExpand = { playerController.expandFromMiniPlayer() },
-                                    onClose = { playerController.closePlayer() }
+                                    onEnterPip = { enterSystemPipIfPlaying() },
+                                    onClose = {
+                                        activeQueueLabel = null
+                                        activeQueueItems = emptyList()
+                                        playerController.closePlayer()
+                                    }
                                 )
                             }
                             FloatingNavDock(

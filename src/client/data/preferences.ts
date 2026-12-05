@@ -74,6 +74,7 @@ export function recordPlaySignal(item: MediaItem, weight = 1): TasteProfile {
 export function categoryBucket(category: string): string {
   const c = (category || '').trim().toLowerCase();
   if (c.includes('music') || c.includes('song')) return 'songs';
+  if (c.includes('comedy') || c.includes('funny')) return 'comedy';
   if (c.includes('anime')) return 'anime';
   if (c.includes('kid') || c.includes('cartoon')) return 'kids';
   if (c.includes('movie') || c.includes('film')) return 'movies';
@@ -84,6 +85,8 @@ export function nextHeadingForCategory(category: string): string {
   switch (categoryBucket(category)) {
     case 'songs':
       return 'Recommended Next Songs';
+    case 'comedy':
+      return 'Recommended Next Comedy';
     case 'movies':
       return 'Recommended Next Movies';
     case 'anime':

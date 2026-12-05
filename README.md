@@ -30,7 +30,7 @@ Run this on your Windows PC whenever you want to add new YouTube / Google Drive 
 npm run studio
 ```
 
-It opens **`http://127.0.0.1:4177`** locally (never deployed to your live website), lets you paste any link(s), extracts title, duration, size, tags & HD thumbnail automatically, shows **exact copy-paste snippets with where to paste them** (`public/data/catalog.json`, `src/worker/vault.json`, `public/posters/`), OR saves directly with one click.
+It opens **`http://127.0.0.1:4177`** locally (never deployed to your live website), lets you paste any link(s) + external R2 / Google Drive thumbnail URL, extracts title, duration, size, tags & thumbnail automatically without bloating your GitHub repo (`External URL` mode is default), shows **exact copy-paste snippets with where to paste them** (`public/data/catalog.json`, `src/worker/vault.json`), OR saves directly with one click.
 
 ### Fast Terminal Wizard (`npm run add-media`)
 

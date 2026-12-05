@@ -180,6 +180,10 @@ export function App() {
     () => nextHeadingForCategory(activeItem.category),
     [activeItem.category]
   );
+  const effectiveNextItem = useMemo(
+    () => nextEpisode || recommendedNext[0]?.show.primaryItem || null,
+    [nextEpisode, recommendedNext]
+  );
 
   const handlePlayShow = useCallback(
     (show: CatalogShow) => {
@@ -213,7 +217,7 @@ export function App() {
     activeItem,
     activeShow,
     prevEpisode,
-    nextEpisode,
+    nextEpisode: effectiveNextItem,
     autoPlayNext,
     activeCategory,
     searchQuery,

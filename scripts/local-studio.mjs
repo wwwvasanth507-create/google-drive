@@ -233,10 +233,21 @@ async function probeR2Meta(r2Url) {
   }
 }
 
+function normalizeExternalPosterUrl(rawInput) {
+  const clean = String(rawInput || '').trim();
+  if (!clean) return '';
+  if (clean.includes('drive.google.com')) {
+    const driveId = extractDriveId(clean);
+    if (driveId) return `https://lh3.googleusercontent.com/d/${driveId}=w1000`;
+  }
+  return clean;
+}
+
 async function buildPayload(body) {
   const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
   const nextVersion = bumpCatalogVersion(catalog.version);
   const mode = body.mode === 'series' ? 'series' : 'single';
+  const externalPosterOnly = body.posterStorage !== 'repo';
   const links = String(body.links || '')
     .split(/[\n,]+/)
     .map((s) => s.trim())
@@ -245,7 +256,7 @@ async function buildPayload(body) {
 
   const category = String(body.category || (mode === 'series' ? 'Anime Series' : 'Movies'));
   const year = String(body.year || new Date().getFullYear());
-  const customPoster = String(body.poster || '').trim();
+  const customPoster = normalizeExternalPosterUrl(body.poster || '');
   const customTitle = String(body.title || '').trim();
   const customSubtitle = String(body.subtitle || '').trim();
 
@@ -260,7 +271,7 @@ async function buildPayload(body) {
     let meta = {};
     if (kind === 'youtube') {
       meta = await fetchYouTubeMeta(extractYouTubeId(link));
-      previewThumbUrl = meta.thumbnailUrl;
+      previewThumbUrl = customPoster || meta.thumbnailUrl;
     } else if (kind === 'drive') {
       meta = await probeDriveMeta(extractDriveId(link));
       previewThumbUrl = customPoster;
@@ -276,7 +287,11 @@ async function buildPayload(body) {
     const title = customTitle || meta.title || 'New Title';
     const slug = slugify(body.slug || title);
     suggestedPosterFile = `${slug}.jpg`;
-    const posterPath = customPoster.startsWith('/posters/') ? customPoster : `/posters/${suggestedPosterFile}`;
+    const posterPath = customPoster.startsWith('/posters/')
+      ? customPoster
+      : externalPosterOnly && previewThumbUrl
+      ? previewThumbUrl
+      : `/posters/${suggestedPosterFile}`;
 
     items.push({
       slug,
@@ -314,7 +329,6 @@ async function buildPayload(body) {
     const season = Math.max(1, Number(body.season || 1));
     const startEp = Math.max(1, Number(body.startEp || 1));
     suggestedPosterFile = `${seriesId}-poster.jpg`;
-    const posterPath = customPoster.startsWith('/posters/') ? customPoster : `/posters/${suggestedPosterFile}`;
     previewThumbUrl = customPoster;
 
     for (let i = 0; i < links.length; i++) {
@@ -332,6 +346,11 @@ async function buildPayload(body) {
           ? await probeR2Meta(link)
           : { mimeType: link.endsWith('.mkv') ? 'video/x-matroska' : 'video/mp4', ext: link.endsWith('.mkv') ? 'mkv' : 'mp4', sizeLabel: 'R2 Stream', quality: 'HD Stream' };
       if (!previewThumbUrl && meta.thumbnailUrl) previewThumbUrl = meta.thumbnailUrl;
+      const resolvedSeriesPoster = customPoster.startsWith('/posters/')
+        ? customPoster
+        : externalPosterOnly && previewThumbUrl
+        ? previewThumbUrl
+        : `/posters/${suggestedPosterFile}`;
 
       items.push({
         slug,
@@ -345,8 +364,8 @@ async function buildPayload(body) {
         quality: meta.quality || 'HD Stream',
         sizeLabel: meta.sizeLabel || 'HD Stream',
         ...(meta.formatNote ? { formatNote: meta.formatNote } : {}),
-        poster: posterPath,
-        banner: posterPath,
+        poster: resolvedSeriesPoster,
+        banner: resolvedSeriesPoster,
         directUrl: Boolean(body.directR2) && kind === 'r2' ? link : '',
         tags: [seriesTitle, category, `Season ${season}`],
         chapters: [
@@ -372,6 +391,7 @@ async function buildPayload(body) {
 
   return {
     nextVersion,
+    externalPosterOnly,
     items,
     vaultEntries,
     previewThumbUrl,
@@ -387,7 +407,7 @@ async function applyToRepo(payload) {
   const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
   const vault = JSON.parse(fs.readFileSync(VAULT_PATH, 'utf8'));
 
-  if (payload.previewThumbUrl && /^https?:\/\//i.test(payload.previewThumbUrl) && payload.suggestedPosterFile) {
+  if (!payload.externalPosterOnly && payload.previewThumbUrl && /^https?:\/\//i.test(payload.previewThumbUrl) && payload.suggestedPosterFile) {
     try {
       fs.mkdirSync(POSTERS_DIR, { recursive: true });
       const res = await fetch(payload.previewThumbUrl, { signal: AbortSignal.timeout(10000) });
@@ -461,8 +481,16 @@ const STUDIO_HTML = `<!doctype html>
         <select id="category">
           <option>Music Cinema</option>
           <option>Movies</option>
+          <option>Comedy</option>
           <option>Anime Series</option>
           <option>Kids</option>
+        </select>
+      </div>
+      <div>
+        <label>Poster Storage</label>
+        <select id="posterStorage">
+          <option value="external">External URL (R2 / Google Drive / CDN — 0 repo bloat)</option>
+          <option value="repo">Save locally inside public/posters/</option>
         </select>
       </div>
       <div>
@@ -484,8 +512,8 @@ const STUDIO_HTML = `<!doctype html>
         <input id="subtitle" placeholder="e.g. Tamil Dub • Official Feature" />
       </div>
       <div>
-        <label>Poster Image URL (optional, YouTube auto-extracts)</label>
-        <input id="poster" placeholder="https://... or /posters/..." />
+        <label>Poster / Thumbnail URL (Cloudflare R2 / Google Drive share link / CDN)</label>
+        <input id="poster" placeholder="https://r2.domain.com/poster.jpg or https://drive.google.com/file/d/.../view" />
       </div>
     </div>
 
@@ -504,7 +532,7 @@ const STUDIO_HTML = `<!doctype html>
   <div id="resultWrap" class="hidden">
     <div class="card">
       <h3>Poster Thumbnail Preview</h3>
-      <div class="where"><strong>Where to save thumbnail:</strong> <code>public/posters/<span id="posterName"></span></code></div>
+      <div class="where"><strong>Poster destination:</strong> <span id="posterWhereText"></span></div>
       <img id="thumbImg" class="thumb hidden" alt="Thumbnail preview" />
     </div>
 
@@ -546,6 +574,7 @@ async function extractNow() {
   const body = {
     mode: document.getElementById('mode').value,
     category: document.getElementById('category').value,
+    posterStorage: document.getElementById('posterStorage').value,
     year: document.getElementById('year').value,
     links: document.getElementById('links').value,
     title: document.getElementById('title').value,
@@ -559,7 +588,9 @@ async function extractNow() {
   if (!res.ok) { status.textContent = 'Error: ' + data.error; return; }
   lastPayload = data;
   document.getElementById('verSpan').textContent = data.nextVersion;
-  document.getElementById('posterName').textContent = data.suggestedPosterFile;
+  document.getElementById('posterWhereText').textContent = data.externalPosterOnly
+    ? 'Hosted externally at: ' + (data.items[0]?.poster || 'URL') + ' (NOT saved in GitHub repo!)'
+    : 'Saved inside repo: public/posters/' + data.suggestedPosterFile;
   document.getElementById('catBox').textContent = data.catalogSnippet;
   document.getElementById('vaultBox').textContent = data.vaultSnippet;
   const img = document.getElementById('thumbImg');
