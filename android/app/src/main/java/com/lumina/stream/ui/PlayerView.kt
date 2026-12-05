@@ -721,7 +721,7 @@ fun StreamPlayerScreen(
                                     modifier = Modifier.padding(end = 6.dp)
                                 ) {
                                     Text(
-                                        text = controller.activeQualityLabel,
+                                        text = "${controller.activeQualityLabel} • ${controller.networkLabel}",
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
@@ -1289,7 +1289,7 @@ fun StreamPlayerScreen(
                             modifier = Modifier.size(17.dp)
                         )
                     },
-                    label = { Text("Net: ${controller.networkMode.label}") }
+                    label = { Text("${controller.networkMode.label} (${controller.networkLabel})") }
                 )
             }
             item {

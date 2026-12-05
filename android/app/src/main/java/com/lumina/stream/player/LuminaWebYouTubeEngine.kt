@@ -54,15 +54,9 @@ class LuminaWebYouTubeEngine(
     private var fallbackTriggered: Boolean = false
     private var endedReportedForLoad: Boolean = false
     private var styleConfirmedReady: Boolean = false
-    private var seekingMaskActive: Boolean = false
-    private var weakNetworkHint: Boolean = false
+    private var measuredKbpsHint: Int = 1_500
 
-    private val seekMaskTimeoutRunnable = Runnable {
-        seekingMaskActive = false
-        if (activeVideoId != null && styleConfirmedReady && receivedVideoFrame) {
-            onFirstFrameReady()
-        }
-    }
+    private val seekMaskTimeoutRunnable = Runnable { }
 
     private inner class Bridge {
         @JavascriptInterface
@@ -82,23 +76,11 @@ class LuminaWebYouTubeEngine(
             mainHandler.post {
                 if (activeVideoId == null) return@post
                 if (styleReady) styleConfirmedReady = true
-                if (!receivedVideoFrame && styleReady && videoHeight > 0 && playing && posMs > 120L) {
+                if (!receivedVideoFrame && styleReady && (videoHeight > 0 || durMs > 0L) && (playing || posMs > 0L)) {
                     receivedVideoFrame = true
                     onFirstFrameReady()
                 }
-                if (seekingMaskActive && styleReady && playing && !buffering) {
-                    seekingMaskActive = false
-                    mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
-                    onFirstFrameReady()
-                }
-                onProgress(posMs.coerceAtLeast(0L), durMs.coerceAtLeast(0L), bufMs.coerceAtLeast(0L))
-                val reportEnded = ended && !endedReportedForLoad
-                if (reportEnded) endedReportedForLoad = true
-                if (!ended) endedReportedForLoad = false
-                onState(playing, buffering, reportEnded)
-                onCaptionsDetected(hasCaptions)
-
-                val resLabel = when {
+                val resolvedRes = when {
                     videoHeight >= 2160 -> "2160p 4K"
                     videoHeight >= 1440 -> "1440p QHD"
                     videoHeight >= 1080 -> "1080p HD"
@@ -109,10 +91,19 @@ class LuminaWebYouTubeEngine(
                     qualityStr == "hd1080" -> "1080p HD"
                     qualityStr == "hd720" -> "720p HD"
                     qualityStr == "large" -> "480p"
+                    qualityStr == "medium" -> "360p"
+                    qualityStr == "small" -> "240p"
+                    qualityStr == "tiny" -> "144p"
                     else -> ""
                 }
-                if (resLabel.isNotBlank()) {
-                    onQualityChanged(resLabel)
+                onProgress(posMs.coerceAtLeast(0L), durMs.coerceAtLeast(0L), bufMs.coerceAtLeast(0L))
+                val reportEnded = ended && !endedReportedForLoad
+                if (reportEnded) endedReportedForLoad = true
+                if (!ended) endedReportedForLoad = false
+                onState(playing, buffering, reportEnded)
+                onCaptionsDetected(hasCaptions)
+                if (resolvedRes.isNotBlank()) {
+                    onQualityChanged(resolvedRes)
                 }
             }
         }
@@ -241,16 +232,19 @@ class LuminaWebYouTubeEngine(
         currentCaptions = captionsEnabled
         receivedVideoFrame = false
         styleConfirmedReady = false
-        seekingMaskActive = false
         fallbackTriggered = false
         endedReportedForLoad = false
 
-        mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
-
         val wv = ensureWebView()
         wv.onResume()
+        val initialVq = when {
+            measuredKbpsHint in 1..400 -> "small"
+            measuredKbpsHint in 401..1500 -> "medium"
+            measuredKbpsHint in 1501..3500 -> "hd720"
+            else -> "hd1080"
+        }
         val url =
-            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=hd1080"
+            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=$initialVq"
         val headers = mapOf("Referer" to "https://com.lumina.stream/")
         wv.loadUrl(url, headers)
     }
@@ -271,9 +265,6 @@ class LuminaWebYouTubeEngine(
     fun seekToMs(ms: Long) {
         val sec = (ms.coerceAtLeast(0L) / 1000.0)
         endedReportedForLoad = false
-        seekingMaskActive = true
-        mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
-        mainHandler.postDelayed(seekMaskTimeoutRunnable, 950L)
         evalJs("window.__luminaSeek && window.__luminaSeek($sec);")
     }
 
@@ -294,14 +285,13 @@ class LuminaWebYouTubeEngine(
         evalJs("window.__luminaSetCaptions && window.__luminaSetCaptions($enabled);")
     }
 
-    fun setWeakNetworkHint(weak: Boolean) {
-        weakNetworkHint = weak
-        evalJs("window.__luminaSetWeakNet && window.__luminaSetWeakNet($weak);")
+    fun setThroughputKbps(kbps: Int) {
+        measuredKbpsHint = kbps
+        evalJs("window.__luminaSetThroughput && window.__luminaSetThroughput($kbps);")
     }
 
     fun stop() {
         activeVideoId = null
-        seekingMaskActive = false
         mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
         webView?.let { wv ->
             wv.stopLoading()
@@ -344,12 +334,18 @@ class LuminaWebYouTubeEngine(
     private fun buildPreloadScript(): String {
         val css = buildCssText(currentFilterCss, currentZoomFill, currentCaptions)
             .replace("'", "\\'")
+        val initialQualityVal = when {
+            measuredKbpsHint in 1..400 -> 240
+            measuredKbpsHint in 401..1500 -> 360
+            measuredKbpsHint in 1501..3500 -> 720
+            else -> 1080
+        }
         return """
             (function() {
               try {
                 var now = Date.now();
                 var q = JSON.stringify({
-                  data: JSON.stringify({ quality: 2160, previousQuality: 1080 }),
+                  data: JSON.stringify({ quality: $initialQualityVal, previousQuality: 360 }),
                   expiration: now + 2592000000,
                   creation: now
                 });
@@ -374,8 +370,10 @@ class LuminaWebYouTubeEngine(
             (function() {
               try {
                 var now = Date.now();
+                var initQ = ($measuredKbpsHint > 0 && $measuredKbpsHint <= 400) ? 240
+                          : (($measuredKbpsHint <= 1500) ? 360 : (($measuredKbpsHint <= 3500) ? 720 : 1080));
                 var qPref = JSON.stringify({
-                  data: JSON.stringify({ quality: 2160, previousQuality: 1080 }),
+                  data: JSON.stringify({ quality: initQ, previousQuality: 360 }),
                   expiration: now + 2592000000,
                   creation: now
                 });
@@ -389,14 +387,10 @@ class LuminaWebYouTubeEngine(
               window.__luminaActiveFilter = activeFilter;
               window.__luminaActiveZoom = activeZoom;
               window.__luminaActiveCaptions = activeCaptions;
-              window.__luminaWeakNet = ${weakNetworkHint};
-              window.__luminaAdaptiveTier = window.__luminaWeakNet ? 'saver' : 'hd';
+              window.__luminaThroughputKbps = $measuredKbpsHint;
 
-              window.__luminaSetWeakNet = function(weak) {
-                window.__luminaWeakNet = Boolean(weak);
-                if (window.__luminaWeakNet) {
-                  window.__luminaAdaptiveTier = 'saver';
-                }
+              window.__luminaSetThroughput = function(kbps) {
+                window.__luminaThroughputKbps = Number(kbps) || 0;
               };
 
               function buildDynamicCss() {
@@ -463,9 +457,13 @@ class LuminaWebYouTubeEngine(
               window.__luminaSeek = function(sec) {
                 ensureStyle();
                 var mp = document.getElementById('movie_player');
-                var v = document.querySelector('video');
-                if (mp && typeof mp.seekTo === 'function') mp.seekTo(sec, true);
-                if (v && isFinite(sec)) v.currentTime = sec;
+                if (mp && typeof mp.seekTo === 'function') {
+                  mp.seekTo(sec, true);
+                  if (typeof mp.playVideo === 'function') mp.playVideo();
+                } else {
+                  var v = document.querySelector('video');
+                  if (v && isFinite(sec)) v.currentTime = sec;
+                }
               };
 
               window.__luminaSetSpeed = function(rate) {
@@ -503,6 +501,7 @@ class LuminaWebYouTubeEngine(
               var captionsAppliedOnce = false;
               var stallTicks = 0;
               var smoothTicks = 0;
+              var currentTierIndex = 2; // Start safely at medium (360p/480p) so slow networks never choke at byte 0
 
               function superviseAdaptiveQuality(mp, bufferedAheadSec, isBufferingNow, isPlayingNow) {
                 if (!mp || typeof mp.getAvailableQualityLevels !== 'function') return '';
@@ -519,9 +518,18 @@ class LuminaWebYouTubeEngine(
                   return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
                 });
 
-                var navDownlink = (navigator.connection && typeof navigator.connection.downlink === 'number')
-                  ? navigator.connection.downlink : 5.0;
-                var lowBandwidth = Boolean(window.__luminaWeakNet) || (navDownlink > 0 && navDownlink < 2.2);
+                var kbps = Number(window.__luminaThroughputKbps) || 0;
+                // Compute max tier allowed by real measured TrafficStats KB/s:
+                // 0: 144p/240p (<= 450 kbps / 10-55 KB/s)
+                // 1: 240p/360p (451..1100 kbps / 55-135 KB/s)
+                // 2: 360p/480p (1101..2500 kbps / 135-310 KB/s)
+                // 3: 720p HD   (2501..5500 kbps / 310-680 KB/s)
+                // 4: 1080p/4K  (> 5500 kbps / > 680 KB/s)
+                var netCapTier = 4;
+                if (kbps > 0 && kbps <= 450) netCapTier = 0;
+                else if (kbps <= 1100) netCapTier = 1;
+                else if (kbps <= 2500) netCapTier = 2;
+                else if (kbps <= 5500) netCapTier = 3;
 
                 if (isBufferingNow) {
                   stallTicks++;
@@ -531,41 +539,56 @@ class LuminaWebYouTubeEngine(
                   smoothTicks++;
                 }
 
-                if ((lowBandwidth || stallTicks >= 8) && window.__luminaAdaptiveTier !== 'saver') {
-                  window.__luminaAdaptiveTier = 'saver';
-                  smoothTicks = 0;
-                  if (typeof mp.setPlaybackQualityRange === 'function') {
-                    mp.setPlaybackQualityRange('small', 'large');
-                  }
-                  if (typeof mp.setPlaybackQuality === 'function') {
-                    mp.setPlaybackQuality(realLevels.indexOf('large') >= 0 ? 'large' : 'medium');
-                  }
-                } else if (!lowBandwidth && smoothTicks >= 35 && bufferedAheadSec >= 8 && window.__luminaAdaptiveTier !== 'hd') {
-                  window.__luminaAdaptiveTier = 'hd';
+                var desiredTier = currentTierIndex;
+                if (netCapTier < desiredTier) {
+                  desiredTier = netCapTier;
+                }
+                if (stallTicks >= 6 && desiredTier > 0) {
+                  desiredTier = Math.max(0, desiredTier - 1);
                   stallTicks = 0;
-                  var bestUp = realLevels[0];
-                  var floorUp = realLevels.indexOf('hd720') >= 0 ? 'hd720' : bestUp;
-                  if (typeof mp.setPlaybackQualityRange === 'function') {
-                    mp.setPlaybackQualityRange(floorUp, bestUp);
-                  }
-                  if (typeof mp.setPlaybackQuality === 'function') {
-                    mp.setPlaybackQuality(realLevels.indexOf('hd1080') >= 0 ? 'hd1080' : bestUp);
-                  }
+                  smoothTicks = 0;
+                } else if (smoothTicks >= 20 && bufferedAheadSec >= 5 && desiredTier < netCapTier) {
+                  desiredTier = Math.min(netCapTier, desiredTier + 1);
+                  smoothTicks = 0;
                 }
 
                 var nowTs = Date.now();
-                var currQ = typeof mp.getPlaybackQuality === 'function' ? mp.getPlaybackQuality() : '';
-                if (nowTs - lastQualityPush > 4500) {
+                if (desiredTier !== currentTierIndex || nowTs - lastQualityPush > 4000) {
+                  currentTierIndex = desiredTier;
                   lastQualityPush = nowTs;
-                  if (window.__luminaAdaptiveTier === 'hd' && !lowBandwidth) {
-                    var best = realLevels[0];
-                    var floor = realLevels.indexOf('hd720') >= 0 ? 'hd720' : best;
-                    if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange(floor, best);
-                  } else if (window.__luminaAdaptiveTier === 'saver') {
-                    if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange('small', 'large');
+                  var pickClosest = function(prefList, fallbackVal) {
+                    for (var j = 0; j < prefList.length; j++) {
+                      if (realLevels.indexOf(prefList[j]) >= 0) return prefList[j];
+                    }
+                    return fallbackVal;
+                  };
+                  var minQ = 'tiny';
+                  var maxQ = realLevels[0];
+                  if (desiredTier === 0) {
+                    minQ = pickClosest(['tiny', 'small'], realLevels[realLevels.length - 1]);
+                    maxQ = pickClosest(['small', 'tiny', 'medium'], realLevels[realLevels.length - 1]);
+                  } else if (desiredTier === 1) {
+                    minQ = pickClosest(['small', 'tiny'], realLevels[realLevels.length - 1]);
+                    maxQ = pickClosest(['medium', 'small'], realLevels[0]);
+                  } else if (desiredTier === 2) {
+                    minQ = pickClosest(['medium', 'small'], realLevels[realLevels.length - 1]);
+                    maxQ = pickClosest(['large', 'medium'], realLevels[0]);
+                  } else if (desiredTier === 3) {
+                    minQ = pickClosest(['large', 'medium'], realLevels[realLevels.length - 1]);
+                    maxQ = pickClosest(['hd720', 'large'], realLevels[0]);
+                  } else {
+                    minQ = pickClosest(['hd720', 'large'], realLevels[0]);
+                    maxQ = realLevels[0];
+                  }
+                  if (typeof mp.setPlaybackQualityRange === 'function') {
+                    mp.setPlaybackQualityRange(minQ, maxQ);
+                  }
+                  if (typeof mp.setPlaybackQuality === 'function') {
+                    mp.setPlaybackQuality(maxQ);
                   }
                 }
-                return currQ || (window.__luminaAdaptiveTier === 'saver' ? 'medium' : realLevels[0]);
+                var currQ = typeof mp.getPlaybackQuality === 'function' ? mp.getPlaybackQuality() : '';
+                return currQ || realLevels[0];
               }
 
               if (window.__luminaTickTimer) {

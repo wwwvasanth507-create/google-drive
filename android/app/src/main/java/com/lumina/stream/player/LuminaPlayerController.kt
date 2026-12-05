@@ -8,8 +8,10 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -29,8 +31,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lumina.stream.data.CatalogRepository
@@ -108,6 +111,10 @@ class LuminaPlayerController(
     private var topQualityLocked: Boolean = false
     private var pendingFallbackStream: ResolvedStream? = null
     private var isWeakNetwork: Boolean = false
+    private var measuredThroughputKbps: Int = 1_600
+    private var lastTrafficSampleBytes: Long = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+    private var lastTrafficSampleAtMs: Long = System.currentTimeMillis()
+    private var pendingSeekGuardUntilMs: Long = 0L
     private var transientRetryCount: Int = 0
     private var bufferingSinceMs: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -143,7 +150,8 @@ class LuminaPlayerController(
             mainHandler.post {
                 networkLabel = "Offline"
                 isWeakNetwork = true
-                webEngine?.setWeakNetworkHint(true)
+                measuredThroughputKbps = 0
+                webEngine?.setThroughputKbps(0)
             }
         }
     }
@@ -155,21 +163,27 @@ class LuminaPlayerController(
         refreshNetworkStatus()
     }
 
+    private val extractorsFactory = DefaultExtractorsFactory()
+        .setConstantBitrateSeekingEnabled(true)
+
     private val streamDataSourceFactory = LuminaStreamDataSource.Factory(
         client = LuminaNetwork.getClient(),
-        userAgentProvider = { activeUserAgent }
+        userAgentProvider = { activeUserAgent },
+        measuredKbpsProvider = { measuredThroughputKbps }
     )
+
+    private val mediaSourceFactory = DefaultMediaSourceFactory(streamDataSourceFactory, extractorsFactory)
 
     fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
 
-        // Deep adaptive buffer: 400ms instant start, up to 3 minutes buffered ahead for spotty/weak mobile networks
+        // Instant start (250ms first frame, 600ms rebuffer) + 3-minute adaptive buffer ahead
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                45_000,  // minBufferMs
-                180_000, // maxBufferMs (3 minutes ahead buffer!)
-                400,     // bufferForPlaybackMs (fast start)
-                1_500    // bufferForPlaybackAfterRebufferMs
+                30_000,  // minBufferMs
+                180_000, // maxBufferMs
+                250,     // bufferForPlaybackMs (ultra-fast first frame)
+                600      // bufferForPlaybackAfterRebufferMs (snappy seek resume)
             )
             .setBackBuffer(30_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -177,7 +191,7 @@ class LuminaPlayerController(
 
         return ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(streamDataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .also { exo ->
                 exo.addListener(object : Player.Listener {
@@ -276,7 +290,10 @@ class LuminaPlayerController(
         return LuminaWebYouTubeEngine(
             context = context,
             onProgress = { posMs, durMs, bufMs ->
-                currentPositionMs = posMs
+                val nowMs = System.currentTimeMillis()
+                if (nowMs >= pendingSeekGuardUntilMs || kotlin.math.abs(posMs - currentPositionMs) < 3_000L) {
+                    currentPositionMs = posMs
+                }
                 if (durMs > 0L) durationMs = durMs
                 bufferedPositionMs = bufMs
             },
@@ -364,7 +381,7 @@ class LuminaPlayerController(
             isPlaying = false
             captionsEnabled = false
             currentStreamKey = "${item.slug}:webhd:${stream.youtubeId}"
-            getOrCreateWebEngine().setWeakNetworkHint(isWeakNetwork)
+            getOrCreateWebEngine().setThroughputKbps(measuredThroughputKbps)
             getOrCreateWebEngine().loadVideo(
                 videoId = stream.youtubeId,
                 filterCss = pictureModeCssFilter(pictureMode),
@@ -384,13 +401,12 @@ class LuminaPlayerController(
 
         if (!sameSource) {
             currentStreamKey = streamKey
-            val sourceFactory = ProgressiveMediaSource.Factory(streamDataSourceFactory)
             if (!stream.audioUrl.isNullOrBlank()) {
-                val videoSource = sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl))
-                val audioSource = sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.audioUrl))
+                val videoSource = mediaSourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl))
+                val audioSource = mediaSourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.audioUrl))
                 exo.setMediaSource(MergingMediaSource(videoSource, audioSource))
             } else {
-                exo.setMediaSource(sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl)))
+                exo.setMediaSource(mediaSourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl)))
             }
             if (resumeMs > 2000L) {
                 exo.seekTo(resumeMs)
@@ -412,6 +428,7 @@ class LuminaPlayerController(
 
     fun pollProgress() {
         val slug = activeItem?.slug ?: return
+        sampleLiveThroughput()
         if (isWebHdMode) {
             if (isPlaying && currentPositionMs > 1500L) {
                 onProgressPersist(slug, currentPositionMs)
@@ -419,10 +436,14 @@ class LuminaPlayerController(
             return
         }
         val exo = player ?: return
-        currentPositionMs = exo.currentPosition.coerceAtLeast(0L)
+        val nowMs = System.currentTimeMillis()
+        val exoPos = exo.currentPosition.coerceAtLeast(0L)
+        if (nowMs >= pendingSeekGuardUntilMs || kotlin.math.abs(exoPos - currentPositionMs) < 3_000L) {
+            currentPositionMs = exoPos
+        }
         durationMs = exo.duration.coerceAtLeast(0L)
         bufferedPositionMs = exo.bufferedPosition.coerceAtLeast(0L)
-        if (isBuffering && bufferingSinceMs > 0L && (System.currentTimeMillis() - bufferingSinceMs) > 6_000L) {
+        if (isBuffering && bufferingSinceMs > 0L && (nowMs - bufferingSinceMs) > 6_000L) {
             val fallback = pendingFallbackStream
             val item = activeItem
             if (fallback != null && item != null) {
@@ -434,6 +455,42 @@ class LuminaPlayerController(
         }
         if (exo.isPlaying && currentPositionMs > 1500L) {
             onProgressPersist(slug, currentPositionMs)
+        }
+    }
+
+    private fun sampleLiveThroughput() {
+        val nowMs = System.currentTimeMillis()
+        val elapsedMs = nowMs - lastTrafficSampleAtMs
+        if (elapsedMs < 950L) return
+        val currentRx = TrafficStats.getUidRxBytes(Process.myUid())
+        if (currentRx <= 0L) return
+        val deltaBytes = (currentRx - lastTrafficSampleBytes).coerceAtLeast(0L)
+        lastTrafficSampleBytes = currentRx
+        lastTrafficSampleAtMs = nowMs
+
+        // Only update speed estimate while actively transferring (> 1 KB) or clearly buffering/playing
+        val instKbps = ((deltaBytes * 8.0) / elapsedMs.toDouble()).toInt().coerceAtLeast(0)
+        if (deltaBytes > 1024L || isBuffering) {
+            measuredThroughputKbps = if (measuredThroughputKbps <= 0) {
+                instKbps
+            } else {
+                ((measuredThroughputKbps * 0.45) + (instKbps * 0.55)).toInt()
+            }
+            val nextWeak = measuredThroughputKbps in 1..600 || networkLabel == "Offline"
+            if (nextWeak != isWeakNetwork) {
+                isWeakNetwork = nextWeak
+                player?.let { applyNetworkTrackSelection(it, networkMode, captionsEnabled) }
+            }
+            if (isWebHdMode) {
+                webEngine?.setThroughputKbps(measuredThroughputKbps)
+            }
+            val kbPerSec = (measuredThroughputKbps / 8).coerceAtLeast(0)
+            networkLabel = when {
+                networkLabel == "Offline" -> "Offline"
+                kbPerSec >= 1024 -> String.format("%.1f MB/s", kbPerSec / 1024f)
+                kbPerSec > 0 -> "$kbPerSec KB/s"
+                else -> networkLabel
+            }
         }
     }
 
@@ -450,8 +507,8 @@ class LuminaPlayerController(
         isEnded = false
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(positionMs))
         currentPositionMs = clamped
+        pendingSeekGuardUntilMs = System.currentTimeMillis() + 850L
         if (isWebHdMode) {
-            hasFirstVideoFrame = false
             isBuffering = true
             webEngine?.seekToMs(clamped)
             return
@@ -583,10 +640,16 @@ class LuminaPlayerController(
         val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
         val nextWeak = caps == null ||
             networkMode == NetworkMode.DATA_SAVER ||
-            (downKbps in 1..2200)
+            (downKbps in 1..1500)
+        if (caps == null) {
+            measuredThroughputKbps = 0
+            webEngine?.setThroughputKbps(0)
+        } else if (measuredThroughputKbps <= 0 && downKbps > 0) {
+            measuredThroughputKbps = downKbps.coerceAtMost(4_000)
+            webEngine?.setThroughputKbps(measuredThroughputKbps)
+        }
         if (nextWeak != isWeakNetwork) {
             isWeakNetwork = nextWeak
-            webEngine?.setWeakNetworkHint(nextWeak)
             player?.let { applyNetworkTrackSelection(it, networkMode, captionsEnabled) }
         }
     }

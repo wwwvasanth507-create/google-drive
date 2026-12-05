@@ -29,21 +29,25 @@ import java.util.concurrent.ConcurrentHashMap
 @UnstableApi
 class LuminaStreamDataSource(
     private val client: OkHttpClient,
-    private val userAgentProvider: () -> String
+    private val userAgentProvider: () -> String,
+    private val measuredKbpsProvider: () -> Int = { 2_000 }
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     class Factory(
         private val client: OkHttpClient,
-        private val userAgentProvider: () -> String
+        private val userAgentProvider: () -> String,
+        private val measuredKbpsProvider: () -> Int = { 2_000 }
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource {
-            return LuminaStreamDataSource(client, userAgentProvider)
+            return LuminaStreamDataSource(client, userAgentProvider, measuredKbpsProvider)
         }
     }
 
     companion object {
-        private const val YOUTUBE_CHUNK_BYTES = 4L * 1024L * 1024L
-        private const val GENERAL_CHUNK_BYTES = 8L * 1024L * 1024L
+        private const val SEEK_PROBE_CHUNK_BYTES = 512L * 1024L
+        private const val SLOW_NET_CHUNK_BYTES = 512L * 1024L
+        private const val MEDIUM_NET_CHUNK_BYTES = 1_536L * 1024L
+        private const val FAST_NET_CHUNK_BYTES = 4L * 1024L * 1024L
         private const val MAX_BYPASS_RETRIES = 5
 
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
@@ -72,6 +76,7 @@ class LuminaStreamDataSource(
     private var knownTotal: Long? = null
     private var bytesRemaining = C.LENGTH_UNSET.toLong()
     private var currentChunkRemaining = C.LENGTH_UNSET.toLong()
+    private var chunksOpenedInStream = 0
 
     override fun getUri(): Uri? = activeUri
 
@@ -83,15 +88,16 @@ class LuminaStreamDataSource(
         val uriStr = dataSpec.uri.toString()
         val host = dataSpec.uri.host.orEmpty().lowercase()
         isYouTubeCdn = host.contains("googlevideo.com")
-        // Bound range chunks across YouTube, Drive, R2, and direct CDNs to stop 429 on large seeks
+        // Bound range chunks dynamically so slow networks and rapid seeks stay ultra-snappy
         isChunkedStream = true
+        chunksOpenedInStream = 0
         currentPos = dataSpec.position
 
         val queryClen = dataSpec.uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
         val cachedTotal = knownTotalSizes[uriStr]?.takeIf { it > 0L }
         knownTotal = queryClen ?: cachedTotal
 
-        if (knownTotal == null && currentPos > 0L) {
+        if (isYouTubeCdn && knownTotal == null && currentPos > 0L) {
             probeTotalSize(dataSpec)
         }
 
@@ -280,13 +286,24 @@ class LuminaStreamDataSource(
         }
         val bodyLength = body.contentLength().takeIf { it >= 0L }
         currentChunkRemaining = parsedSpanLength ?: bodyLength ?: C.LENGTH_UNSET.toLong()
+        chunksOpenedInStream++
         currentResponse = response
         currentStream = body.byteStream()
         return true
     }
 
     private fun buildRangeHeader(startOffset: Long, known: Long?): String {
-        val chunkLimit = if (isYouTubeCdn) YOUTUBE_CHUNK_BYTES else GENERAL_CHUNK_BYTES
+        val measuredKbps = measuredKbpsProvider()
+        val adaptiveSpan = when {
+            chunksOpenedInStream == 0 -> {
+                // First burst after open/seek stays small (256-512 KB) so container seeks complete fast even at 10-50 KB/s
+                if (measuredKbps in 1..400) 256L * 1024L else SEEK_PROBE_CHUNK_BYTES
+            }
+            measuredKbps in 1..600 -> SLOW_NET_CHUNK_BYTES
+            measuredKbps in 601..2500 -> MEDIUM_NET_CHUNK_BYTES
+            else -> FAST_NET_CHUNK_BYTES
+        }
+        val chunkLimit = if (isYouTubeCdn) minOf(adaptiveSpan, FAST_NET_CHUNK_BYTES) else adaptiveSpan
         val maxChunkSpan = if (bytesRemaining != C.LENGTH_UNSET.toLong() && bytesRemaining > 0L) {
             minOf(bytesRemaining, chunkLimit)
         } else {
