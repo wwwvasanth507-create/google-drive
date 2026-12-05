@@ -14,6 +14,31 @@ export interface MediaEnv {
 }
 
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
+const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
+let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> } | null = null;
+
+async function resolveVaultSource(slug: string): Promise<VaultMediaSource | undefined> {
+  if (MEDIA_VAULT[slug]) {
+    return MEDIA_VAULT[slug];
+  }
+  const now = Date.now();
+  if (liveVaultCache && now < liveVaultCache.expiresAt) {
+    return liveVaultCache.data[slug];
+  }
+  try {
+    const res = await fetch(`${REPO_RAW_BASE}/src/worker/vault.json?t=${Math.floor(now / 30000)}`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) {
+      const parsed = (await res.json()) as Record<string, VaultMediaSource>;
+      liveVaultCache = { expiresAt: now + 30000, data: parsed };
+      return parsed[slug];
+    }
+  } catch {
+    // Fallback cleanly if GitHub raw is temporarily unreachable
+  }
+  return liveVaultCache?.data[slug];
+}
 
 // 4 MB blocks start rapidly on slow mobile networks and stay safe for large 1.6GB+ movies
 const BLOCK_SIZE = 4 * 1024 * 1024;
@@ -495,7 +520,7 @@ async function handleMediaStream(
   slug: string,
   env?: MediaEnv
 ): Promise<Response> {
-  const source = MEDIA_VAULT[slug];
+  const source = await resolveVaultSource(slug);
   if (!source) {
     return jsonError('Media not found', 404);
   }
