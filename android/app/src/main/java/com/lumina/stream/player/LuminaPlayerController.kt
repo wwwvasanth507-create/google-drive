@@ -370,6 +370,8 @@ class LuminaPlayerController(
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(positionMs))
         currentPositionMs = clamped
         if (isWebHdMode) {
+            hasFirstVideoFrame = false
+            isBuffering = true
             webEngine?.seekToMs(clamped)
             return
         }
