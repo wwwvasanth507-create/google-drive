@@ -18,6 +18,15 @@ class UserPreferencesStore(context: Context) {
         private const val KEY_HISTORY_JSON = "watch_history_json"
         private const val KEY_TAG_WEIGHTS_JSON = "tag_weights_json"
         private const val KEY_CAT_WEIGHTS_JSON = "cat_weights_json"
+        private const val KEY_PERSONA_SEED = "user_persona_seed"
+    }
+
+    fun getOrCreatePersonaSeed(): Long {
+        val existing = prefs.getLong(KEY_PERSONA_SEED, 0L)
+        if (existing != 0L) return existing
+        val generated = kotlin.random.Random.nextLong(100_000L, Long.MAX_VALUE)
+        prefs.edit().putLong(KEY_PERSONA_SEED, generated).apply()
+        return generated
     }
 
     fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, false)

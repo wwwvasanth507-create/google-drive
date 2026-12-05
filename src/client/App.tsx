@@ -119,8 +119,17 @@ export function App() {
 
   const shows = useMemo(() => {
     const grouped = groupItemsIntoShows(items);
-    return shuffleWithSeed(grouped, shuffleSeed);
-  }, [items, shuffleSeed]);
+    const shuffled = shuffleWithSeed(grouped, shuffleSeed);
+    return [...shuffled].sort((a, b) => {
+      const aScore =
+        (taste.categoryWeights[a.category] || 0) * 1.4 +
+        (a.primaryItem.tags || []).reduce((acc, t) => acc + (taste.tagWeights[t] || 0), 0);
+      const bScore =
+        (taste.categoryWeights[b.category] || 0) * 1.4 +
+        (b.primaryItem.tags || []).reduce((acc, t) => acc + (taste.tagWeights[t] || 0), 0);
+      return bScore - aScore;
+    });
+  }, [items, shuffleSeed, taste]);
 
   const filteredShows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -203,7 +212,12 @@ export function App() {
       if (target) {
         setTaste(recordPlaySignal(target));
       }
-      setPlayedSlugs((prev) => (prev.includes(slug) ? prev : [...prev, slug]));
+      setPlayedSlugs((prev) => {
+        if (mode === 'next' && prev.includes(slug)) {
+          return [slug];
+        }
+        return prev.includes(slug) ? prev : [...prev, slug];
+      });
       if (mode === 'prev') {
         if (stackIndex > 0 && playbackStack[stackIndex - 1] === slug) {
           setStackIndex((i) => i - 1);
@@ -229,10 +243,20 @@ export function App() {
     [items, playbackStack, stackIndex]
   );
 
-  const recommendedNext = useMemo<UpNextRecommendation[]>(
+  const unplayedRecommendedNext = useMemo<UpNextRecommendation[]>(
     () => getRecommendedUpNext(shows, activeItem, taste, 10, playedSet),
     [shows, activeItem, taste, playedSet]
   );
+  const recommendedNext = useMemo<UpNextRecommendation[]>(() => {
+    if (unplayedRecommendedNext.length > 0) return unplayedRecommendedNext;
+    const bucket = activeItem.category;
+    const pool = shows.filter(
+      (s) => s.category === bucket && s.episodes.some((e) => e.slug !== activeItem.slug)
+    );
+    return shuffleWithSeed(pool, shuffleSeed + playedSlugs.length)
+      .slice(0, 10)
+      .map((show) => ({ show, reason: 'Reshuffled' }));
+  }, [unplayedRecommendedNext, shows, activeItem.category, activeItem.slug, shuffleSeed, playedSlugs.length]);
   const upNextTitle = useMemo(
     () => nextHeadingForCategory(activeItem.category),
     [activeItem.category]

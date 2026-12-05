@@ -94,6 +94,8 @@ class LuminaPlayerController(
         private set
     var isWebHdMode by mutableStateOf(false)
         private set
+    var hasFirstVideoFrame by mutableStateOf(false)
+        private set
 
     private var player: ExoPlayer? = null
     private var webEngine: LuminaWebYouTubeEngine? = null
@@ -137,6 +139,7 @@ class LuminaPlayerController(
                         if (playbackState == Player.STATE_READY) {
                             errorMessage = null
                             isEnded = false
+                            hasFirstVideoFrame = true
                             durationMs = exo.duration.coerceAtLeast(0L)
                             applySoundBoost(exo.audioSessionId, soundBoostLevel)
                         }
@@ -152,6 +155,7 @@ class LuminaPlayerController(
 
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (videoSize.height > 0) {
+                            hasFirstVideoFrame = true
                             activeQualityLabel = "${videoSize.height}p"
                         }
                     }
@@ -215,6 +219,9 @@ class LuminaPlayerController(
                 if (ended) isEnded = true
                 if (playing) errorMessage = null
             },
+            onFirstFrameReady = {
+                hasFirstVideoFrame = true
+            },
             onQualityChanged = { label ->
                 if (label.isNotBlank()) activeQualityLabel = label
             },
@@ -250,6 +257,8 @@ class LuminaPlayerController(
         isExpanded = true
         isEnded = false
         errorMessage = null
+        hasFirstVideoFrame = false
+        captionsEnabled = false
         currentPositionMs = 0L
         durationMs = 0L
         bufferedPositionMs = 0L
@@ -283,13 +292,14 @@ class LuminaPlayerController(
             isWebHdMode = true
             isBuffering = true
             isPlaying = false
+            captionsEnabled = false
             currentStreamKey = "${item.slug}:webhd:${stream.youtubeId}"
             getOrCreateWebEngine().loadVideo(
                 videoId = stream.youtubeId,
                 filterCss = pictureModeCssFilter(pictureMode),
                 zoomFill = zoomFill,
                 speed = playbackSpeed,
-                captionsEnabled = captionsEnabled
+                captionsEnabled = false
             )
             return
         }
@@ -420,6 +430,7 @@ class LuminaPlayerController(
         }
         webEngine?.stop()
         isWebHdMode = false
+        hasFirstVideoFrame = false
         activeItem = null
         currentStreamKey = null
         isExpanded = false
@@ -547,6 +558,7 @@ class LuminaPlayerController(
         val builder = exo.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
+            .setSelectUndeterminedTextLanguage(false)
 
         if (mode == NetworkMode.DATA_SAVER && !topQualityLocked) {
             builder.setForceHighestSupportedBitrate(false)

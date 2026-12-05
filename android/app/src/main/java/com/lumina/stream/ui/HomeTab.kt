@@ -64,6 +64,7 @@ import coil.compose.AsyncImage
 import com.lumina.stream.R
 import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
+import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.data.WatchHistoryEntry
 import com.lumina.stream.ui.components.CreativeIconBadge
@@ -72,7 +73,6 @@ import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.delay
-import kotlin.random.Random
 
 @Composable
 fun HomeTab(
@@ -83,7 +83,6 @@ fun HomeTab(
     likedSlugs: Set<String>,
     savedSlugs: Set<String>,
     history: Map<String, WatchHistoryEntry>,
-    shuffleSeed: Long,
     isBusy: Boolean,
     isDarkTheme: Boolean,
     onReshuffle: () -> Unit,
@@ -95,24 +94,38 @@ fun HomeTab(
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
 
-    val shuffledShows = remember(shows, shuffleSeed) {
-        shows.shuffled(Random(shuffleSeed))
+    // Exclude Music from Home screen (Music lives in the dedicated Music tab)
+    val homeVideoShows = remember(shows) {
+        shows.filterNot { RecommendationEngine.isSongItem(it.primaryItem) }
     }
 
-    val categories = remember(shows) {
-        listOf("All") + shows.map { it.category }.distinct()
+    val homeRecommendations = remember(recommendations) {
+        recommendations.filterNot { RecommendationEngine.isSongItem(it.show.primaryItem) }
     }
 
-    val filteredShows = remember(shuffledShows, selectedCategory) {
-        if (selectedCategory == "All") shuffledShows
-        else shuffledShows.filter { it.category == selectedCategory }
+    // Per-user personalized ordering on Home (never identical raw JSON order across users)
+    val personalizedHomeShows = remember(homeVideoShows, homeRecommendations) {
+        if (homeRecommendations.isNotEmpty()) {
+            homeRecommendations.map { it.show }
+        } else {
+            homeVideoShows
+        }
     }
 
-    val heroList = remember(shows, heroSlugs) {
+    val categories = remember(homeVideoShows) {
+        listOf("All") + homeVideoShows.map { it.category }.distinct()
+    }
+
+    val filteredShows = remember(personalizedHomeShows, selectedCategory) {
+        if (selectedCategory == "All") personalizedHomeShows
+        else personalizedHomeShows.filter { it.category == selectedCategory }
+    }
+
+    val heroList = remember(homeVideoShows, heroSlugs) {
         if (heroSlugs.isNotEmpty()) {
             val matched = mutableListOf<CatalogShow>()
             heroSlugs.forEach { target ->
-                val found = shows.find { show ->
+                val found = homeVideoShows.find { show ->
                     show.id.equals(target, ignoreCase = true) ||
                         show.episodes.any { it.slug.equals(target, ignoreCase = true) }
                 }
@@ -120,10 +133,10 @@ fun HomeTab(
                     matched.add(found)
                 }
             }
-            if (matched.isNotEmpty()) matched else shows.take(3)
+            if (matched.isNotEmpty()) matched else homeVideoShows.take(3)
         } else {
-            val featured = shows.filter { it.primaryItem.featured }
-            if (featured.isNotEmpty()) featured else shows.take(3)
+            val featured = homeVideoShows.filter { it.primaryItem.featured }
+            if (featured.isNotEmpty()) featured else homeVideoShows.take(3)
         }
     }
     val heroPagerState = rememberPagerState(pageCount = { heroList.size.coerceAtLeast(1) })
@@ -136,13 +149,13 @@ fun HomeTab(
         }
     }
 
-    val continueShows = remember(shows, history) {
+    val continueShows = remember(homeVideoShows, history) {
         val seenShowIds = mutableSetOf<String>()
         history.values
             .filter { it.watchCount > 0 || it.positionMs > 0L }
             .sortedByDescending { it.lastWatchedAt }
             .mapNotNull { h ->
-                shows.find { show -> show.episodes.any { it.slug == h.slug } }?.takeIf {
+                homeVideoShows.find { show -> show.episodes.any { it.slug == h.slug } }?.takeIf {
                     seenShowIds.add(it.id)
                 }
             }
@@ -380,7 +393,7 @@ fun HomeTab(
             }
 
             // Picked For You (Pure Visual Posters Rail — No Cluttered Titles Below)
-            if (recommendations.isNotEmpty()) {
+            if (homeRecommendations.isNotEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(20.dp))
                     Row(
@@ -415,7 +428,7 @@ fun HomeTab(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        itemsIndexed(recommendations, key = { _, r -> "rec_${r.show.id}" }) { idx, rec ->
+                        itemsIndexed(homeRecommendations, key = { _, r -> "rec_${r.show.id}" }) { idx, rec ->
                             HotstarPosterCard(
                                 show = rec.show,
                                 isLiked = rec.show.episodes.any { likedSlugs.contains(it.slug) },

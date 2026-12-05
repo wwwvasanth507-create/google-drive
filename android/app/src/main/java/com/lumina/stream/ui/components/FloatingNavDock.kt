@@ -51,7 +51,7 @@ private data class DockTabSpec(
 private val DOCK_TABS = listOf(
     DockTabSpec(0, "Home", LuminaGradients.Prism),
     DockTabSpec(1, "Search", LuminaGradients.Ocean),
-    DockTabSpec(2, "Library", LuminaGradients.Sunset),
+    DockTabSpec(2, "Music", LuminaGradients.Sunset),
     DockTabSpec(3, "Profile", LuminaGradients.VioletGlow)
 )
 
@@ -194,35 +194,27 @@ private fun CreativeDockIcon(
                     center = Offset(w * 0.44f, h * 0.44f)
                 )
             }
-            // Library: Layered stacked vault cards + bookmark notch
+            // Music: Clean eighth/beamed note icon
             2 -> {
-                drawRoundRect(
+                drawCircle(
                     color = strokeColor,
-                    topLeft = Offset(w * 0.24f, h * 0.14f),
-                    size = Size(w * 0.60f, h * 0.60f),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    radius = w * 0.14f,
+                    center = Offset(w * 0.30f, h * 0.74f),
                     style = stroke
                 )
-                val backLayer = Path().apply {
-                    moveTo(w * 0.14f, h * 0.34f)
-                    lineTo(w * 0.14f, h * 0.86f)
-                    lineTo(w * 0.68f, h * 0.86f)
+                drawCircle(
+                    color = strokeColor,
+                    radius = w * 0.14f,
+                    center = Offset(w * 0.74f, h * 0.66f),
+                    style = stroke
+                )
+                val stemAndBeam = Path().apply {
+                    moveTo(w * 0.44f, h * 0.72f)
+                    lineTo(w * 0.44f, h * 0.24f)
+                    lineTo(w * 0.88f, h * 0.16f)
+                    lineTo(w * 0.88f, h * 0.64f)
                 }
-                drawPath(backLayer, color = strokeColor, style = stroke)
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(w * 0.40f, h * 0.38f),
-                    end = Offset(w * 0.68f, h * 0.38f),
-                    strokeWidth = 1.7.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(w * 0.40f, h * 0.54f),
-                    end = Offset(w * 0.60f, h * 0.54f),
-                    strokeWidth = 1.7.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+                drawPath(stemAndBeam, color = strokeColor, style = stroke)
             }
             // Profile: Minimalist halo + head + shoulders arc
             else -> {

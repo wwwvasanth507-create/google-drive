@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -18,15 +19,26 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 
 /**
+ * Intercepts all touch events at the ViewGroup boundary so WebView never steals
+ * taps, double-taps, or vertical swipe gestures from Compose VideoViewport.
+ */
+class NonInteractiveVideoHost(context: Context) : FrameLayout(context) {
+    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+}
+
+/**
  * On-device Chromium SABR/MSE HD Engine for YouTube videos.
- * Automatically activates when direct adaptive URLs are gated by HTTP 403/PoToken,
- * locking the embedded YouTube player to top available HD/1080p/1440p/4K tiers
- * with seamless re-parenting across Portrait, Fullscreen, MiniPlayer, and PiP.
+ * Locks the embedded player to top available 720p/1080p/1440p/4K tiers,
+ * strips all YouTube UI/branding/share/more-videos overlays, keeps captions OFF
+ * unless manually toggled, and seamlessly re-parents across Portrait,
+ * Fullscreen, MiniPlayer, and System PiP.
  */
 class LuminaWebYouTubeEngine(
     private val context: Context,
     private val onProgress: (posMs: Long, durMs: Long, bufMs: Long) -> Unit,
     private val onState: (playing: Boolean, buffering: Boolean, ended: Boolean) -> Unit,
+    private val onFirstFrameReady: () -> Unit,
     private val onQualityChanged: (label: String) -> Unit,
     private val onCaptionsDetected: (available: Boolean) -> Unit,
     private val onFallbackRequested: (reason: String) -> Unit
@@ -65,9 +77,10 @@ class LuminaWebYouTubeEngine(
         ) {
             mainHandler.post {
                 if (activeVideoId == null) return@post
-                if (videoHeight > 0 || durMs > 0L) {
+                if (!receivedVideoFrame && videoHeight > 0 && (playing || posMs > 40L)) {
                     receivedVideoFrame = true
                     mainHandler.removeCallbacks(loadWatchdog)
+                    onFirstFrameReady()
                 }
                 onProgress(posMs.coerceAtLeast(0L), durMs.coerceAtLeast(0L), bufMs.coerceAtLeast(0L))
                 val reportEnded = ended && !endedReportedForLoad
@@ -117,13 +130,14 @@ class LuminaWebYouTubeEngine(
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            // Compose VideoViewport layer handles tap, double-tap seek, and swipe-up drawer
-            setOnTouchListener { _, _ -> true }
+            isClickable = false
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setOnTouchListener { _, _ -> false }
 
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
@@ -145,7 +159,7 @@ class LuminaWebYouTubeEngine(
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (url?.contains("youtube.com") == true) {
-                        view?.evaluateJavascript(buildPreloadQualityScript(), null)
+                        view?.evaluateJavascript(buildPreloadScript(), null)
                     }
                 }
 
@@ -215,9 +229,8 @@ class LuminaWebYouTubeEngine(
 
         val wv = ensureWebView()
         wv.onResume()
-        val ccFlag = if (captionsEnabled) 1 else 0
         val url =
-            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=$ccFlag&vq=hd1080"
+            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=hd1080"
         val headers = mapOf("Referer" to "https://com.lumina.stream/")
         wv.loadUrl(url, headers)
     }
@@ -282,7 +295,26 @@ class LuminaWebYouTubeEngine(
         }
     }
 
-    private fun buildPreloadQualityScript(): String {
+    private fun buildCssText(filterCss: String, zoomFill: Boolean, captionsOn: Boolean): String {
+        val fit = if (zoomFill) "cover" else "contain"
+        val captionRule = if (captionsOn) {
+            ""
+        } else {
+            ".ytp-caption-window-container,.captions-text,.caption-window{display:none!important;opacity:0!important;visibility:hidden!important;}"
+        }
+        return (
+            "html,body{margin:0!important;padding:0!important;background:#000!important;width:100%!important;height:100%!important;overflow:hidden!important;user-select:none!important;}" +
+                "#player,#movie_player,.html5-video-player,.html5-video-container{width:100vw!important;height:100vh!important;position:fixed!important;inset:0!important;background:#000!important;pointer-events:none!important;}" +
+                "#movie_player > :not(.html5-video-container)${if (captionsOn) ":not(.ytp-caption-window-container)" else ""}{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}" +
+                "video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:$fit!important;filter:$filterCss!important;pointer-events:none!important;}" +
+                ".ytp-chrome-top,.ytp-chrome-top-buttons,.ytp-chrome-bottom,.ytp-chrome-controls,.ytp-title,.ytp-title-text,.ytp-title-channel,.ytp-title-link,.ytp-share-button,.ytp-watch-later-button,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-scroll-min,.ytp-endscreen-content,.html5-endscreen,.ytp-ce-element,.ytp-ce-covering-overlay,.ytp-cards-button,.ytp-cards-teaser,.ytp-watermark,.ytp-youtube-button,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-bezel,.ytp-bezel-text-wrapper,.ytp-cued-thumbnail-overlay,.ytp-large-play-button,.ytp-spinner,.ytp-paid-content-overlay,.ytp-suggested-action,.ytp-related-videos,.iv-branding,.annotation{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;width:0!important;height:0!important;}" +
+                captionRule
+            )
+    }
+
+    private fun buildPreloadScript(): String {
+        val css = buildCssText(currentFilterCss, currentZoomFill, currentCaptions)
+            .replace("'", "\\'")
         return """
             (function() {
               try {
@@ -294,6 +326,14 @@ class LuminaWebYouTubeEngine(
                 });
                 localStorage.setItem('yt-player-quality', q);
                 sessionStorage.setItem('yt-player-quality', q);
+                localStorage.setItem('yt-player-caption-display-settings', JSON.stringify({ data: '{}', expiration: now + 2592000000, creation: now }));
+                var st = document.getElementById('lumina-hd-css');
+                if (!st) {
+                  st = document.createElement('style');
+                  st.id = 'lumina-hd-css';
+                  (document.head || document.documentElement).appendChild(st);
+                }
+                st.textContent = '$css';
               } catch (e) {}
             })();
         """.trimIndent()
@@ -301,7 +341,7 @@ class LuminaWebYouTubeEngine(
 
     private fun buildControllerScript(): String {
         val escapedFilter = currentFilterCss.replace("'", "\\'")
-        val cropMode = if (currentZoomFill) "cover" else "contain"
+        val escapedCss = buildCssText(currentFilterCss, currentZoomFill, currentCaptions).replace("'", "\\'")
         return """
             (function() {
               try {
@@ -315,29 +355,44 @@ class LuminaWebYouTubeEngine(
                 sessionStorage.setItem('yt-player-quality', qPref);
               } catch (e) {}
 
-              function ensureStyle(filterCss, zoomFill) {
+              var activeFilter = '$escapedFilter';
+              var activeZoom = $currentZoomFill;
+              var activeCaptions = $currentCaptions;
+
+              function buildDynamicCss() {
+                var fit = activeZoom ? 'cover' : 'contain';
+                var capHide = activeCaptions ? '' : '.ytp-caption-window-container,.captions-text,.caption-window{display:none!important;opacity:0!important;visibility:hidden!important;}';
+                var notCap = activeCaptions ? ':not(.ytp-caption-window-container)' : '';
+                return 'html,body{margin:0!important;padding:0!important;background:#000!important;width:100%!important;height:100%!important;overflow:hidden!important;user-select:none!important;}' +
+                  '#player,#movie_player,.html5-video-player,.html5-video-container{width:100vw!important;height:100vh!important;position:fixed!important;inset:0!important;background:#000!important;pointer-events:none!important;}' +
+                  '#movie_player > :not(.html5-video-container)' + notCap + '{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}' +
+                  'video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:' + fit + '!important;filter:' + activeFilter + '!important;pointer-events:none!important;}' +
+                  '.ytp-chrome-top,.ytp-chrome-top-buttons,.ytp-chrome-bottom,.ytp-chrome-controls,.ytp-title,.ytp-title-text,.ytp-title-channel,.ytp-title-link,.ytp-share-button,.ytp-watch-later-button,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-scroll-min,.ytp-endscreen-content,.html5-endscreen,.ytp-ce-element,.ytp-ce-covering-overlay,.ytp-cards-button,.ytp-cards-teaser,.ytp-watermark,.ytp-youtube-button,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-bezel,.ytp-bezel-text-wrapper,.ytp-cued-thumbnail-overlay,.ytp-large-play-button,.ytp-spinner,.ytp-paid-content-overlay,.ytp-suggested-action,.ytp-related-videos,.iv-branding,.annotation{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;width:0!important;height:0!important;}' +
+                  capHide;
+              }
+
+              function ensureStyle() {
                 var st = document.getElementById('lumina-hd-css');
                 if (!st) {
                   st = document.createElement('style');
                   st.id = 'lumina-hd-css';
                   (document.head || document.documentElement).appendChild(st);
                 }
-                var fit = zoomFill ? 'cover' : 'contain';
-                st.textContent =
-                  'html,body{margin:0!important;padding:0!important;background:#000!important;width:100%!important;height:100%!important;overflow:hidden!important;}' +
-                  '#player,#movie_player,.html5-video-player,.html5-video-container{width:100vw!important;height:100vh!important;position:fixed!important;inset:0!important;background:#000!important;}' +
-                  'video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:' + fit + '!important;filter:' + filterCss + '!important;}' +
-                  '.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-ce-element,.ytp-watermark,.ytp-show-cards-title,.ytp-spinner{display:none!important;opacity:0!important;pointer-events:none!important;}';
+                st.textContent = buildDynamicCss();
               }
-
-              var activeFilter = '$escapedFilter';
-              var activeZoom = $currentZoomFill;
-              ensureStyle(activeFilter, activeZoom);
+              ensureStyle();
+              try {
+                if (window.__luminaObs) window.__luminaObs.disconnect();
+                window.__luminaObs = new MutationObserver(function() { ensureStyle(); });
+                if (document.documentElement) {
+                  window.__luminaObs.observe(document.documentElement, { childList: true, subtree: true });
+                }
+              } catch (e) {}
 
               window.__luminaSetVisual = function(fCss, zFill) {
                 activeFilter = fCss || 'none';
                 activeZoom = Boolean(zFill);
-                ensureStyle(activeFilter, activeZoom);
+                ensureStyle();
                 var v = document.querySelector('video');
                 if (v) {
                   v.style.objectFit = activeZoom ? 'cover' : 'contain';
@@ -376,16 +431,19 @@ class LuminaWebYouTubeEngine(
               };
 
               window.__luminaSetCaptions = function(on) {
+                activeCaptions = Boolean(on);
+                ensureStyle();
                 var mp = document.getElementById('movie_player');
                 if (!mp) return;
                 try {
-                  if (on) {
+                  if (activeCaptions) {
                     if (typeof mp.loadModule === 'function') mp.loadModule('captions');
                     var tracks = mp.getOption && mp.getOption('captions', 'tracklist');
                     if (tracks && tracks.length && mp.setOption) {
                       mp.setOption('captions', 'track', tracks[0]);
                     }
                   } else {
+                    if (mp.setOption) mp.setOption('captions', 'track', {});
                     if (typeof mp.unloadModule === 'function') mp.unloadModule('captions');
                   }
                 } catch (e) {}
@@ -430,6 +488,7 @@ class LuminaWebYouTubeEngine(
               }
               window.__luminaTickTimer = setInterval(function() {
                 try {
+                  ensureStyle();
                   var errEl = document.querySelector('.ytp-error');
                   if (errEl && errEl.offsetHeight > 0 && window.LuminaYtBridge) {
                     window.LuminaYtBridge.onEmbedError(150);
@@ -451,7 +510,7 @@ class LuminaWebYouTubeEngine(
                       if (typeof mp.unMute === 'function') mp.unMute();
                       if (typeof mp.setVolume === 'function') mp.setVolume(100);
                       if (typeof mp.playVideo === 'function') mp.playVideo();
-                      if (${currentCaptions}) window.__luminaSetCaptions(true);
+                      window.__luminaSetCaptions(activeCaptions);
                       if (${currentSpeed} !== 1.0) window.__luminaSetSpeed(${currentSpeed});
                     }
                   }

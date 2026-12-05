@@ -114,6 +114,7 @@ import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.player.LuminaPlayerController
+import com.lumina.stream.player.NonInteractiveVideoHost
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
@@ -126,32 +127,47 @@ fun LuminaVideoSurface(
     modifier: Modifier = Modifier
 ) {
     if (controller.isWebHdMode) {
-        AndroidView(
-            factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    controller.attachWebHdHost(this)
-                }
-            },
-            update = { container ->
-                controller.attachWebHdHost(container)
-            },
-            onRelease = { container ->
-                controller.detachWebHdHost(container)
-            },
-            modifier = modifier
-        )
+        Box(modifier = modifier.background(Color.Black)) {
+            AndroidView(
+                factory = { ctx ->
+                    NonInteractiveVideoHost(ctx).apply {
+                        controller.attachWebHdHost(this)
+                    }
+                },
+                update = { container ->
+                    controller.attachWebHdHost(container)
+                },
+                onRelease = { container ->
+                    controller.detachWebHdHost(container)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (!controller.hasFirstVideoFrame && controller.errorMessage == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                )
+            }
+        }
     } else {
         val exo = controller.getOrCreatePlayer()
         AndroidView(
             factory = { ctx ->
-                (LayoutInflater.from(ctx)
-                    .inflate(R.layout.lumina_player_surface, null) as PlayerView).apply {
-                    player = exo
-                    useController = false
-                    controller.applyVisualEffects(this)
+                NonInteractiveVideoHost(ctx).apply {
+                    val pv = (LayoutInflater.from(ctx)
+                        .inflate(R.layout.lumina_player_surface, this, false) as PlayerView).apply {
+                        player = exo
+                        useController = false
+                        isClickable = false
+                        isFocusable = false
+                        controller.applyVisualEffects(this)
+                    }
+                    addView(pv)
                 }
             },
-            update = { pv ->
+            update = { host ->
+                val pv = host.getChildAt(0) as? PlayerView ?: return@AndroidView
                 if (pv.player !== exo) pv.player = exo
                 controller.applyVisualEffects(pv)
             },
@@ -166,6 +182,7 @@ fun StreamPlayerScreen(
     item: MediaItem,
     seriesShow: CatalogShow?,
     prevEpisode: MediaItem?,
+    recentPrevious: List<MediaItem> = emptyList(),
     nextEpisode: MediaItem?,
     autoPlayNext: Boolean,
     recommendedNext: List<RecommendedItem> = emptyList(),
@@ -195,6 +212,11 @@ fun StreamPlayerScreen(
     var captionToast by remember { mutableStateOf<String?>(null) }
     var selectedSeason by remember(item.slug) { mutableIntStateOf(item.season ?: 1) }
     var showFullscreenUpNext by remember(item.slug, isFullscreen) { mutableStateOf(false) }
+    var showFullscreenPrevious by remember(item.slug, isFullscreen) { mutableStateOf(false) }
+
+    LaunchedEffect(isFullscreen) {
+        controlsVisible = true
+    }
 
     var countdownSeconds by remember(item.slug, controller.isEnded) { mutableStateOf<Int?>(null) }
     var countdownCancelled by remember(item.slug) { mutableStateOf(false) }
@@ -265,37 +287,50 @@ fun StreamPlayerScreen(
     @Composable
     fun VideoViewport(modifier: Modifier) {
         Box(
-            modifier = modifier
-                .background(Color.Black)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { controlsVisible = !controlsVisible },
-                        onDoubleTap = { offset ->
-                            if (offset.x < size.width / 2f) {
-                                controller.seekBy(-10_000L)
-                            } else {
-                                controller.seekBy(10_000L)
-                            }
-                            controlsVisible = true
-                        }
-                    )
-                }
-                .pointerInput(isFullscreen, recommendedNext.size) {
-                    if (isFullscreen && recommendedNext.isNotEmpty()) {
-                        detectVerticalDragGestures { _, dragAmount ->
-                            if (dragAmount < -18f) {
-                                showFullscreenUpNext = true
-                                controlsVisible = true
-                            } else if (dragAmount > 18f) {
-                                showFullscreenUpNext = false
-                            }
-                        }
-                    }
-                }
+            modifier = modifier.background(Color.Black)
         ) {
             LuminaVideoSurface(
                 controller = controller,
                 modifier = Modifier.fillMaxSize()
+            )
+
+            // Dedicated Compose gesture capture layer directly above video surface
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(isFullscreen, recommendedNext.size, recentPrevious.size) {
+                        detectTapGestures(
+                            onTap = {
+                                if (showFullscreenUpNext || showFullscreenPrevious) {
+                                    showFullscreenUpNext = false
+                                    showFullscreenPrevious = false
+                                }
+                                controlsVisible = !controlsVisible
+                            },
+                            onDoubleTap = { offset ->
+                                if (offset.x < size.width / 2f) {
+                                    controller.seekBy(-10_000L)
+                                } else {
+                                    controller.seekBy(10_000L)
+                                }
+                                controlsVisible = true
+                            }
+                        )
+                    }
+                    .pointerInput(isFullscreen, recommendedNext.size) {
+                        if (isFullscreen && recommendedNext.isNotEmpty()) {
+                            detectVerticalDragGestures { _, dragAmount ->
+                                if (dragAmount < -18f) {
+                                    showFullscreenPrevious = false
+                                    showFullscreenUpNext = true
+                                    controlsVisible = true
+                                } else if (dragAmount > 18f) {
+                                    showFullscreenUpNext = false
+                                    showFullscreenPrevious = false
+                                }
+                            }
+                        }
+                    }
             )
 
             if (controller.isBuffering && controller.errorMessage == null && countdownSeconds == null) {
@@ -607,6 +642,38 @@ fun StreamPlayerScreen(
                             )
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isFullscreen && recentPrevious.isNotEmpty()) {
+                                    Surface(
+                                        color = if (showFullscreenPrevious) Color(0xFF7C3AED) else Color(0x66000000),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                showFullscreenPrevious = !showFullscreenPrevious
+                                                if (showFullscreenPrevious) showFullscreenUpNext = false
+                                            }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipPrevious,
+                                                contentDescription = "Previous History",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = "Prev (${recentPrevious.size})",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+
                                 if (isFullscreen && recommendedNext.isNotEmpty()) {
                                     Surface(
                                         color = if (showFullscreenUpNext) Color(0xFF2563EB) else Color(0x66000000),
@@ -614,7 +681,10 @@ fun StreamPlayerScreen(
                                         modifier = Modifier
                                             .padding(end = 6.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable { showFullscreenUpNext = !showFullscreenUpNext }
+                                            .clickable {
+                                                showFullscreenUpNext = !showFullscreenUpNext
+                                                if (showFullscreenUpNext) showFullscreenPrevious = false
+                                            }
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -799,6 +869,118 @@ fun StreamPlayerScreen(
                                         }
                                         Text(
                                             text = rec.show.title,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fullscreen Live Previous 3 Videos Drawer
+            AnimatedVisibility(
+                visible = isFullscreen && showFullscreenPrevious && recentPrevious.isNotEmpty() && countdownSeconds == null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = if (controlsVisible) 66.dp else 12.dp, start = 12.dp, end = 12.dp)
+            ) {
+                Surface(
+                    color = Color(0xEC070C1B),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color(0x33FFFFFF))
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Previous ${recentPrevious.size} Played Videos",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = { showFullscreenPrevious = false },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Hide Previous",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            itemsIndexed(recentPrevious) { idx, prevItem ->
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141C33)),
+                                    modifier = Modifier
+                                        .width(164.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            showFullscreenPrevious = false
+                                            onSelectEpisode(prevItem)
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(16f / 9f)
+                                    ) {
+                                        AsyncImage(
+                                            model = prevItem.posterUrl,
+                                            contentDescription = prevItem.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(Color.Transparent, Color(0xE6050814))
+                                                    )
+                                                )
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xAA7C3AED))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (idx == 0) "Last Played" else "#${idx + 1} Prev",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Text(
+                                            text = prevItem.title,
                                             color = Color.White,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
