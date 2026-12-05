@@ -230,8 +230,15 @@ class LuminaPlayerController(
             }
             if (resumeMs > 2000L) {
                 exo.seekTo(resumeMs)
+            } else {
+                exo.seekTo(0L)
             }
             exo.prepare()
+        } else if (resumeMs == 0L) {
+            exo.seekTo(0L)
+            if (exo.playbackState == Player.STATE_ENDED || exo.playbackState == Player.STATE_IDLE) {
+                exo.prepare()
+            }
         }
 
         exo.playWhenReady = true

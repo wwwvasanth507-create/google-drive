@@ -122,7 +122,7 @@ fun HomeTab(
     val continueShows = remember(shows, history) {
         val seenShowIds = mutableSetOf<String>()
         history.values
-            .filter { it.positionMs > 2000L }
+            .filter { it.watchCount > 0 || it.positionMs > 0L }
             .sortedByDescending { it.lastWatchedAt }
             .mapNotNull { h ->
                 shows.find { show -> show.episodes.any { it.slug == h.slug } }?.takeIf {

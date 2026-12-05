@@ -85,7 +85,7 @@ class UserPreferencesStore(context: Context) {
         val prev = map[item.slug]
         map[item.slug] = WatchHistoryEntry(
             slug = item.slug,
-            positionMs = prev?.positionMs ?: 0L,
+            positionMs = 0L,
             watchCount = (prev?.watchCount ?: 0) + 1,
             lastWatchedAt = System.currentTimeMillis()
         )
@@ -97,12 +97,12 @@ class UserPreferencesStore(context: Context) {
     fun updateWatchPosition(slug: String, positionMs: Long): Map<String, WatchHistoryEntry> {
         val map = getWatchHistory().toMutableMap()
         val prev = map[slug]
-        if (positionMs > 1500L || prev != null) {
+        if (prev != null || positionMs > 1500L) {
             map[slug] = WatchHistoryEntry(
                 slug = slug,
-                positionMs = maxOf(0L, positionMs),
+                positionMs = 0L,
                 watchCount = prev?.watchCount ?: 1,
-                lastWatchedAt = System.currentTimeMillis()
+                lastWatchedAt = prev?.lastWatchedAt ?: System.currentTimeMillis()
             )
             persistHistory(map)
         }

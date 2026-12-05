@@ -220,8 +220,8 @@ class MainActivity : ComponentActivity() {
                     )
                         .onSuccess { resolvedStream ->
                             liveBanner = null
-                            val resumeMs = watchHistory[item.slug]?.positionMs ?: 0L
-                            playerController.startStream(item, resolvedStream, resumeMs)
+                            // Track which video was watched in memory/history, but always start playback from 0:00
+                            playerController.startStream(item, resolvedStream, 0L)
                         }
                         .onFailure {
                             liveBanner = "Could not start stream right now. Please retry."
