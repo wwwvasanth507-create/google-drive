@@ -93,6 +93,7 @@ class LuminaPlayerController(
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentStreamKey: String? = null
     private var activeUserAgent: String = CatalogRepository.PLAYER_USER_AGENT
+    private var topQualityLocked: Boolean = false
     private var pendingFallbackStream: ResolvedStream? = null
     private val streamDataSourceFactory = LuminaStreamDataSource.Factory(
         client = LuminaNetwork.getClient(),
@@ -188,9 +189,17 @@ class LuminaPlayerController(
         errorMessage = null
 
         activeUserAgent = stream.userAgent
+        topQualityLocked = stream.qualityLabel.isNotBlank()
         pendingFallbackStream = stream.fallbackVideoUrl
             ?.takeIf { it.isNotBlank() && it != stream.videoUrl }
-            ?.let { ResolvedStream(videoUrl = it, audioUrl = null, userAgent = stream.userAgent) }
+            ?.let {
+                ResolvedStream(
+                    videoUrl = it,
+                    audioUrl = stream.fallbackAudioUrl,
+                    userAgent = stream.userAgent,
+                    qualityLabel = stream.qualityLabel
+                )
+            }
 
         val exo = getOrCreatePlayer()
 
@@ -391,7 +400,7 @@ class LuminaPlayerController(
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
 
-        if (mode == NetworkMode.DATA_SAVER) {
+        if (mode == NetworkMode.DATA_SAVER && !topQualityLocked) {
             builder.setMaxVideoBitrate(1_500_000)
         } else {
             builder.clearVideoSizeConstraints()

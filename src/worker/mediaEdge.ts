@@ -29,23 +29,46 @@ const YT_VR_UA =
 const YT_IOS_UA =
   'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
 
-function getBrowserContentType(source: VaultMediaSource): string {
-  // Browsers reject video/x-matroska upfront in <video>, whereas Chromium's
-  // WebM/Matroska demuxer decodes H.264/HEVC+AAC/Opus inside Matroska under video/webm.
-  if (source.mimeType.toLowerCase() === 'video/x-matroska') {
-    return 'video/webm';
-  }
-  return source.mimeType;
+export type YouTubeTier = 'top1' | 'top2';
+export type MediaTrackKind = 'video' | 'audio';
+
+interface ResolvedYouTubeStream {
+  url: string;
+  userAgent: string;
+  mimeType: string;
+  ext: string;
+  qualitiesLabel: string;
+  dualAudio: boolean;
 }
 
-async function resolveYouTubeMuxedStream(
-  rawIdOrUrl: string
-): Promise<{ url: string; userAgent: string }> {
+const YT_STREAM_CACHE_TTL_MS = 90 * 1000;
+const ytStreamCache = new Map<string, { expiresAt: number; value: ResolvedYouTubeStream }>();
+
+function getBrowserContentType(source: VaultMediaSource, overrideMime?: string): string {
+  const mime = (overrideMime || source.mimeType).toLowerCase();
+  // Browsers reject video/x-matroska upfront in <video>, whereas Chromium's
+  // WebM/Matroska demuxer decodes H.264/HEVC+AAC/Opus inside Matroska under video/webm.
+  if (mime === 'video/x-matroska') {
+    return 'video/webm';
+  }
+  return mime.split(';')[0].trim() || source.mimeType;
+}
+
+async function resolveYouTubeTopStream(
+  rawIdOrUrl: string,
+  tier: YouTubeTier = 'top1'
+): Promise<ResolvedYouTubeStream> {
   const idMatch = rawIdOrUrl.match(
     /(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/live\/|youtube\.com\/embed\/|^)([a-zA-Z0-9_-]{11})/
   );
   const videoId = idMatch?.[1];
   if (!videoId) throw new Error('NO_UPSTREAM_SOURCE');
+
+  const cacheKey = `${videoId}:${tier}`;
+  const cached = ytStreamCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.value;
+  }
 
   const clients = [
     {
@@ -59,16 +82,6 @@ async function resolveYouTubeMuxedStream(
       },
     },
     {
-      ua: YT_VR_UA,
-      client: {
-        clientName: 'ANDROID_VR',
-        clientVersion: '1.60.19',
-        androidSdkVersion: 32,
-        osName: 'Android',
-        osVersion: '12',
-      },
-    },
-    {
       ua: YT_IOS_UA,
       client: {
         clientName: 'IOS',
@@ -77,6 +90,16 @@ async function resolveYouTubeMuxedStream(
         deviceModel: 'iPhone16,2',
         osName: 'iPhone',
         osVersion: '18.3.2',
+      },
+    },
+    {
+      ua: YT_VR_UA,
+      client: {
+        clientName: 'ANDROID_VR',
+        clientVersion: '1.60.19',
+        androidSdkVersion: 32,
+        osName: 'Android',
+        osVersion: '12',
       },
     },
   ];
@@ -92,24 +115,35 @@ async function resolveYouTubeMuxedStream(
     const data = (await res.json()) as {
       playabilityStatus?: { status?: string };
       streamingData?: {
-        formats?: Array<{ url?: string; height?: number }>;
-        adaptiveFormats?: Array<{ url?: string; mimeType?: string; height?: number }>;
+        formats?: Array<{ url?: string; mimeType?: string; height?: number; bitrate?: number }>;
+        adaptiveFormats?: Array<{ url?: string; mimeType?: string; height?: number; bitrate?: number }>;
       };
     };
     if (data.playabilityStatus?.status !== 'OK') continue;
 
-    const muxed = (data.streamingData?.formats || []).filter((f) => Boolean(f.url));
-    muxed.sort((a, b) => (b.height || 0) - (a.height || 0));
-    if (muxed[0]?.url) {
-      return { url: muxed[0].url, userAgent: entry.ua };
-    }
+    // Prefer complete progressive muxed streams (highest height first) so playback never hits HTTP 403 mid-stream
+    const muxed = (data.streamingData?.formats || [])
+      .filter((f) => Boolean(f.url))
+      .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0));
 
-    const adaptiveMp4 = (data.streamingData?.adaptiveFormats || []).filter(
-      (f) => f.url && (f.mimeType || '').toLowerCase().startsWith('video/mp4') && (f.height || 0) <= 1080
-    );
-    adaptiveMp4.sort((a, b) => (b.height || 0) - (a.height || 0));
-    if (adaptiveMp4[0]?.url) {
-      return { url: adaptiveMp4[0].url, userAgent: entry.ua };
+    if (muxed.length > 0) {
+      const top1 = muxed[0];
+      const top2 = muxed[1] || top1;
+      const picked = tier === 'top2' ? top2 : top1;
+      const qLabel =
+        top2 && (top2.height || 0) !== (top1.height || 0)
+          ? `${top1.height || 360}p,${top2.height || 360}p`
+          : `${top1.height || 360}p`;
+      const result: ResolvedYouTubeStream = {
+        url: picked.url!,
+        userAgent: entry.ua,
+        mimeType: 'video/mp4',
+        ext: 'mp4',
+        qualitiesLabel: qLabel,
+        dualAudio: false,
+      };
+      ytStreamCache.set(cacheKey, { expiresAt: Date.now() + YT_STREAM_CACHE_TTL_MS, value: result });
+      return result;
     }
   }
 
@@ -121,6 +155,10 @@ interface BlockData {
   totalSize: number;
   blockStart: number;
   blockEnd: number;
+  mimeType?: string;
+  ext?: string;
+  qualitiesLabel?: string;
+  dualAudio?: boolean;
 }
 
 const inFlightBlocks = new Map<string, Promise<BlockData>>();
@@ -131,7 +169,8 @@ const BASE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
   'Access-Control-Allow-Headers': 'Range, Accept',
-  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
+  'Access-Control-Expose-Headers':
+    'Content-Range, Content-Length, Accept-Ranges, Content-Type, X-Lumina-Track-Mode, X-Lumina-Qualities',
 };
 
 function jsonError(message: string, status: number, extraHeaders?: Record<string, string>): Response {
@@ -269,30 +308,41 @@ async function fetchUpstreamBlock(
   slug: string,
   source: VaultMediaSource,
   blockStart: number,
-  blockEnd: number
+  blockEnd: number,
+  tier: YouTubeTier,
+  track: MediaTrackKind
 ): Promise<BlockData> {
-  const blockedUntil = cooldownUntil.get(slug) || 0;
+  const variantKey = source.youtubeId ? `${slug}:${tier}:${track}` : slug;
+  const blockedUntil = cooldownUntil.get(variantKey) || 0;
   if (Date.now() < blockedUntil) {
     throw new Error('UPSTREAM_COOLDOWN');
   }
 
-  // Prefer explicit R2 URL, then YouTube InnerTube muxed MP4, then private sourceId
+  // Prefer explicit R2 URL, then YouTube InnerTube Top-2 stream, then private sourceId
   let upstreamUrl = '';
   let upstreamUa = UPSTREAM_USER_AGENT;
+  let overrideMime: string | undefined;
+  let overrideExt: string | undefined;
+  let qualitiesLabel: string | undefined;
+  let dualAudio = false;
 
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
   } else if (source.youtubeId?.trim()) {
-    const yt = await resolveYouTubeMuxedStream(source.youtubeId.trim());
+    const yt = await resolveYouTubeTopStream(source.youtubeId.trim(), tier);
     upstreamUrl = yt.url;
     upstreamUa = yt.userAgent;
+    overrideMime = yt.mimeType;
+    overrideExt = yt.ext;
+    qualitiesLabel = yt.qualitiesLabel;
+    dualAudio = false;
   } else if (source.sourceId) {
     upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
       source.sourceId
     )}&export=download&confirm=t`;
   }
 
-  const knownTotal = knownTotalSizes.get(slug);
+  const knownTotal = knownTotalSizes.get(variantKey);
   const clampedEnd =
     knownTotal && knownTotal > 0 ? Math.min(blockEnd, knownTotal - 1) : blockEnd;
   const reqHeaders = new Headers({
@@ -332,14 +382,14 @@ async function fetchUpstreamBlock(
         signal: AbortSignal.timeout(15000),
       });
     } else {
-      cooldownUntil.set(slug, Date.now() + COOLDOWN_MS);
+      cooldownUntil.set(variantKey, Date.now() + COOLDOWN_MS);
       throw new Error('UPSTREAM_RATE_LIMITED');
     }
   }
 
   if (upstream.status === 403 || upstream.status === 429) {
     await upstream.body?.cancel().catch(() => {});
-    cooldownUntil.set(slug, Date.now() + COOLDOWN_MS);
+    cooldownUntil.set(variantKey, Date.now() + COOLDOWN_MS);
     throw new Error('UPSTREAM_RATE_LIMITED');
   }
 
@@ -351,7 +401,7 @@ async function fetchUpstreamBlock(
   const buffer = await upstream.arrayBuffer();
   const parsedTotal = parseContentRangeTotal(upstream.headers.get('content-range'));
   if (parsedTotal && parsedTotal > 0) {
-    knownTotalSizes.set(slug, parsedTotal);
+    knownTotalSizes.set(variantKey, parsedTotal);
   }
   const totalSize = parsedTotal ?? blockStart + buffer.byteLength;
   const actualEnd = Math.min(blockStart + buffer.byteLength - 1, totalSize - 1);
@@ -361,17 +411,24 @@ async function fetchUpstreamBlock(
     totalSize,
     blockStart,
     blockEnd: actualEnd,
+    mimeType: overrideMime,
+    ext: overrideExt,
+    qualitiesLabel,
+    dualAudio,
   };
 }
 
 async function getOrFetchBlock(
   slug: string,
   source: VaultMediaSource,
-  blockIndex: number
+  blockIndex: number,
+  tier: YouTubeTier,
+  track: MediaTrackKind
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
-  const cacheUrl = `https://lumina-edge-cache.internal/v4/${encodeURIComponent(slug)}/b/${blockIndex}`;
+  const variant = source.youtubeId ? `v5/${tier}/${track}` : 'v5';
+  const cacheUrl = `https://lumina-edge-cache.internal/${variant}/${encodeURIComponent(slug)}/b/${blockIndex}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = getEdgeCache();
 
@@ -389,28 +446,37 @@ async function getOrFetchBlock(
         totalSize,
         blockStart,
         blockEnd: blockStart + buffer.byteLength - 1,
+        mimeType: cached.headers.get('Content-Type') || undefined,
+        ext: cached.headers.get('X-Ext') || undefined,
+        qualitiesLabel: cached.headers.get('X-Lumina-Qualities') || undefined,
+        dualAudio: cached.headers.get('X-Lumina-Track-Mode') === 'dual',
       };
     }
   }
 
-  const flightKey = `${slug}:${blockIndex}`;
+  const flightKey = `${slug}:${variant}:${blockIndex}`;
   const existingFlight = inFlightBlocks.get(flightKey);
   if (existingFlight) {
     return existingFlight;
   }
 
   const promise = (async () => {
-    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd);
+    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd, tier, track);
 
     if (edgeCache && data.buffer.byteLength > 0) {
+      const cacheHeaders: Record<string, string> = {
+        'Content-Type': data.mimeType || source.mimeType,
+        'Content-Length': String(data.buffer.byteLength),
+        'Cache-Control': `public, max-age=${EDGE_CACHE_TTL_SECONDS}, immutable`,
+        'X-Total-Size': String(data.totalSize),
+      };
+      if (data.ext) cacheHeaders['X-Ext'] = data.ext;
+      if (data.qualitiesLabel) cacheHeaders['X-Lumina-Qualities'] = data.qualitiesLabel;
+      if (data.dualAudio) cacheHeaders['X-Lumina-Track-Mode'] = 'dual';
+
       const cacheResponse = new Response(data.buffer.slice(0), {
         status: 200,
-        headers: {
-          'Content-Type': source.mimeType,
-          'Content-Length': String(data.buffer.byteLength),
-          'Cache-Control': `public, max-age=${EDGE_CACHE_TTL_SECONDS}, immutable`,
-          'X-Total-Size': String(data.totalSize),
-        },
+        headers: cacheHeaders,
       });
       await edgeCache.put(cacheKey, cacheResponse).catch(() => {});
     }
@@ -434,6 +500,10 @@ async function handleMediaStream(
     return jsonError('Media not found', 404);
   }
 
+  const reqUrl = new URL(request.url);
+  const tier: YouTubeTier = reqUrl.searchParams.get('q') === 'top2' ? 'top2' : 'top1';
+  const track: MediaTrackKind = reqUrl.searchParams.get('track') === 'audio' ? 'audio' : 'video';
+
   try {
     // 1. Prioritize native Cloudflare R2 binding if attached & object uploaded
     const r2Response = await tryServeFromR2Binding(request, slug, source, env);
@@ -441,12 +511,12 @@ async function handleMediaStream(
       return r2Response;
     }
 
-    // 2. Fallback / Hybrid edge-cached block streaming (R2 public URL or private Drive source)
+    // 2. Fallback / Hybrid edge-cached block streaming (R2 public URL, YouTube Top-2, or Drive source)
     const hasRangeHeader = request.headers.has('Range');
     const { start, end: requestedEnd } = parseRangeHeader(request.headers.get('Range'));
     const blockIndex = Math.floor(start / BLOCK_SIZE);
 
-    const block = await getOrFetchBlock(slug, source, blockIndex);
+    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track);
 
     if (start >= block.totalSize) {
       return new Response(null, {
@@ -465,16 +535,23 @@ async function handleMediaStream(
     const sliceEndExclusive = targetEnd - block.blockStart + 1;
 
     const payloadLength = Math.max(0, sliceEndExclusive - sliceStart);
+    const outExt = block.ext || source.ext;
     const outHeaders = new Headers({
       ...BASE_CORS_HEADERS,
-      'Content-Type': getBrowserContentType(source),
-      'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
+      'Content-Type': getBrowserContentType(source, block.mimeType),
+      'Content-Disposition': `inline; filename="${slug}.${outExt}"`,
       'Accept-Ranges': 'bytes',
       'Content-Length': String(payloadLength),
       'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-      ETag: `"${slug}-v4-${start}-${targetEnd}"`,
+      ETag: `"${slug}-v5-${tier}-${track}-${start}-${targetEnd}"`,
       'X-Edge-Node': 'lumina-media',
     });
+    if (block.dualAudio) {
+      outHeaders.set('X-Lumina-Track-Mode', 'dual');
+    }
+    if (block.qualitiesLabel) {
+      outHeaders.set('X-Lumina-Qualities', block.qualitiesLabel);
+    }
 
     const isFullSingleFileWithoutRange =
       !hasRangeHeader && start === 0 && targetEnd === block.totalSize - 1;

@@ -54,12 +54,14 @@ class CatalogRepository(private val context: Context) {
             val direct = item.directUrl.trim()
             if (direct.isNotBlank()) {
                 if (YouTubeExtractor.isYouTubeUrl(direct)) {
-                    val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver)
+                    val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver = false)
                     return@runCatching ResolvedStream(
                         videoUrl = yt.videoUrl,
                         audioUrl = yt.audioUrl,
                         userAgent = yt.userAgent,
-                        fallbackVideoUrl = yt.muxedFallbackUrl
+                        fallbackVideoUrl = yt.fallbackVideoUrl ?: yt.muxedFallbackUrl,
+                        fallbackAudioUrl = if (yt.fallbackVideoUrl != null) yt.audioUrl else null,
+                        qualityLabel = yt.primaryQualityLabel
                     )
                 }
                 val driveMatch = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(direct)
@@ -82,12 +84,14 @@ class CatalogRepository(private val context: Context) {
             }
 
             if (entry.youtubeId.isNotBlank()) {
-                val yt = YouTubeExtractor.resolveDirectStreams(entry.youtubeId, preferDataSaver)
+                val yt = YouTubeExtractor.resolveDirectStreams(entry.youtubeId, preferDataSaver = false)
                 return@runCatching ResolvedStream(
                     videoUrl = yt.videoUrl,
                     audioUrl = yt.audioUrl,
                     userAgent = yt.userAgent,
-                    fallbackVideoUrl = yt.muxedFallbackUrl
+                    fallbackVideoUrl = yt.fallbackVideoUrl ?: yt.muxedFallbackUrl,
+                    fallbackAudioUrl = if (yt.fallbackVideoUrl != null) yt.audioUrl else null,
+                    qualityLabel = yt.primaryQualityLabel
                 )
             }
 

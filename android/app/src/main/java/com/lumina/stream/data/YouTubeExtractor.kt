@@ -8,7 +8,10 @@ import org.json.JSONObject
 data class ExtractedYouTubeStreams(
     val videoUrl: String,
     val audioUrl: String?,
-    val muxedFallbackUrl: String?,
+    val muxedFallbackUrl: String? = null,
+    val fallbackVideoUrl: String? = null,
+    val primaryQualityLabel: String = "HD",
+    val fallbackQualityLabel: String = "HD",
     val userAgent: String
 )
 
@@ -88,6 +91,14 @@ object YouTubeExtractor {
         throw (lastError ?: IllegalStateException("Stream unavailable"))
     }
 
+    private data class AdaptiveCandidate(
+        val height: Int,
+        val fps: Int,
+        val codecRank: Int,
+        val bitrate: Int,
+        val url: String
+    )
+
     private fun queryInnerTubeClient(
         videoId: String,
         userAgent: String,
@@ -131,7 +142,7 @@ object YouTubeExtractor {
             }
             val bestMuxed = muxed.maxByOrNull { it.first }?.second
 
-            val adaptiveVideos = mutableListOf<Pair<Int, String>>()
+            val adaptiveVideos = mutableListOf<AdaptiveCandidate>()
             val adaptiveAudios = mutableListOf<Pair<Int, String>>()
             val adaptive = streamingData.optJSONArray("adaptiveFormats")
             if (adaptive != null) {
@@ -141,41 +152,73 @@ object YouTubeExtractor {
                     val mime = f.optString("mimeType", "").lowercase()
                     if (url.isBlank()) continue
 
-                    if (mime.startsWith("video/mp4")) {
+                    if (mime.startsWith("video/mp4") || mime.startsWith("video/webm")) {
                         val height = f.optInt("height", 0)
-                        if (height in 360..1080) {
-                            adaptiveVideos.add(height to url)
-                        }
-                    } else if (mime.startsWith("audio/mp4")) {
+                        val fps = f.optInt("fps", 30)
                         val bitrate = f.optInt("bitrate", 0)
-                        adaptiveAudios.add(bitrate to url)
+                        // Rank universal hardware codecs first at a given height (avc1 > vp9 > others > av01)
+                        val codecRank = when {
+                            mime.contains("avc1") -> 3
+                            mime.contains("vp9") || mime.contains("vp09") -> 2
+                            mime.contains("av01") -> 0
+                            else -> 1
+                        }
+                        if (height >= 360) {
+                            adaptiveVideos.add(AdaptiveCandidate(height, fps, codecRank, bitrate, url))
+                        }
+                    } else if (mime.startsWith("audio/mp4") || mime.startsWith("audio/webm")) {
+                        val bitrate = f.optInt("bitrate", 0)
+                        // Prefer AAC MP4 slightly when close in bitrate for universal hardware HAL support
+                        val audioScore = if (mime.startsWith("audio/mp4")) bitrate + 30_000 else bitrate
+                        adaptiveAudios.add(audioScore to url)
                     }
                 }
             }
 
-            val bestAudio = adaptiveAudios.maxByOrNull { it.first }?.second
-            val maxTargetHeight = if (preferDataSaver) 480 else 1080
-            val chosenAdaptiveVideo = adaptiveVideos
-                .filter { it.first <= maxTargetHeight }
-                .maxByOrNull { it.first }
-                ?.second
-
-            if (chosenAdaptiveVideo != null && bestAudio != null) {
+            // Pick the highest-resolution complete progressive stream first so playback
+            // never hits YouTube's PO-token HTTP 403 cutoff partway through the track.
+            val muxedSorted = muxed.sortedByDescending { it.first }
+            val top1Muxed = muxedSorted.getOrNull(0)
+            val top2Muxed = muxedSorted.getOrNull(1)
+            if (top1Muxed != null) {
                 return ExtractedYouTubeStreams(
-                    videoUrl = chosenAdaptiveVideo,
-                    audioUrl = bestAudio,
-                    muxedFallbackUrl = bestMuxed,
+                    videoUrl = top1Muxed.second,
+                    audioUrl = null,
+                    muxedFallbackUrl = top2Muxed?.second,
+                    fallbackVideoUrl = top2Muxed?.second,
+                    primaryQualityLabel = "${top1Muxed.first}p",
+                    fallbackQualityLabel = "${(top2Muxed ?: top1Muxed).first}p",
                     userAgent = userAgent
                 )
             }
 
-            val finalSingle = bestMuxed ?: chosenAdaptiveVideo
-                ?: throw IllegalStateException("No playable stream found")
+            // If no progressive stream exists on this client, pick strictly from the top 2 adaptive tiers.
+            val topByTier = adaptiveVideos
+                .groupBy { it.height }
+                .values
+                .map { tierList ->
+                    tierList.maxWithOrNull(
+                        compareBy<AdaptiveCandidate> { it.codecRank }
+                            .thenBy { it.fps }
+                            .thenBy { it.bitrate }
+                    )!!
+                }
+                .sortedByDescending { it.height }
+
+            val top1 = topByTier.getOrNull(0)
+            val top2 = topByTier.getOrNull(1)
+            val bestAudio = adaptiveAudios.maxByOrNull { it.first }?.second
+
+            val primary = top1 ?: throw IllegalStateException("No playable stream found")
+            val secondary = top2 ?: primary
 
             return ExtractedYouTubeStreams(
-                videoUrl = finalSingle,
-                audioUrl = null,
-                muxedFallbackUrl = bestMuxed,
+                videoUrl = primary.url,
+                audioUrl = bestAudio,
+                muxedFallbackUrl = secondary.url,
+                fallbackVideoUrl = secondary.url,
+                primaryQualityLabel = "${primary.height}p",
+                fallbackQualityLabel = "${secondary.height}p",
                 userAgent = userAgent
             )
         }
