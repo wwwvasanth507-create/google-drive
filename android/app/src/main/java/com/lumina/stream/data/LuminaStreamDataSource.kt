@@ -18,10 +18,13 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Custom Media3 DataSource that cleanly handles:
- * 1. Bounded 4 MB range chunking for YouTube CDN URLs (prevents HTTP 403 on open-ended ranges).
- * 2. Transparent Google Drive HTML scan-confirmation form bypass if Drive presents a confirm page.
- * 3. Seamless mid-stream socket recovery and rate-limit micro-backoff.
+ * Resilient Media3 DataSource for Google Drive, Cloudflare R2, and YouTube streams:
+ * 1. Bounded range chunking (4 MB YouTube / 8 MB Drive & R2) so seeking or aborted probes
+ *    never trigger upstream 429 rate limits on large 1.6GB+ movies.
+ * 2. Full Google Drive HTML confirmation bypass (form parser, attribute-order-agnostic,
+ *    mirror fallback, session cookies, and resolved URL caching).
+ * 3. Multi-step exponential backoff on HTTP 429 / 503 / 502 / 504 and socket recovery
+ *    so streams keep buffering cleanly even on weak or interrupted connections.
  */
 @UnstableApi
 class LuminaStreamDataSource(
@@ -40,16 +43,21 @@ class LuminaStreamDataSource(
 
     companion object {
         private const val YOUTUBE_CHUNK_BYTES = 4L * 1024L * 1024L
+        private const val GENERAL_CHUNK_BYTES = 8L * 1024L * 1024L
+        private const val MAX_BYPASS_RETRIES = 5
+
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+(?:\d+-\d+|\*)/(\d+)""", RegexOption.IGNORE_CASE)
-        private val FORM_ACTION_REGEX = Regex("""action="([^"]+)"""", RegexOption.IGNORE_CASE)
-        private val HIDDEN_INPUT_REGEX = Regex(
-            """<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]+value="([^"]*)"""",
-            RegexOption.IGNORE_CASE
-        )
+        private val FORM_ACTION_REGEX = Regex("""action=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        private val INPUT_TAG_REGEX = Regex("""<input\b([^>]+)>""", RegexOption.IGNORE_CASE)
+        private val ATTR_NAME_REGEX = Regex("""name=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        private val ATTR_VALUE_REGEX = Regex("""value=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+        private val ATTR_TYPE_HIDDEN_REGEX = Regex("""type=["']hidden["']""", RegexOption.IGNORE_CASE)
+        private val CONFIRM_HREF_REGEX = Regex("""href=["']([^"']*(?:export=download|confirm=)[^"']+)["']""", RegexOption.IGNORE_CASE)
+        private val DRIVE_ID_QUERY_REGEX = Regex("""[?&]id=([a-zA-Z0-9_-]{10,120})""")
 
-        // Cache exact total sizes per stream URL so seek operations clamp cleanly before EOF.
         private val knownTotalSizes = ConcurrentHashMap<String, Long>()
+        private val resolvedRedirectUrls = ConcurrentHashMap<String, String>()
     }
 
     private var activeDataSpec: DataSpec? = null
@@ -59,6 +67,7 @@ class LuminaStreamDataSource(
 
     private var opened = false
     private var isYouTubeCdn = false
+    private var isChunkedStream = false
     private var currentPos = 0L
     private var knownTotal: Long? = null
     private var bytesRemaining = C.LENGTH_UNSET.toLong()
@@ -74,15 +83,15 @@ class LuminaStreamDataSource(
         val uriStr = dataSpec.uri.toString()
         val host = dataSpec.uri.host.orEmpty().lowercase()
         isYouTubeCdn = host.contains("googlevideo.com")
+        // Bound range chunks across YouTube, Drive, R2, and direct CDNs to stop 429 on large seeks
+        isChunkedStream = true
         currentPos = dataSpec.position
 
-        // Resolve total length upfront from query parameter or cached response metadata.
         val queryClen = dataSpec.uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
         val cachedTotal = knownTotalSizes[uriStr]?.takeIf { it > 0L }
         knownTotal = queryClen ?: cachedTotal
 
-        // If seeking into a chunked CDN URL before totalLength is known, probe 1 byte first.
-        if (isYouTubeCdn && knownTotal == null && currentPos > 0L) {
+        if (knownTotal == null && currentPos > 0L) {
             probeTotalSize(dataSpec)
         }
 
@@ -104,7 +113,6 @@ class LuminaStreamDataSource(
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         }
 
-        // Refine bytesRemaining if Content-Range just revealed total size on this first chunk.
         val totalAfterOpen = knownTotal
         if (dataSpec.length == C.LENGTH_UNSET.toLong() && totalAfterOpen != null && totalAfterOpen > 0L) {
             bytesRemaining = maxOf(0L, totalAfterOpen - currentPos)
@@ -120,10 +128,10 @@ class LuminaStreamDataSource(
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         val spec = activeDataSpec ?: return C.RESULT_END_OF_INPUT
-        var retriedAfterDrop = false
+        var reconnectRetries = 0
 
         while (true) {
-            if (currentStream == null || (isYouTubeCdn && currentChunkRemaining == 0L)) {
+            if (currentStream == null || (isChunkedStream && currentChunkRemaining == 0L)) {
                 val total = knownTotal
                 if (total != null && currentPos >= total) {
                     return C.RESULT_END_OF_INPUT
@@ -144,9 +152,10 @@ class LuminaStreamDataSource(
             val readCount = try {
                 currentStream?.read(buffer, offset, maxToRead) ?: -1
             } catch (ioe: IOException) {
-                if (!retriedAfterDrop) {
-                    retriedAfterDrop = true
+                if (reconnectRetries < 3) {
+                    reconnectRetries++
                     closeCurrentConnection()
+                    sleepQuietly(reconnectRetries * 450L)
                     if (openChunk(spec, currentPos)) continue
                 }
                 throw HttpDataSource.HttpDataSourceException.createForIOException(
@@ -159,7 +168,7 @@ class LuminaStreamDataSource(
             if (readCount == -1) {
                 val total = knownTotal
                 val hasMoreData =
-                    (bytesRemaining == C.LENGTH_UNSET.toLong() && isYouTubeCdn) ||
+                    (bytesRemaining == C.LENGTH_UNSET.toLong() && isChunkedStream) ||
                         (bytesRemaining > 0L && (total == null || currentPos < total))
                 if (hasMoreData) {
                     closeCurrentConnection()
@@ -191,8 +200,9 @@ class LuminaStreamDataSource(
     }
 
     private fun probeTotalSize(spec: DataSpec) {
+        val targetUrl = resolvedRedirectUrls[spec.uri.toString()] ?: spec.uri.toString()
         val req = Request.Builder()
-            .url(spec.uri.toString())
+            .url(targetUrl)
             .header("User-Agent", userAgentProvider())
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
@@ -215,10 +225,12 @@ class LuminaStreamDataSource(
         }
 
         val rangeHeader = buildRangeHeader(startOffset, known)
-        val response = executeWithDriveBypass(spec, spec.uri.toString(), rangeHeader)
+        val initialUrl = spec.uri.toString()
+        val cachedUrl = resolvedRedirectUrls[initialUrl] ?: initialUrl
+        val response = executeWithDriveBypass(spec, initialUrl, cachedUrl, rangeHeader)
 
         if (response.code == 416) {
-            parseAndCacheTotal(spec.uri.toString(), response.header("Content-Range"))
+            parseAndCacheTotal(initialUrl, response.header("Content-Range"))
             response.close()
             return false
         }
@@ -228,6 +240,8 @@ class LuminaStreamDataSource(
             val msg = response.message
             val headers = response.headers.toMultimap()
             response.close()
+            // Clear cached resolved URL if expired or rejected
+            resolvedRedirectUrls.remove(initialUrl)
             throw HttpDataSource.InvalidResponseCodeException(
                 code,
                 msg,
@@ -238,8 +252,13 @@ class LuminaStreamDataSource(
             )
         }
 
+        val finalNetUrl = response.request.url.toString()
+        if (finalNetUrl != initialUrl && !response.header("Content-Type").orEmpty().contains("text/html", true)) {
+            resolvedRedirectUrls[initialUrl] = finalNetUrl
+        }
+
         val contentRange = response.header("Content-Range")
-        parseAndCacheTotal(spec.uri.toString(), contentRange)
+        parseAndCacheTotal(initialUrl, contentRange)
 
         val body = response.body
         if (body == null) {
@@ -267,33 +286,28 @@ class LuminaStreamDataSource(
     }
 
     private fun buildRangeHeader(startOffset: Long, known: Long?): String {
-        if (isYouTubeCdn) {
-            val maxChunkSpan = if (bytesRemaining != C.LENGTH_UNSET.toLong() && bytesRemaining > 0L) {
-                minOf(bytesRemaining, YOUTUBE_CHUNK_BYTES)
-            } else {
-                YOUTUBE_CHUNK_BYTES
-            }
-            var endOffset = startOffset + maxChunkSpan - 1L
-            if (known != null && known > 0L) {
-                endOffset = minOf(endOffset, known - 1L)
-            }
-            return "bytes=$startOffset-${maxOf(startOffset, endOffset)}"
-        }
-
-        return if (bytesRemaining != C.LENGTH_UNSET.toLong() && bytesRemaining > 0L) {
-            "bytes=$startOffset-${startOffset + bytesRemaining - 1L}"
+        val chunkLimit = if (isYouTubeCdn) YOUTUBE_CHUNK_BYTES else GENERAL_CHUNK_BYTES
+        val maxChunkSpan = if (bytesRemaining != C.LENGTH_UNSET.toLong() && bytesRemaining > 0L) {
+            minOf(bytesRemaining, chunkLimit)
         } else {
-            "bytes=$startOffset-"
+            chunkLimit
         }
+        var endOffset = startOffset + maxChunkSpan - 1L
+        if (known != null && known > 0L) {
+            endOffset = minOf(endOffset, known - 1L)
+        }
+        return "bytes=$startOffset-${maxOf(startOffset, endOffset)}"
     }
 
     private fun executeWithDriveBypass(
         spec: DataSpec,
-        initialUrl: String,
+        initialKeyUrl: String,
+        startUrl: String,
         rangeHeader: String
     ): Response {
-        var attemptUrl = initialUrl
+        var attemptUrl = startUrl
         var attempt = 0
+        val backoffDelays = longArrayOf(400L, 1000L, 2000L, 3500L, 5000L)
 
         while (true) {
             val req = Request.Builder()
@@ -307,6 +321,11 @@ class LuminaStreamDataSource(
             val res = try {
                 client.newCall(req).execute()
             } catch (ioe: IOException) {
+                if (attempt < MAX_BYPASS_RETRIES) {
+                    sleepQuietly(backoffDelays.getOrElse(attempt) { 3000L })
+                    attempt++
+                    continue
+                }
                 throw HttpDataSource.HttpDataSourceException.createForIOException(
                     ioe,
                     spec,
@@ -315,18 +334,33 @@ class LuminaStreamDataSource(
             }
 
             val ct = res.header("Content-Type").orEmpty().lowercase()
-            if (ct.contains("text/html") && attempt == 0) {
+            if (ct.contains("text/html")) {
                 val html = runCatching { res.body?.string() }.getOrNull().orEmpty()
                 res.close()
-                val confirmUrl = extractDriveConfirmUrl(html)
-                if (confirmUrl != null) {
+                val confirmUrl = extractDriveConfirmUrl(attemptUrl, html)
+                if (confirmUrl != null && attempt < MAX_BYPASS_RETRIES) {
                     attemptUrl = confirmUrl
+                    resolvedRedirectUrls[initialKeyUrl] = confirmUrl
+                    attempt++
+                    continue
+                }
+                val mirrorUrl = switchDriveMirrorUrl(attemptUrl)
+                if (mirrorUrl != null && attempt < MAX_BYPASS_RETRIES) {
+                    attemptUrl = mirrorUrl
+                    sleepQuietly(backoffDelays.getOrElse(attempt) { 1200L })
+                    attempt++
+                    continue
+                }
+                if (attempt < MAX_BYPASS_RETRIES) {
+                    attemptUrl = initialKeyUrl
+                    resolvedRedirectUrls.remove(initialKeyUrl)
+                    sleepQuietly(backoffDelays.getOrElse(attempt) { 1800L })
                     attempt++
                     continue
                 }
                 throw HttpDataSource.InvalidResponseCodeException(
                     429,
-                    "Upstream confirmation gate",
+                    "Upstream busy after retries",
                     null,
                     emptyMap(),
                     spec,
@@ -334,34 +368,75 @@ class LuminaStreamDataSource(
                 )
             }
 
-            if ((res.code == 429 || res.code == 503) && attempt == 0) {
+            if (res.code == 429 || res.code == 503 || res.code == 502 || res.code == 504 || res.code == 500) {
+                val errCode = res.code
+                val errMsg = res.message
+                val retryAfterSec = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 8L)
                 res.close()
-                attempt++
-                try {
-                    Thread.sleep(350)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                if (attempt < MAX_BYPASS_RETRIES) {
+                    if (errCode == 429 && attempt == 1) {
+                        switchDriveMirrorUrl(attemptUrl)?.let { attemptUrl = it }
+                    }
+                    val waitMs = retryAfterSec?.let { it * 1000L } ?: backoffDelays.getOrElse(attempt) { 3000L }
+                    sleepQuietly(waitMs)
+                    attempt++
+                    continue
                 }
-                continue
+                throw HttpDataSource.InvalidResponseCodeException(
+                    errCode,
+                    errMsg,
+                    null,
+                    emptyMap(),
+                    spec,
+                    ByteArray(0)
+                )
             }
 
             return res
         }
     }
 
-    private fun extractDriveConfirmUrl(html: String): String? {
+    private fun switchDriveMirrorUrl(url: String): String? {
+        val id = DRIVE_ID_QUERY_REGEX.find(url)?.groupValues?.getOrNull(1) ?: return null
+        return if (url.contains("drive.usercontent.google.com", ignoreCase = true)) {
+            "https://drive.google.com/uc?export=download&confirm=t&id=$id"
+        } else if (url.contains("drive.google.com", ignoreCase = true)) {
+            "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
+        } else {
+            null
+        }
+    }
+
+    private fun extractDriveConfirmUrl(baseUrl: String, html: String): String? {
         val actionRaw = FORM_ACTION_REGEX.find(html)?.groupValues?.getOrNull(1)
             ?.replace("&amp;", "&")
-            ?: return null
-        val builder = actionRaw.toHttpUrlOrNull()?.newBuilder() ?: return null
-        val inputs = HIDDEN_INPUT_REGEX.findAll(html).toList()
-        if (inputs.isEmpty()) return null
-        for (match in inputs) {
-            val name = match.groupValues[1]
-            val value = match.groupValues[2]
-            builder.setQueryParameter(name, value)
+        if (!actionRaw.isNullOrBlank()) {
+            val resolvedAction = if (actionRaw.startsWith("http", ignoreCase = true)) {
+                actionRaw
+            } else {
+                baseUrl.toHttpUrlOrNull()?.resolve(actionRaw)?.toString() ?: actionRaw
+            }
+            val builder = resolvedAction.toHttpUrlOrNull()?.newBuilder()
+            if (builder != null) {
+                var addedHidden = false
+                for (tagMatch in INPUT_TAG_REGEX.findAll(html)) {
+                    val attrs = tagMatch.groupValues[1]
+                    if (!ATTR_TYPE_HIDDEN_REGEX.containsMatchIn(attrs)) continue
+                    val name = ATTR_NAME_REGEX.find(attrs)?.groupValues?.getOrNull(1) ?: continue
+                    val value = ATTR_VALUE_REGEX.find(attrs)?.groupValues?.getOrNull(1) ?: ""
+                    builder.setQueryParameter(name, value)
+                    addedHidden = true
+                }
+                if (addedHidden) {
+                    return builder.build().toString()
+                }
+            }
         }
-        return builder.build().toString()
+
+        val hrefRaw = CONFIRM_HREF_REGEX.find(html)?.groupValues?.getOrNull(1)
+            ?.replace("&amp;", "&")
+            ?: return null
+        return baseUrl.toHttpUrlOrNull()?.resolve(hrefRaw)?.toString()
     }
 
     private fun parseAndCacheTotal(uriStr: String, contentRange: String?) {
@@ -370,6 +445,14 @@ class LuminaStreamDataSource(
         if (total != null && total > 0L) {
             knownTotal = total
             knownTotalSizes[uriStr] = total
+        }
+    }
+
+    private fun sleepQuietly(ms: Long) {
+        try {
+            Thread.sleep(ms)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 

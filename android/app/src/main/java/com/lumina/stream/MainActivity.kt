@@ -614,6 +614,7 @@ class MainActivity : ComponentActivity() {
                                 categoryWeights = catWeights,
                                 tagWeights = tagWeights,
                                 personalSeed = shuffleSeed,
+                                activePlayingSlug = playingItem?.slug,
                                 onReshuffle = { shuffleSeed = System.currentTimeMillis() },
                                 onPlaySong = { openShow(it) },
                                 onPlayQueue = { title, list -> openPlayQueue(title, list) }

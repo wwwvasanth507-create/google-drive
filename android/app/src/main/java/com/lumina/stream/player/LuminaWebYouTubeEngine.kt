@@ -53,18 +53,9 @@ class LuminaWebYouTubeEngine(
     private var receivedVideoFrame: Boolean = false
     private var fallbackTriggered: Boolean = false
     private var endedReportedForLoad: Boolean = false
-
-    private val onTelemetryBridgeReset: (() -> Unit)? = null
     private var styleConfirmedReady: Boolean = false
-    private val seekUnmaskHandler = Handler(Looper.getMainLooper())
     private var seekingMaskActive: Boolean = false
-
-    private val loadWatchdog = Runnable {
-        if (activeVideoId != null && !receivedVideoFrame && !fallbackTriggered) {
-            fallbackTriggered = true
-            onFallbackRequested("HD stream timeout")
-        }
-    }
+    private var weakNetworkHint: Boolean = false
 
     private val seekMaskTimeoutRunnable = Runnable {
         seekingMaskActive = false
@@ -93,7 +84,6 @@ class LuminaWebYouTubeEngine(
                 if (styleReady) styleConfirmedReady = true
                 if (!receivedVideoFrame && styleReady && videoHeight > 0 && playing && posMs > 120L) {
                     receivedVideoFrame = true
-                    mainHandler.removeCallbacks(loadWatchdog)
                     onFirstFrameReady()
                 }
                 if (seekingMaskActive && styleReady && playing && !buffering) {
@@ -132,7 +122,6 @@ class LuminaWebYouTubeEngine(
             mainHandler.post {
                 if (activeVideoId != null && !fallbackTriggered) {
                     fallbackTriggered = true
-                    mainHandler.removeCallbacks(loadWatchdog)
                     onFallbackRequested("Embed restricted ($code)")
                 }
             }
@@ -210,11 +199,7 @@ class LuminaWebYouTubeEngine(
                     error: WebResourceError?
                 ) {
                     super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true && activeVideoId != null && !fallbackTriggered) {
-                        fallbackTriggered = true
-                        mainHandler.removeCallbacks(loadWatchdog)
-                        onFallbackRequested("WebView network error")
-                    }
+                    // Keep waiting gracefully on offline/DNS dips; NetworkCallback triggers auto-resume when signal returns
                 }
             }
         }.also { webView = it }
@@ -260,9 +245,7 @@ class LuminaWebYouTubeEngine(
         fallbackTriggered = false
         endedReportedForLoad = false
 
-        mainHandler.removeCallbacks(loadWatchdog)
         mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
-        mainHandler.postDelayed(loadWatchdog, 18_000L)
 
         val wv = ensureWebView()
         wv.onResume()
@@ -311,10 +294,14 @@ class LuminaWebYouTubeEngine(
         evalJs("window.__luminaSetCaptions && window.__luminaSetCaptions($enabled);")
     }
 
+    fun setWeakNetworkHint(weak: Boolean) {
+        weakNetworkHint = weak
+        evalJs("window.__luminaSetWeakNet && window.__luminaSetWeakNet($weak);")
+    }
+
     fun stop() {
         activeVideoId = null
         seekingMaskActive = false
-        mainHandler.removeCallbacks(loadWatchdog)
         mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
         webView?.let { wv ->
             wv.stopLoading()
@@ -402,6 +389,15 @@ class LuminaWebYouTubeEngine(
               window.__luminaActiveFilter = activeFilter;
               window.__luminaActiveZoom = activeZoom;
               window.__luminaActiveCaptions = activeCaptions;
+              window.__luminaWeakNet = ${weakNetworkHint};
+              window.__luminaAdaptiveTier = window.__luminaWeakNet ? 'saver' : 'hd';
+
+              window.__luminaSetWeakNet = function(weak) {
+                window.__luminaWeakNet = Boolean(weak);
+                if (window.__luminaWeakNet) {
+                  window.__luminaAdaptiveTier = 'saver';
+                }
+              };
 
               function buildDynamicCss() {
                 var fit = window.__luminaActiveZoom ? 'cover' : 'contain';
@@ -505,8 +501,10 @@ class LuminaWebYouTubeEngine(
               var autoKickCount = 0;
               var hasStartedPlayback = false;
               var captionsAppliedOnce = false;
+              var stallTicks = 0;
+              var smoothTicks = 0;
 
-              function lockTopQuality(mp) {
+              function superviseAdaptiveQuality(mp, bufferedAheadSec, isBufferingNow, isPlayingNow) {
                 if (!mp || typeof mp.getAvailableQualityLevels !== 'function') return '';
                 var levels = mp.getAvailableQualityLevels() || [];
                 var realLevels = [];
@@ -520,21 +518,54 @@ class LuminaWebYouTubeEngine(
                   var ib = order.indexOf(b);
                   return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
                 });
-                var best = realLevels[0];
-                var floor = realLevels.indexOf('hd1080') >= 0 ? 'hd1080'
-                          : (realLevels.indexOf('hd720') >= 0 ? 'hd720' : best);
-                var nowTs = Date.now();
-                var currQ = typeof mp.getPlaybackQuality === 'function' ? mp.getPlaybackQuality() : '';
-                if (currQ !== best || nowTs - lastQualityPush > 2500) {
-                  lastQualityPush = nowTs;
+
+                var navDownlink = (navigator.connection && typeof navigator.connection.downlink === 'number')
+                  ? navigator.connection.downlink : 5.0;
+                var lowBandwidth = Boolean(window.__luminaWeakNet) || (navDownlink > 0 && navDownlink < 2.2);
+
+                if (isBufferingNow) {
+                  stallTicks++;
+                  smoothTicks = 0;
+                } else if (isPlayingNow) {
+                  stallTicks = Math.max(0, stallTicks - 1);
+                  smoothTicks++;
+                }
+
+                if ((lowBandwidth || stallTicks >= 8) && window.__luminaAdaptiveTier !== 'saver') {
+                  window.__luminaAdaptiveTier = 'saver';
+                  smoothTicks = 0;
                   if (typeof mp.setPlaybackQualityRange === 'function') {
-                    mp.setPlaybackQualityRange(floor, best);
+                    mp.setPlaybackQualityRange('small', 'large');
                   }
                   if (typeof mp.setPlaybackQuality === 'function') {
-                    mp.setPlaybackQuality(best);
+                    mp.setPlaybackQuality(realLevels.indexOf('large') >= 0 ? 'large' : 'medium');
+                  }
+                } else if (!lowBandwidth && smoothTicks >= 35 && bufferedAheadSec >= 8 && window.__luminaAdaptiveTier !== 'hd') {
+                  window.__luminaAdaptiveTier = 'hd';
+                  stallTicks = 0;
+                  var bestUp = realLevels[0];
+                  var floorUp = realLevels.indexOf('hd720') >= 0 ? 'hd720' : bestUp;
+                  if (typeof mp.setPlaybackQualityRange === 'function') {
+                    mp.setPlaybackQualityRange(floorUp, bestUp);
+                  }
+                  if (typeof mp.setPlaybackQuality === 'function') {
+                    mp.setPlaybackQuality(realLevels.indexOf('hd1080') >= 0 ? 'hd1080' : bestUp);
                   }
                 }
-                return currQ || best;
+
+                var nowTs = Date.now();
+                var currQ = typeof mp.getPlaybackQuality === 'function' ? mp.getPlaybackQuality() : '';
+                if (nowTs - lastQualityPush > 4500) {
+                  lastQualityPush = nowTs;
+                  if (window.__luminaAdaptiveTier === 'hd' && !lowBandwidth) {
+                    var best = realLevels[0];
+                    var floor = realLevels.indexOf('hd720') >= 0 ? 'hd720' : best;
+                    if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange(floor, best);
+                  } else if (window.__luminaAdaptiveTier === 'saver') {
+                    if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange('small', 'large');
+                  }
+                }
+                return currQ || (window.__luminaAdaptiveTier === 'saver' ? 'medium' : realLevels[0]);
               }
 
               if (window.__luminaTickTimer) {
@@ -561,15 +592,22 @@ class LuminaWebYouTubeEngine(
                     hasStartedPlayback = true;
                   }
 
+                  var bufAhead = 0;
+                  if (v && v.buffered && v.buffered.length > 0 && isFinite(v.currentTime)) {
+                    bufAhead = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
+                  }
+                  var playingPre = Boolean(v && !v.paused && !v.ended && v.readyState >= 2);
+                  var bufferingPre = Boolean(v && !v.paused && !v.ended && v.readyState < 3);
+
                   var qStr = '';
                   if (mp && !adShowing) {
-                    qStr = lockTopQuality(mp);
+                    qStr = superviseAdaptiveQuality(mp, bufAhead, bufferingPre, playingPre);
                     if (!captionsAppliedOnce) {
                       captionsAppliedOnce = true;
                       window.__luminaSetCaptions(window.__luminaActiveCaptions);
                       if (${currentSpeed} !== 1.0) window.__luminaSetSpeed(${currentSpeed});
                     }
-                    if (!hasStartedPlayback && autoKickCount < 24) {
+                    if (!hasStartedPlayback && autoKickCount < 40) {
                       autoKickCount++;
                       if (typeof mp.unMute === 'function') mp.unMute();
                       if (typeof mp.setVolume === 'function') mp.setVolume(100);

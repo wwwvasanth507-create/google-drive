@@ -6,7 +6,10 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -104,6 +107,54 @@ class LuminaPlayerController(
     private var activeUserAgent: String = CatalogRepository.PLAYER_USER_AGENT
     private var topQualityLocked: Boolean = false
     private var pendingFallbackStream: ResolvedStream? = null
+    private var isWeakNetwork: Boolean = false
+    private var transientRetryCount: Int = 0
+    private var bufferingSinceMs: Long = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingRetryRunnable = Runnable {
+        if (activeItem != null) {
+            retry()
+        }
+    }
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post {
+                refreshNetworkStatus()
+                if (activeItem != null && (errorMessage != null || isBuffering)) {
+                    transientRetryCount = 0
+                    if (isWebHdMode) {
+                        if (!hasFirstVideoFrame) webEngine?.reloadCurrent()
+                    } else if (errorMessage != null) {
+                        retry()
+                    }
+                }
+            }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            mainHandler.post {
+                updateBandwidthHint(networkCapabilities)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            mainHandler.post {
+                networkLabel = "Offline"
+                isWeakNetwork = true
+                webEngine?.setWeakNetworkHint(true)
+            }
+        }
+    }
+
+    init {
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+        }
+        refreshNetworkStatus()
+    }
+
     private val streamDataSourceFactory = LuminaStreamDataSource.Factory(
         client = LuminaNetwork.getClient(),
         userAgentProvider = { activeUserAgent }
@@ -112,14 +163,15 @@ class LuminaPlayerController(
     fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
 
-        // Fast-start HTTP/2 LoadControl: 500ms first frame + 45s smooth ahead buffer
+        // Deep adaptive buffer: 400ms instant start, up to 3 minutes buffered ahead for spotty/weak mobile networks
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000, // minBufferMs
-                45_000, // maxBufferMs
-                500,    // fast initial playback start (0.5s!)
-                1_200   // rebuffer threshold
+                45_000,  // minBufferMs
+                180_000, // maxBufferMs (3 minutes ahead buffer!)
+                400,     // bufferForPlaybackMs (fast start)
+                1_500    // bufferForPlaybackAfterRebufferMs
             )
+            .setBackBuffer(30_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -135,11 +187,13 @@ class LuminaPlayerController(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         isBuffering = playbackState == Player.STATE_BUFFERING
+                        bufferingSinceMs = if (isBuffering) System.currentTimeMillis() else 0L
                         isEnded = playbackState == Player.STATE_ENDED
                         if (playbackState == Player.STATE_READY) {
                             errorMessage = null
                             isEnded = false
                             hasFirstVideoFrame = true
+                            transientRetryCount = 0
                             durationMs = exo.duration.coerceAtLeast(0L)
                             applySoundBoost(exo.audioSessionId, soundBoostLevel)
                         }
@@ -169,12 +223,25 @@ class LuminaPlayerController(
                             startStream(currentItem, fallback, resumeAt)
                             return
                         }
+                        if (transientRetryCount < 3 && currentItem != null) {
+                            val delayMs = when (transientRetryCount) {
+                                0 -> 1_000L
+                                1 -> 2_200L
+                                else -> 3_500L
+                            }
+                            transientRetryCount++
+                            isBuffering = true
+                            errorMessage = null
+                            mainHandler.removeCallbacks(pendingRetryRunnable)
+                            mainHandler.postDelayed(pendingRetryRunnable, delayMs)
+                            return
+                        }
                         isBuffering = false
                         val httpCode = findHttpStatusCode(error)
                         errorMessage = if (httpCode != null) {
-                            "Connection bump (HTTP $httpCode). Tap Retry."
+                            "Connection paused (HTTP $httpCode). Waiting for signal or tap Retry."
                         } else {
-                            "Connection bump (${error.errorCodeName}). Tap Retry."
+                            "Connection paused (${error.errorCodeName}). Waiting for signal or tap Retry."
                         }
                     }
                 })
@@ -264,7 +331,10 @@ class LuminaPlayerController(
         bufferedPositionMs = 0L
 
         activeUserAgent = stream.userAgent
-        topQualityLocked = stream.isYouTube || stream.qualityLabel.isNotBlank()
+        topQualityLocked = false
+        transientRetryCount = 0
+        bufferingSinceMs = 0L
+        mainHandler.removeCallbacks(pendingRetryRunnable)
         activeQualityLabel = stream.qualityLabel.ifBlank { item.quality.ifBlank { "HD" } }
         if (stream.isYouTube) {
             pictureMode = PictureMode.HDR_BOOST
@@ -294,6 +364,7 @@ class LuminaPlayerController(
             isPlaying = false
             captionsEnabled = false
             currentStreamKey = "${item.slug}:webhd:${stream.youtubeId}"
+            getOrCreateWebEngine().setWeakNetworkHint(isWeakNetwork)
             getOrCreateWebEngine().loadVideo(
                 videoId = stream.youtubeId,
                 filterCss = pictureModeCssFilter(pictureMode),
@@ -351,6 +422,16 @@ class LuminaPlayerController(
         currentPositionMs = exo.currentPosition.coerceAtLeast(0L)
         durationMs = exo.duration.coerceAtLeast(0L)
         bufferedPositionMs = exo.bufferedPosition.coerceAtLeast(0L)
+        if (isBuffering && bufferingSinceMs > 0L && (System.currentTimeMillis() - bufferingSinceMs) > 6_000L) {
+            val fallback = pendingFallbackStream
+            val item = activeItem
+            if (fallback != null && item != null) {
+                pendingFallbackStream = null
+                bufferingSinceMs = 0L
+                startStream(item, fallback, currentPositionMs)
+                return
+            }
+        }
         if (exo.isPlaying && currentPositionMs > 1500L) {
             onProgressPersist(slug, currentPositionMs)
         }
@@ -487,14 +568,26 @@ class LuminaPlayerController(
     }
 
     fun refreshNetworkStatus() {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val caps = connectivityManager?.getNetworkCapabilities(connectivityManager.activeNetwork)
         networkLabel = when {
             caps == null -> "Offline"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi HD"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
                 if (networkMode == NetworkMode.DATA_SAVER) "Saver" else "Mobile"
             else -> "Online"
+        }
+        updateBandwidthHint(caps)
+    }
+
+    private fun updateBandwidthHint(caps: NetworkCapabilities?) {
+        val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+        val nextWeak = caps == null ||
+            networkMode == NetworkMode.DATA_SAVER ||
+            (downKbps in 1..2200)
+        if (nextWeak != isWeakNetwork) {
+            isWeakNetwork = nextWeak
+            webEngine?.setWeakNetworkHint(nextWeak)
+            player?.let { applyNetworkTrackSelection(it, networkMode, captionsEnabled) }
         }
     }
 
@@ -561,14 +654,13 @@ class LuminaPlayerController(
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
             .setSelectUndeterminedTextLanguage(false)
+            .setForceHighestSupportedBitrate(false)
 
-        if (mode == NetworkMode.DATA_SAVER && !topQualityLocked) {
-            builder.setForceHighestSupportedBitrate(false)
+        if (mode == NetworkMode.DATA_SAVER || (mode == NetworkMode.AUTO && isWeakNetwork)) {
             builder.setMaxVideoBitrate(1_500_000)
         } else {
             builder.clearVideoSizeConstraints()
             builder.setMaxVideoBitrate(Int.MAX_VALUE)
-            builder.setForceHighestSupportedBitrate(topQualityLocked)
         }
         exo.trackSelectionParameters = builder.build()
     }
@@ -592,6 +684,10 @@ class LuminaPlayerController(
     }
 
     fun release() {
+        mainHandler.removeCallbacks(pendingRetryRunnable)
+        runCatching {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        }
         webEngine?.destroy()
         webEngine = null
         loudnessEnhancer?.release()

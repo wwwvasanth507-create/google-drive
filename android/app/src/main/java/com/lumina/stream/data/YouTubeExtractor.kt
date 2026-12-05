@@ -50,6 +50,16 @@ object YouTubeExtractor {
 
         val clients = listOf(
             Triple(
+                "ANDROID",
+                ANDROID_UA,
+                JSONObject()
+                    .put("clientName", "ANDROID")
+                    .put("clientVersion", "20.10.38")
+                    .put("androidSdkVersion", 34)
+                    .put("osName", "Android")
+                    .put("osVersion", "14")
+            ),
+            Triple(
                 "ANDROID_VR",
                 VR_UA,
                 JSONObject()
@@ -60,65 +70,43 @@ object YouTubeExtractor {
                     .put("deviceModel", "Quest 3")
                     .put("osName", "Android")
                     .put("osVersion", "12L")
-            ),
-            Triple(
-                "IOS",
-                IOS_UA,
-                JSONObject()
-                    .put("clientName", "IOS")
-                    .put("clientVersion", "20.11.6")
-                    .put("deviceMake", "Apple")
-                    .put("deviceModel", "iPhone16,2")
-                    .put("osName", "iPhone")
-                    .put("osVersion", "18.3.2.22D82")
-            ),
-            Triple(
-                "ANDROID",
-                ANDROID_UA,
-                JSONObject()
-                    .put("clientName", "ANDROID")
-                    .put("clientVersion", "20.10.38")
-                    .put("androidSdkVersion", 34)
-                    .put("osName", "Android")
-                    .put("osVersion", "14")
             )
         )
 
-        var fallbackResult: ExtractedYouTubeStreams? = null
-        var lastError: Throwable? = null
+        var fallbackMuxedUrl: String? = null
+        var fallbackUa: String = ANDROID_UA
         for ((_, ua, clientJson) in clients) {
             try {
-                val res = queryInnerTubeClient(videoId, ua, clientJson)
+                val res = queryInnerTubeClient(videoId, ua, clientJson, probeAdaptive = false)
+                if (fallbackMuxedUrl.isNullOrBlank()) {
+                    fallbackMuxedUrl = res.muxedFallbackUrl ?: res.videoUrl
+                    fallbackUa = res.userAgent
+                }
                 val heightNum = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
-                if (heightNum >= 720) {
-                    return res.copy(videoId = videoId, preferWebHdEngine = false)
-                }
-                if (fallbackResult == null) {
-                    fallbackResult = res
-                }
-            } catch (t: Throwable) {
-                lastError = t
+                // Adaptive Web-HD engine handles smooth ABR down/up cleanly, so prefer it as primary
+                return ExtractedYouTubeStreams(
+                    videoUrl = fallbackMuxedUrl.orEmpty(),
+                    audioUrl = null,
+                    muxedFallbackUrl = fallbackMuxedUrl,
+                    fallbackVideoUrl = fallbackMuxedUrl,
+                    primaryQualityLabel = if (heightNum >= 720) res.primaryQualityLabel else "Auto HD",
+                    fallbackQualityLabel = "360p",
+                    userAgent = fallbackUa,
+                    videoId = videoId,
+                    preferWebHdEngine = true
+                )
+            } catch (_: Throwable) {
+                // Continue to next client or start Web-HD directly
             }
         }
-        // Raw InnerTube adaptive streams could only reach 360p (403/PoToken gate on >20MB tail):
-        // engage the Chromium SABR-HD Engine for true 1080p/1440p/4K playback, keeping muxed as fallback!
-        if (fallbackResult != null) {
-            return fallbackResult.copy(
-                videoId = videoId,
-                preferWebHdEngine = true,
-                muxedFallbackUrl = fallbackResult.muxedFallbackUrl ?: fallbackResult.videoUrl,
-                fallbackVideoUrl = fallbackResult.videoUrl,
-                primaryQualityLabel = "1080p HD"
-            )
-        }
         return ExtractedYouTubeStreams(
-            videoUrl = "",
+            videoUrl = fallbackMuxedUrl.orEmpty(),
             audioUrl = null,
-            muxedFallbackUrl = null,
-            fallbackVideoUrl = null,
-            primaryQualityLabel = "1080p HD",
+            muxedFallbackUrl = fallbackMuxedUrl,
+            fallbackVideoUrl = fallbackMuxedUrl,
+            primaryQualityLabel = "Auto HD",
             fallbackQualityLabel = "360p",
-            userAgent = VR_UA,
+            userAgent = fallbackUa,
             videoId = videoId,
             preferWebHdEngine = true
         )
@@ -178,7 +166,8 @@ object YouTubeExtractor {
     private fun queryInnerTubeClient(
         videoId: String,
         userAgent: String,
-        clientJson: JSONObject
+        clientJson: JSONObject,
+        probeAdaptive: Boolean = false
     ): ExtractedYouTubeStreams {
         val payload = JSONObject().apply {
             put("videoId", videoId)
@@ -269,9 +258,8 @@ object YouTubeExtractor {
             val top1Muxed = muxedSorted.getOrNull(0)
             val top2Muxed = muxedSorted.getOrNull(1)
 
-            // Verify highest available adaptive tiers (4K -> 1440p -> 1080p -> 720p -> 480p) end-to-end;
-            // only fall back to muxed if the client/network rejects adaptive tail with 403.
-            if (topByTier.isNotEmpty() && bestAudio != null) {
+            // Verify highest available adaptive tiers when direct ExoPlayer adaptive probing is requested
+            if (probeAdaptive && topByTier.isNotEmpty() && bestAudio != null) {
                 val audioOk = tailProbe206(bestAudio.third, bestAudio.second, userAgent)
                 if (audioOk) {
                     val workingCandidates = topByTier.filter { it.height >= 480 }
