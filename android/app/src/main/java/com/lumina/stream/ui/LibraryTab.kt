@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -32,43 +32,46 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.WatchHistoryEntry
 import com.lumina.stream.ui.components.GradientCategoryPill
-import com.lumina.stream.ui.components.MediaListCard
+import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
 
 @Composable
 fun LibraryTab(
-    items: List<MediaItem>,
+    shows: List<CatalogShow>,
     likedSlugs: Set<String>,
     savedSlugs: Set<String>,
     history: Map<String, WatchHistoryEntry>,
-    onPlayItem: (MediaItem) -> Unit,
+    onPlayShow: (CatalogShow) -> Unit,
     onToggleLike: (MediaItem) -> Unit,
     onToggleSave: (MediaItem) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    val likedItems = remember(items, likedSlugs) {
-        items.filter { likedSlugs.contains(it.slug) }
+    val likedShows = remember(shows, likedSlugs) {
+        shows.filter { show -> show.episodes.any { likedSlugs.contains(it.slug) } }
     }
-    val savedItems = remember(items, savedSlugs) {
-        items.filter { savedSlugs.contains(it.slug) }
+    val savedShows = remember(shows, savedSlugs) {
+        shows.filter { show -> show.episodes.any { savedSlugs.contains(it.slug) } }
     }
-    val historyItems = remember(items, history) {
+    val historyShows = remember(shows, history) {
+        val seen = mutableSetOf<String>()
         history.values
             .sortedByDescending { it.lastWatchedAt }
-            .mapNotNull { h -> items.find { it.slug == h.slug } }
+            .mapNotNull { h ->
+                shows.find { s -> s.episodes.any { it.slug == h.slug } }?.takeIf { seen.add(it.id) }
+            }
     }
 
     val shown = when (selectedTab) {
-        0 -> likedItems
-        1 -> savedItems
-        else -> historyItems
+        0 -> likedShows
+        1 -> savedShows
+        else -> historyShows
     }
 
     Column(
@@ -96,9 +99,8 @@ fun LibraryTab(
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Your Library",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
+                        text = "Library",
+                        style = MaterialTheme.typography.titleLarge
                     )
                 }
 
@@ -109,19 +111,19 @@ fun LibraryTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GradientCategoryPill(
-                        label = "Liked (${likedItems.size})",
+                        label = "❤️ ${likedShows.size}",
                         selected = selectedTab == 0,
                         brush = LuminaGradients.Sunset,
                         onClick = { selectedTab = 0 }
                     )
                     GradientCategoryPill(
-                        label = "Saved (${savedItems.size})",
+                        label = "🔖 ${savedShows.size}",
                         selected = selectedTab == 1,
                         brush = LuminaGradients.Ocean,
                         onClick = { selectedTab = 1 }
                     )
                     GradientCategoryPill(
-                        label = "History (${historyItems.size})",
+                        label = "🕒 ${historyShows.size}",
                         selected = selectedTab == 2,
                         brush = LuminaGradients.VioletGlow,
                         onClick = { selectedTab = 2 }
@@ -139,9 +141,9 @@ fun LibraryTab(
                 verticalArrangement = Arrangement.Center
             ) {
                 val emptyText = when (selectedTab) {
-                    0 -> "Tap the heart icon on any movie or music video — we'll learn your taste and suggest more."
-                    1 -> "Bookmark titles to keep your personal watchlist ready here."
-                    else -> "Videos you watch appear here with resume timestamps."
+                    0 -> "Tap ❤️ on any poster to add here"
+                    1 -> "Tap 🔖 on any poster to save here"
+                    else -> "Tap ▶ on any poster to watch"
                 }
                 Text(
                     text = emptyText,
@@ -155,23 +157,34 @@ fun LibraryTab(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp)
             ) {
-                items(shown, key = { "lib_${selectedTab}_${it.slug}" }) { item ->
-                    val pos = history[item.slug]?.positionMs ?: 0L
-                    val resumeLbl = if (selectedTab == 2 && pos > 2000L) "Resume" else null
-                    MediaListCard(
-                        item = item,
-                        isLiked = likedSlugs.contains(item.slug),
-                        isSaved = savedSlugs.contains(item.slug),
-                        resumeLabel = resumeLbl,
-                        accentBrush = when (selectedTab) {
-                            0 -> LuminaGradients.Sunset
-                            1 -> LuminaGradients.Ocean
-                            else -> LuminaGradients.VioletGlow
-                        },
-                        onPlay = { onPlayItem(item) },
-                        onToggleLike = { onToggleLike(item) },
-                        onToggleSave = { onToggleSave(item) }
-                    )
+                val rows = shown.chunked(2)
+                itemsIndexed(rows) { _, pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        pair.forEach { show ->
+                            HotstarPosterCard(
+                                show = show,
+                                isLiked = show.episodes.any { likedSlugs.contains(it.slug) },
+                                isSaved = show.episodes.any { savedSlugs.contains(it.slug) },
+                                accentBrush = when (selectedTab) {
+                                    0 -> LuminaGradients.Sunset
+                                    1 -> LuminaGradients.Ocean
+                                    else -> LuminaGradients.VioletGlow
+                                },
+                                modifier = Modifier.weight(1f),
+                                onPlay = { onPlayShow(show) },
+                                onToggleLike = { onToggleLike(show.primaryItem) },
+                                onToggleSave = { onToggleSave(show.primaryItem) }
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }

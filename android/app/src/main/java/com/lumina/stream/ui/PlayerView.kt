@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +16,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ClosedCaptionOff
 import androidx.compose.material.icons.rounded.Favorite
@@ -50,7 +54,10 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AssistChip
@@ -61,6 +68,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +76,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,17 +102,27 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.ui.PlayerView
 import com.lumina.stream.R
+import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.player.LuminaPlayerController
+import com.lumina.stream.ui.components.GradientActionButton
+import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.delay
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StreamPlayerScreen(
     item: MediaItem,
+    seriesShow: CatalogShow?,
+    prevEpisode: MediaItem?,
+    nextEpisode: MediaItem?,
+    autoPlayNext: Boolean,
     controller: LuminaPlayerController,
     isLiked: Boolean,
     isSaved: Boolean,
+    onToggleAutoPlayNext: () -> Unit,
+    onSelectEpisode: (MediaItem) -> Unit,
     onToggleLike: () -> Unit,
     onToggleSave: () -> Unit,
     onMinimizeToMiniPlayer: () -> Unit
@@ -115,8 +134,25 @@ fun StreamPlayerScreen(
     var isFullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var captionToast by remember { mutableStateOf<String?>(null) }
+    var selectedSeason by remember(item.slug) { mutableIntStateOf(item.season ?: 1) }
 
-    // Auto-hide YouTube overlay after 3 seconds while playing
+    var countdownSeconds by remember(item.slug, controller.isEnded) { mutableStateOf<Int?>(null) }
+    var countdownCancelled by remember(item.slug) { mutableStateOf(false) }
+
+    // Trigger 5-second Auto-Play Next countdown when episode finishes
+    LaunchedEffect(controller.isEnded, autoPlayNext, nextEpisode?.slug, countdownCancelled) {
+        if (controller.isEnded && autoPlayNext && nextEpisode != null && !countdownCancelled) {
+            for (sec in 5 downTo 1) {
+                countdownSeconds = sec
+                delay(1000L)
+            }
+            countdownSeconds = null
+            onSelectEpisode(nextEpisode)
+        } else {
+            countdownSeconds = null
+        }
+    }
+
     LaunchedEffect(controlsVisible, controller.isPlaying) {
         if (controlsVisible && controller.isPlaying) {
             delay(3000L)
@@ -195,7 +231,7 @@ fun StreamPlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (controller.isBuffering && controller.errorMessage == null) {
+            if (controller.isBuffering && controller.errorMessage == null && countdownSeconds == null) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
                     color = Color(0xFF60A5FA)
@@ -208,7 +244,7 @@ fun StreamPlayerScreen(
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 50.dp)
+                        .padding(top = 46.dp)
                 ) {
                     Text(
                         text = note,
@@ -216,6 +252,49 @@ fun StreamPlayerScreen(
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
+                }
+            }
+
+            // Auto-Play Next Episode 5s Countdown Card
+            if (countdownSeconds != null && nextEpisode != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xD9070A14))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "NEXT EPISODE IN ${countdownSeconds}s",
+                        color = Color(0xFF93C5FD),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = nextEpisode.title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GradientActionButton(
+                            text = "Play Now",
+                            icon = Icons.Rounded.PlayArrow,
+                            brush = LuminaGradients.Prism,
+                            onClick = { onSelectEpisode(nextEpisode) }
+                        )
+                        OutlinedButton(
+                            onClick = { countdownCancelled = true },
+                            border = BorderStroke(1.dp, Color(0x66FFFFFF))
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Stop", color = Color.White)
+                        }
+                    }
                 }
             }
 
@@ -233,14 +312,13 @@ fun StreamPlayerScreen(
                     Button(onClick = { controller.retry() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry Stream")
+                        Text("Retry")
                     }
                 }
             }
 
-            // YouTube-style overlay anchored at top, center, and very bottom edge
             AnimatedVisibility(
-                visible = controlsVisible && controller.errorMessage == null,
+                visible = controlsVisible && controller.errorMessage == null && countdownSeconds == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
@@ -258,7 +336,7 @@ fun StreamPlayerScreen(
                             )
                         )
                 ) {
-                    // Top Bar: Minimize to Mini-Player PiP, Title, CC, Like, Save
+                    // Top Bar: Down arrow, Title, CC, Zoom, Like, Save
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -267,15 +345,11 @@ fun StreamPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = {
-                            if (isFullscreen) {
-                                setFullscreen(false)
-                            } else {
-                                onMinimizeToMiniPlayer()
-                            }
+                            if (isFullscreen) setFullscreen(false) else onMinimizeToMiniPlayer()
                         }) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Minimize to Mini Player",
+                                contentDescription = "Minimize",
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -295,7 +369,7 @@ fun StreamPlayerScreen(
                             captionToast = when {
                                 !controller.captionsEnabled -> "Captions: OFF"
                                 controller.hasCaptionTrack -> "Captions: ON"
-                                else -> "Captions: ON (No embedded subtitles in this file)"
+                                else -> "Captions: ON (No subtitle track)"
                             }
                         }) {
                             Icon(
@@ -312,7 +386,7 @@ fun StreamPlayerScreen(
                         IconButton(onClick = { controller.toggleZoomFill() }) {
                             Icon(
                                 imageVector = Icons.Rounded.AspectRatio,
-                                contentDescription = "Zoom/Fit",
+                                contentDescription = "Zoom",
                                 tint = if (controller.zoomFill) Color(0xFF34D399) else Color.White
                             )
                         }
@@ -334,35 +408,46 @@ fun StreamPlayerScreen(
                         }
                     }
 
-                    // Center Play/Pause + 10s Skip
+                    // Center Controls: Prev Ep | -10s | Play/Pause | +10s | Next Ep
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (prevEpisode != null) {
+                            IconButton(
+                                onClick = { onSelectEpisode(prevEpisode) },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000))
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Previous Episode",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = {
                                 controller.seekBy(-10_000L)
                                 controlsVisible = true
                             },
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
                         ) {
-                            Icon(
-                                Icons.Rounded.Replay10,
-                                contentDescription = "Back 10s",
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Icon(Icons.Rounded.Replay10, contentDescription = "Back 10s", tint = Color.White)
                         }
 
                         Box(
                             modifier = Modifier
                                 .size(58.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x88000000))
+                                .background(Color(0x99000000))
                                 .clickable {
                                     controller.togglePlayPause()
                                     controlsVisible = true
@@ -387,20 +472,31 @@ fun StreamPlayerScreen(
                                 controlsVisible = true
                             },
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
                         ) {
-                            Icon(
-                                Icons.Rounded.Forward10,
-                                contentDescription = "Forward 10s",
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s", tint = Color.White)
+                        }
+
+                        if (nextEpisode != null) {
+                            IconButton(
+                                onClick = { onSelectEpisode(nextEpisode) },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000))
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SkipNext,
+                                    contentDescription = "Next Episode",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
 
-                    // YouTube-style Bottom Bar (Timestamp + Fullscreen + Flush SeekBar at bottom edge!)
+                    // YouTube-style flush Bottom SeekBar + Timestamp + Fullscreen
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -420,7 +516,6 @@ fun StreamPlayerScreen(
                                 text = "${formatMs(controller.currentPositionMs)} / ${formatMs(controller.durationMs)}",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(start = 4.dp)
                             )
 
@@ -436,7 +531,6 @@ fun StreamPlayerScreen(
                                         text = controller.pictureMode.label,
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
@@ -506,8 +600,7 @@ fun StreamPlayerScreen(
                 Spacer(modifier = Modifier.width(9.dp))
                 Text(
                     text = "LUMINA",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold
+                    style = MaterialTheme.typography.titleLarge
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
@@ -519,8 +612,7 @@ fun StreamPlayerScreen(
                     Text(
                         text = "CINEMA",
                         color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
             }
@@ -542,11 +634,7 @@ fun StreamPlayerScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "Mini",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(text = "Mini", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -559,11 +647,27 @@ fun StreamPlayerScreen(
                 .clip(RoundedCornerShape(18.dp))
         )
 
-        // Enhancement Strip: Picture HD, Captions, Audio Boost, Speed, Network Optimization
+        // Enhancement Strip: Auto-Next, Picture HD, Captions, Audio Boost, Network, Speed
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (seriesShow?.isSeries == true) {
+                item {
+                    AssistChip(
+                        onClick = onToggleAutoPlayNext,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Repeat,
+                                contentDescription = null,
+                                tint = if (autoPlayNext) Color(0xFF10B981) else Color.Gray,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        },
+                        label = { Text(if (autoPlayNext) "Auto-Next: ON" else "Auto-Next: OFF") }
+                    )
+                }
+            }
             item {
                 AssistChip(
                     onClick = { controller.cyclePictureMode() },
@@ -596,7 +700,7 @@ fun StreamPlayerScreen(
                             modifier = Modifier.size(17.dp)
                         )
                     },
-                    label = { Text(if (controller.captionsEnabled) "Captions: ON" else "Captions: OFF") }
+                    label = { Text(if (controller.captionsEnabled) "CC: ON" else "CC: OFF") }
                 )
             }
             item {
@@ -629,7 +733,7 @@ fun StreamPlayerScreen(
                             modifier = Modifier.size(17.dp)
                         )
                     },
-                    label = { Text("Net: ${controller.networkMode.label} (${controller.networkLabel})") }
+                    label = { Text("Net: ${controller.networkMode.label}") }
                 )
             }
             item {
@@ -648,57 +752,99 @@ fun StreamPlayerScreen(
             }
         }
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(LuminaGradients.Prism)
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = item.quality,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+        // Series Season 1 / Season 2 + Visual Numbered Episode Picker!
+        if (seriesShow != null && seriesShow.isSeries) {
+            val seasonNums = seriesShow.seasons.keys.sorted()
+            val episodesInSeason = seriesShow.seasons[selectedSeason] ?: seriesShow.episodes
+
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
-                    text = "${item.category} • ${item.durationLabel} • ${item.sizeLabel}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = seriesShow.title,
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Big clear Season 1 | Season 2 pills
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    seasonNums.forEach { sNum ->
+                        val count = seriesShow.seasons[sNum]?.size ?: 0
+                        GradientCategoryPill(
+                            label = "S$sNum ($count)",
+                            selected = selectedSeason == sNum,
+                            brush = if (sNum == 1) LuminaGradients.Ocean else LuminaGradients.Sunset,
+                            onClick = { selectedSeason = sNum }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Simple large numbered episode pills (easy for everyone, including non-readers!)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    episodesInSeason.forEachIndexed { idx, ep ->
+                        val epNum = ep.episode ?: (idx + 1)
+                        val isCurrent = ep.slug == item.slug
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isCurrent) LuminaGradients.Prism
+                                    else Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                    )
+                                )
+                                .clickable { onSelectEpisode(ep) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isCurrent) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = String.format("%02d", epNum),
+                                    color = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+        } else {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = item.subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = item.description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
-        if (item.chapters.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(20.dp))
+        if (item.chapters.isNotEmpty() && seriesShow?.isSeries != true) {
+            Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "Key Scenes",
+                text = "Scenes",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -709,7 +855,7 @@ fun StreamPlayerScreen(
                 itemsIndexed(item.chapters) { index, ch ->
                     Card(
                         modifier = Modifier
-                            .width(205.dp)
+                            .width(190.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .clickable { controller.seekTo(ch.timeSeconds * 1000L) },
                         colors = CardDefaults.cardColors(
@@ -725,24 +871,15 @@ fun StreamPlayerScreen(
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = "Scene 0${index + 1} • ${formatMs(ch.timeSeconds * 1000L)}",
+                                    text = "0${index + 1} • ${formatMs(ch.timeSeconds * 1000L)}",
                                     color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = ch.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = ch.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2
+                                style = MaterialTheme.typography.titleSmall
                             )
                         }
                     }
@@ -814,21 +951,18 @@ private fun YouTubeSeekBar(
             val y = (size.height - barH) / 2f
             val radius = CornerRadius(barH / 2f, barH / 2f)
 
-            // Base track
             drawRoundRect(
                 color = Color(0x55FFFFFF),
                 topLeft = Offset(0f, y),
                 size = Size(size.width, barH),
                 cornerRadius = radius
             )
-            // Buffered track
             drawRoundRect(
                 color = Color(0x88FFFFFF),
                 topLeft = Offset(0f, y),
                 size = Size(size.width * bufferedFraction, barH),
                 cornerRadius = radius
             )
-            // Played YouTube crimson-prism bar
             val playedW = size.width * playedFraction
             drawRoundRect(
                 brush = Brush.horizontalGradient(
@@ -838,7 +972,6 @@ private fun YouTubeSeekBar(
                 size = Size(playedW, barH),
                 cornerRadius = radius
             )
-            // Scrubber thumb dot
             drawCircle(
                 color = Color(0xFFFF1744),
                 radius = if (draggingFraction != null) 8.dp.toPx() else 5.5.dp.toPx(),

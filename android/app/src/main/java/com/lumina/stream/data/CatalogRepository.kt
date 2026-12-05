@@ -133,6 +133,12 @@ class CatalogRepository(private val context: Context) {
                     rawPoster.startsWith("/") -> "$REPO_RAW/public$rawPoster"
                     else -> "$REPO_RAW/public/$rawPoster"
                 }
+                val rawBanner = obj.optString("banner", rawPoster)
+                val bannerUrl = when {
+                    rawBanner.startsWith("http") -> rawBanner
+                    rawBanner.startsWith("/") -> "$REPO_RAW/public$rawBanner"
+                    else -> "$REPO_RAW/public/$rawBanner"
+                }
 
                 val tagsArr = obj.optJSONArray("tags")
                 val tags = buildList {
@@ -172,7 +178,12 @@ class CatalogRepository(private val context: Context) {
                         sizeLabel = obj.optString("sizeLabel", ""),
                         formatNote = obj.optString("formatNote", "").ifBlank { null },
                         posterUrl = posterUrl,
+                        bannerUrl = bannerUrl,
                         directUrl = obj.optString("directUrl", ""),
+                        seriesId = obj.optString("seriesId", "").ifBlank { null },
+                        seriesTitle = obj.optString("seriesTitle", "").ifBlank { null },
+                        season = if (obj.has("season")) obj.optInt("season") else null,
+                        episode = if (obj.has("episode")) obj.optInt("episode") else null,
                         tags = tags,
                         chapters = chapters
                     )

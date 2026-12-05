@@ -18,13 +18,87 @@ export interface MediaItem {
   sizeLabel: string;
   formatNote?: string;
   poster: string;
+  banner?: string;
   directUrl?: string;
+  seriesId?: string;
+  seriesTitle?: string;
+  season?: number;
+  episode?: number;
   tags: string[];
   chapters: MediaChapter[];
+}
+
+export interface CatalogShow {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  poster: string;
+  banner: string;
+  quality: string;
+  primaryItem: MediaItem;
+  episodes: MediaItem[];
+  seasons: Record<number, MediaItem[]>;
+  isSeries: boolean;
 }
 
 export interface CatalogDatabase {
   version: string;
   streamBaseUrl?: string;
   items: MediaItem[];
+}
+
+export function groupItemsIntoShows(items: MediaItem[]): CatalogShow[] {
+  const map = new Map<string, MediaItem[]>();
+  for (const item of items) {
+    const key = item.seriesId || item.slug;
+    const list = map.get(key) || [];
+    list.push(item);
+    map.set(key, list);
+  }
+
+  const shows: CatalogShow[] = [];
+  for (const [id, rawEps] of map.entries()) {
+    const sorted = [...rawEps].sort(
+      (a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0)
+    );
+    const first = sorted[0];
+    const isSeries = sorted.length > 1 || Boolean(first.seriesId);
+    const seasons: Record<number, MediaItem[]> = {};
+    for (const ep of sorted) {
+      const s = ep.season || 1;
+      seasons[s] = seasons[s] || [];
+      seasons[s].push(ep);
+    }
+    shows.push({
+      id,
+      title: first.seriesTitle || first.title,
+      subtitle: isSeries
+        ? `${Object.keys(seasons).length} Seasons • ${sorted.length} Episodes`
+        : first.subtitle,
+      category: first.category,
+      poster: first.poster,
+      banner: first.banner || first.poster,
+      quality: first.quality,
+      primaryItem: first,
+      episodes: sorted,
+      seasons,
+      isSeries,
+    });
+  }
+  return shows;
+}
+
+export function findAdjacentEpisode(
+  items: MediaItem[],
+  current: MediaItem,
+  offset: number
+): MediaItem | null {
+  if (!current.seriesId) return null;
+  const eps = items
+    .filter((i) => i.seriesId === current.seriesId)
+    .sort((a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0));
+  const idx = eps.findIndex((e) => e.slug === current.slug);
+  if (idx === -1) return null;
+  return eps[idx + offset] || null;
 }

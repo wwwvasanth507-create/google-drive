@@ -57,6 +57,8 @@ class LuminaPlayerController(
         private set
     var isBuffering by mutableStateOf(false)
         private set
+    var isEnded by mutableStateOf(false)
+        private set
     var currentPositionMs by mutableLongStateOf(0L)
         private set
     var durationMs by mutableLongStateOf(0L)
@@ -118,8 +120,10 @@ class LuminaPlayerController(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         isBuffering = playbackState == Player.STATE_BUFFERING
+                        isEnded = playbackState == Player.STATE_ENDED
                         if (playbackState == Player.STATE_READY) {
                             errorMessage = null
+                            isEnded = false
                             durationMs = exo.duration.coerceAtLeast(0L)
                             applySoundBoost(exo.audioSessionId, soundBoostLevel)
                         }
@@ -148,6 +152,7 @@ class LuminaPlayerController(
         val sameSource = activeItem?.slug == item.slug && currentStreamUrl == streamUrl && player != null
         activeItem = item
         isExpanded = true
+        isEnded = false
         errorMessage = null
 
         val exo = getOrCreatePlayer()
@@ -186,6 +191,7 @@ class LuminaPlayerController(
 
     fun seekTo(positionMs: Long) {
         val exo = player ?: return
+        isEnded = false
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(positionMs))
         exo.seekTo(clamped)
         currentPositionMs = clamped

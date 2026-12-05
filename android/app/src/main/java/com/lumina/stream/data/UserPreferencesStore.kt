@@ -12,6 +12,7 @@ class UserPreferencesStore(context: Context) {
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_PROFILE_NAME = "profile_name"
         private const val KEY_AUTO_SYNC = "auto_sync_enabled"
+        private const val KEY_AUTO_PLAY_NEXT = "auto_play_next"
         private const val KEY_LIKED_SLUGS = "liked_slugs"
         private const val KEY_SAVED_SLUGS = "saved_slugs"
         private const val KEY_HISTORY_JSON = "watch_history_json"
@@ -35,6 +36,12 @@ class UserPreferencesStore(context: Context) {
 
     fun setAutoSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_SYNC, enabled).apply()
+    }
+
+    fun isAutoPlayNextEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true)
+
+    fun setAutoPlayNextEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PLAY_NEXT, enabled).apply()
     }
 
     fun getLikedSlugs(): Set<String> = prefs.getStringSet(KEY_LIKED_SLUGS, emptySet())?.toSet() ?: emptySet()

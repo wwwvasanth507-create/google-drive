@@ -1,80 +1,64 @@
 package com.lumina.stream.data
 
+import kotlin.random.Random
+
 object RecommendationEngine {
 
     /**
-     * Ranks catalog items based on the user's learned category weights, tag affinities,
-     * liked/saved signals, and watch history, returning clear reason badges.
+     * Ranks shows (bundled Series + standalone Movies) based on learned taste + session shuffle.
      */
-    fun recommend(
-        items: List<MediaItem>,
+    fun recommendShows(
+        shows: List<CatalogShow>,
         likedSlugs: Set<String>,
         savedSlugs: Set<String>,
         history: Map<String, WatchHistoryEntry>,
         categoryWeights: Map<String, Double>,
-        tagWeights: Map<String, Double>
+        tagWeights: Map<String, Double>,
+        shuffleSeed: Long
     ): List<RecommendedItem> {
-        if (items.isEmpty()) return emptyList()
+        if (shows.isEmpty()) return emptyList()
 
+        val rng = Random(shuffleSeed)
         val hasLearnedSignals = categoryWeights.isNotEmpty() || tagWeights.isNotEmpty() ||
             likedSlugs.isNotEmpty() || savedSlugs.isNotEmpty() || history.isNotEmpty()
 
-        val lastWatchedTitle = history.values
-            .maxByOrNull { it.lastWatchedAt }
-            ?.let { h -> items.find { it.slug == h.slug } }
+        return shows.map { show ->
+            val rep = show.primaryItem
+            val jitter = rng.nextDouble(0.0, 2.2)
 
-        return items.mapIndexed { index, item ->
             if (!hasLearnedSignals) {
-                return@mapIndexed RecommendedItem(
-                    item = item,
-                    score = (items.size - index).toDouble(),
-                    reason = "Popular Pick • ${item.category}"
+                return@map RecommendedItem(
+                    show = show,
+                    score = jitter,
+                    reason = if (show.isSeries) "${show.seasons.size} Seasons" else rep.quality
                 )
             }
 
-            var score = 0.0
-            val catWeight = categoryWeights[item.category] ?: 0.0
-            score += catWeight * 1.4
+            var score = jitter
+            val catWeight = categoryWeights[show.category] ?: 0.0
+            score += catWeight * 1.3
 
-            val matchedTags = item.tags
+            val matchedTags = rep.tags
                 .map { tag -> tag to (tagWeights[tag] ?: 0.0) }
                 .filter { it.second > 0.0 }
                 .sortedByDescending { it.second }
 
             score += matchedTags.sumOf { it.second }
 
-            if (likedSlugs.contains(item.slug)) score += 3.0
-            if (savedSlugs.contains(item.slug)) score += 2.0
-
-            val watchInfo = history[item.slug]
-            if (watchInfo == null) {
-                // Discovery boost for fresh titles matching learned taste
-                if (catWeight > 0 || matchedTags.isNotEmpty()) {
-                    score += 4.5
-                }
-            } else {
-                score += (watchInfo.watchCount.coerceAtMost(5)) * 0.8
-            }
+            val anyLiked = show.episodes.any { likedSlugs.contains(it.slug) }
+            val anySaved = show.episodes.any { savedSlugs.contains(it.slug) }
+            if (anyLiked) score += 3.0
+            if (anySaved) score += 2.0
 
             val reason = when {
-                watchInfo == null && matchedTags.isNotEmpty() ->
-                    "Recommended • Matches ${matchedTags.take(2).joinToString(" • ") { it.first }}"
-                watchInfo == null && catWeight > 0 ->
-                    "For Your ${item.category} Taste"
-                lastWatchedTitle != null && lastWatchedTitle.slug != item.slug &&
-                    lastWatchedTitle.category == item.category ->
-                    "Because you watched ${lastWatchedTitle.title}"
-                likedSlugs.contains(item.slug) ->
-                    "From Your Liked Picks"
-                savedSlugs.contains(item.slug) ->
-                    "In Your Watchlist"
-                matchedTags.isNotEmpty() ->
-                    "Matches ${matchedTags.first().first}"
-                else ->
-                    "Featured • ${item.category}"
+                anyLiked -> "❤️ Liked"
+                anySaved -> "🔖 Saved"
+                matchedTags.isNotEmpty() -> matchedTags.first().first
+                show.isSeries -> "${show.seasons.size} Seasons"
+                else -> rep.quality
             }
 
-            RecommendedItem(item = item, score = score, reason = reason)
+            RecommendedItem(show = show, score = score, reason = reason)
         }.sortedByDescending { it.score }
     }
 }

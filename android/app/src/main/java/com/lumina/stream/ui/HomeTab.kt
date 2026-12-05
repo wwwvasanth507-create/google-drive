@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,68 +54,73 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.lumina.stream.R
-import com.lumina.stream.data.CatalogDatabase
+import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.data.WatchHistoryEntry
 import com.lumina.stream.ui.components.CreativeIconBadge
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
-import com.lumina.stream.ui.components.MediaListCard
-import com.lumina.stream.ui.components.RecommendationRailCard
+import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
-import java.util.Calendar
+import kotlin.random.Random
 
 @Composable
 fun HomeTab(
-    catalog: CatalogDatabase,
+    shows: List<CatalogShow>,
     recommendations: List<RecommendedItem>,
     likedSlugs: Set<String>,
     savedSlugs: Set<String>,
     history: Map<String, WatchHistoryEntry>,
+    shuffleSeed: Long,
     isBusy: Boolean,
     isDarkTheme: Boolean,
-    liveUpdateBanner: String?,
+    onReshuffle: () -> Unit,
     onToggleTheme: () -> Unit,
     onRefreshCatalog: () -> Unit,
-    onPlayItem: (MediaItem) -> Unit,
+    onPlayShow: (CatalogShow) -> Unit,
     onToggleLike: (MediaItem) -> Unit,
     onToggleSave: (MediaItem) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
 
-    val greeting = remember {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        when {
-            hour < 12 -> "Good Morning"
-            hour < 17 -> "Good Afternoon"
-            else -> "Good Evening"
-        }
+    val shuffledShows = remember(shows, shuffleSeed) {
+        shows.shuffled(Random(shuffleSeed))
     }
 
-    val categories = remember(catalog.items) {
-        listOf("All") + catalog.items.map { it.category }.distinct()
+    val categories = remember(shows) {
+        listOf("All") + shows.map { it.category }.distinct()
     }
 
-    val filtered = remember(catalog.items, selectedCategory) {
-        if (selectedCategory == "All") catalog.items
-        else catalog.items.filter { it.category == selectedCategory }
+    val filteredShows = remember(shuffledShows, selectedCategory) {
+        if (selectedCategory == "All") shuffledShows
+        else shuffledShows.filter { it.category == selectedCategory }
     }
 
-    val continueItems = remember(catalog.items, history) {
+    val heroShow = shuffledShows.firstOrNull()
+
+    val continueShows = remember(shows, history) {
+        val seenShowIds = mutableSetOf<String>()
         history.values
             .filter { it.positionMs > 2000L }
             .sortedByDescending { it.lastWatchedAt }
-            .mapNotNull { h -> catalog.items.find { it.slug == h.slug }?.let { it to h } }
+            .mapNotNull { h ->
+                shows.find { show -> show.episodes.any { it.slug == h.slug } }?.takeIf {
+                    seenShowIds.add(it.id)
+                }
+            }
     }
 
-    val heroItem = recommendations.firstOrNull()?.item ?: catalog.items.firstOrNull()
-    val secondaryBentoItem = recommendations.getOrNull(1)?.item ?: catalog.items.lastOrNull()
+    val accents = listOf(
+        LuminaGradients.Prism,
+        LuminaGradients.Ocean,
+        LuminaGradients.Sunset,
+        LuminaGradients.VioletGlow,
+        LuminaGradients.Emerald
+    )
 
     Column(
         modifier = Modifier
@@ -122,11 +128,11 @@ fun HomeTab(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
-        // Airy Editorial Top Bar
+        // Clean Brand Header with Visual Action Orbs (Shuffle, Sync, Day/Night)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -136,50 +142,33 @@ fun HomeTab(
                     contentDescription = "LUMINA Logo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(13.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = greeting,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "LUMINA",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Spacer(modifier = Modifier.width(7.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(LuminaGradients.Emerald)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "LIVE",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = "LUMINA",
+                    style = MaterialTheme.typography.titleLarge
+                )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CreativeIconBadge(
+                    icon = Icons.Rounded.Shuffle,
+                    brush = LuminaGradients.Sunset,
+                    contentDescription = "Shuffle",
+                    onClick = onReshuffle
+                )
+                CreativeIconBadge(
                     icon = Icons.Rounded.Sync,
                     brush = LuminaGradients.Ocean,
-                    contentDescription = "Sync Live Catalog",
+                    contentDescription = "Sync",
                     onClick = onRefreshCatalog
                 )
                 CreativeIconBadge(
                     icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    brush = if (isDarkTheme) LuminaGradients.Sunset else LuminaGradients.VioletGlow,
-                    contentDescription = "Toggle Theme",
+                    brush = if (isDarkTheme) LuminaGradients.Emerald else LuminaGradients.VioletGlow,
+                    contentDescription = "Theme",
                     onClick = onToggleTheme
                 )
             }
@@ -193,47 +182,27 @@ fun HomeTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 104.dp)
         ) {
-            liveUpdateBanner?.let { msg ->
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(11.dp)
-                        )
-                    }
-                }
-            }
-
-            // Editorial Spotlight Hero Card
-            heroItem?.let { hero ->
-                val heroLiked = likedSlugs.contains(hero.slug)
-                val heroSaved = savedSlugs.contains(hero.slug)
-                val heroReason = recommendations.firstOrNull { it.item.slug == hero.slug }?.reason
+            // JioHotstar-style Full Visual Hero Poster (NO text clutter!)
+            heroShow?.let { hero ->
+                val heroPrimary = hero.primaryItem
+                val heroLiked = hero.episodes.any { likedSlugs.contains(it.slug) }
+                val heroSaved = hero.episodes.any { savedSlugs.contains(it.slug) }
 
                 item {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                             .clip(RoundedCornerShape(26.dp))
-                            .clickable { onPlayItem(hero) },
+                            .clickable { onPlayShow(hero) },
                         border = BorderStroke(1.5.dp, LuminaGradients.Prism),
                         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 11f)
+                                .aspectRatio(0.86f)
                         ) {
                             AsyncImage(
                                 model = hero.posterUrl,
@@ -243,185 +212,89 @@ fun HomeTab(
                             )
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .align(Alignment.BottomCenter)
                                     .background(
                                         Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color(0x18000000),
-                                                Color(0x66090D1C),
-                                                Color(0xF0070A14)
-                                            )
+                                            colors = listOf(Color.Transparent, Color(0xEC060914))
                                         )
                                     )
                             )
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(16.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(LuminaGradients.Sunset)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = heroReason ?: "${hero.badge} • ${hero.quality}",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = hero.title,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.headlineSmall
-                                )
-                                Text(
-                                    text = hero.subtitle,
-                                    color = Color(0xFFE0E7FF),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    GradientActionButton(
-                                        text = "Watch Now",
-                                        icon = Icons.Rounded.PlayArrow,
-                                        brush = LuminaGradients.Prism,
-                                        onClick = { onPlayItem(hero) }
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0x44FFFFFF)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        IconButton(onClick = { onToggleLike(hero) }) {
-                                            Icon(
-                                                imageVector = if (heroLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                contentDescription = "Like",
-                                                tint = if (heroLiked) Color(0xFFFF4D79) else Color.White
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0x44FFFFFF)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        IconButton(onClick = { onToggleSave(hero) }) {
-                                            Icon(
-                                                imageVector = if (heroSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                                contentDescription = "Save",
-                                                tint = if (heroSaved) Color(0xFF60A5FA) else Color.White
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
-            // Asymmetric 2-Column Bento Quick Tiles
-            item {
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    secondaryBentoItem?.let { quick ->
-                        Card(
-                            modifier = Modifier
-                                .weight(1.15f)
-                                .height(104.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { onPlayItem(quick) },
-                            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-                        ) {
+                            // Minimal visual pill (Seasons / Quality)
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(LuminaGradients.Ocean)
+                                    .align(Alignment.TopStart)
                                     .padding(14.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(LuminaGradients.Sunset)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
-                                Column(modifier = Modifier.align(Alignment.TopStart)) {
-                                    Text(
-                                        text = "QUICK PLAY",
-                                        color = Color(0xFFE0F2FE),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = quick.title,
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                                 Text(
-                                    text = "${quick.durationLabel} →",
+                                    text = if (hero.isSeries) {
+                                        "${hero.seasons.size} Seasons • ${hero.episodes.size} Ep"
+                                    } else {
+                                        hero.quality
+                                    },
                                     color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.align(Alignment.BottomStart)
-                                )
-                            }
-                        }
-                    }
-
-                    Card(
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .height(104.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable {
-                                selectedCategory = if (selectedCategory == "Music Cinema") "All" else "Music Cinema"
-                            },
-                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(LuminaGradients.VioletGlow)
-                                .padding(14.dp)
-                        ) {
-                            Column(modifier = Modifier.align(Alignment.TopStart)) {
-                                Text(
-                                    text = "LIBRARY",
-                                    color = Color(0xFFFCE7F3),
                                     style = MaterialTheme.typography.labelSmall
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "${catalog.items.size} Live Titles",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
                             }
-                            Text(
-                                text = "${likedSlugs.size} Liked • ${savedSlugs.size} Saved",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.align(Alignment.BottomStart)
-                            )
+
+                            // Big Universal Play + Like + Save actions at bottom
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                GradientActionButton(
+                                    text = "Watch",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    brush = LuminaGradients.Prism,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onPlayShow(hero) }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x55FFFFFF)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    IconButton(onClick = { onToggleLike(heroPrimary) }) {
+                                        Icon(
+                                            imageVector = if (heroLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = "Like",
+                                            tint = if (heroLiked) Color(0xFFFF4D79) else Color.White
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x55FFFFFF)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    IconButton(onClick = { onToggleSave(heroPrimary) }) {
+                                        Icon(
+                                            imageVector = if (heroSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                            contentDescription = "Save",
+                                            tint = if (heroSaved) Color(0xFF60A5FA) else Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Picked For You Row
+            // Picked For You (Pure Visual Posters Rail — No Cluttered Titles Below)
             if (recommendations.isNotEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(20.dp))
@@ -433,8 +306,8 @@ fun HomeTab(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(LuminaGradients.VioletGlow),
                             contentAlignment = Alignment.Center
                         ) {
@@ -442,12 +315,12 @@ fun HomeTab(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Picked For You",
+                            text = "For You",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -456,55 +329,58 @@ fun HomeTab(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(recommendations, key = { "rec_${it.item.slug}" }) { rec ->
-                            RecommendationRailCard(
-                                item = rec.item,
-                                reason = rec.reason,
-                                isLiked = likedSlugs.contains(rec.item.slug),
-                                isSaved = savedSlugs.contains(rec.item.slug),
-                                onPlay = { onPlayItem(rec.item) },
-                                onToggleLike = { onToggleLike(rec.item) },
-                                onToggleSave = { onToggleSave(rec.item) }
+                        itemsIndexed(recommendations, key = { _, r -> "rec_${r.show.id}" }) { idx, rec ->
+                            HotstarPosterCard(
+                                show = rec.show,
+                                isLiked = rec.show.episodes.any { likedSlugs.contains(it.slug) },
+                                isSaved = rec.show.episodes.any { savedSlugs.contains(it.slug) },
+                                badgeText = rec.reason,
+                                accentBrush = accents[idx % accents.size],
+                                modifier = Modifier.width(156.dp),
+                                onPlay = { onPlayShow(rec.show) },
+                                onToggleLike = { onToggleLike(rec.show.primaryItem) },
+                                onToggleSave = { onToggleSave(rec.show.primaryItem) }
                             )
                         }
                     }
                 }
             }
 
-            // Continue Watching
-            if (continueItems.isNotEmpty()) {
+            // Continue Watching Poster Strip
+            if (continueShows.isNotEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
-                        text = "Continue Watching",
+                        text = "Continue",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-                items(continueItems, key = { "cont_${it.first.slug}" }) { (item, hist) ->
-                    MediaListCard(
-                        item = item,
-                        isLiked = likedSlugs.contains(item.slug),
-                        isSaved = savedSlugs.contains(item.slug),
-                        resumeLabel = "Resume ${formatMs(hist.positionMs)}",
-                        accentBrush = LuminaGradients.Sunset,
-                        onPlay = { onPlayItem(item) },
-                        onToggleLike = { onToggleLike(item) },
-                        onToggleSave = { onToggleSave(item) }
-                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(continueShows, key = { "cont_${it.id}" }) { show ->
+                            HotstarPosterCard(
+                                show = show,
+                                isLiked = show.episodes.any { likedSlugs.contains(it.slug) },
+                                isSaved = show.episodes.any { savedSlugs.contains(it.slug) },
+                                badgeText = "▶ Resume",
+                                progressFraction = 0.45f,
+                                accentBrush = LuminaGradients.Sunset,
+                                modifier = Modifier.width(150.dp),
+                                onPlay = { onPlayShow(show) },
+                                onToggleLike = { onToggleLike(show.primaryItem) },
+                                onToggleSave = { onToggleSave(show.primaryItem) }
+                            )
+                        }
+                    }
                 }
             }
 
-            // Category Filter & All Titles
+            // Category Filter Pills
             item {
                 Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = "Explore Collection",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -517,32 +393,35 @@ fun HomeTab(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            items(filtered, key = { "cat_${it.slug}" }) { item ->
-                MediaListCard(
-                    item = item,
-                    isLiked = likedSlugs.contains(item.slug),
-                    isSaved = savedSlugs.contains(item.slug),
-                    accentBrush = if (item.category == "Music Cinema") {
-                        LuminaGradients.VioletGlow
-                    } else {
-                        LuminaGradients.Ocean
-                    },
-                    onPlay = { onPlayItem(item) },
-                    onToggleLike = { onToggleLike(item) },
-                    onToggleSave = { onToggleSave(item) }
-                )
+            // 2-Column JioHotstar Pure Poster Grid (Shuffled, Zero Text Clutter!)
+            val rows = filteredShows.chunked(2)
+            itemsIndexed(rows) { rowIdx, pair ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    pair.forEachIndexed { colIdx, show ->
+                        HotstarPosterCard(
+                            show = show,
+                            isLiked = show.episodes.any { likedSlugs.contains(it.slug) },
+                            isSaved = show.episodes.any { savedSlugs.contains(it.slug) },
+                            accentBrush = accents[(rowIdx * 2 + colIdx) % accents.size],
+                            modifier = Modifier.weight(1f),
+                            onPlay = { onPlayShow(show) },
+                            onToggleLike = { onToggleLike(show.primaryItem) },
+                            onToggleSave = { onToggleSave(show.primaryItem) }
+                        )
+                    }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
     }
-}
-
-private fun formatMs(ms: Long): String {
-    val totalSec = ms / 1000L
-    val hrs = totalSec / 3600
-    val mins = (totalSec % 3600) / 60
-    val secs = totalSec % 60
-    return if (hrs > 0) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
 }

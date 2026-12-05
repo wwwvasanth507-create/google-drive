@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Clock,
   Film,
@@ -7,26 +8,34 @@ import {
   Play,
   RotateCcw,
   Search,
+  Shuffle,
   Sun,
 } from 'lucide-react';
-import type { MediaItem } from '../../shared/catalog';
+import type { CatalogShow, MediaItem } from '../../shared/catalog';
 import type { ThemeMode, WatchProgressEntry } from '../data/preferences';
 import { CinemaPlayer } from './CinemaPlayer';
 
 interface DesktopViewProps {
-  items: MediaItem[];
-  filteredItems: MediaItem[];
+  shows: CatalogShow[];
+  filteredShows: CatalogShow[];
   activeItem: MediaItem;
+  activeShow: CatalogShow | null;
+  prevEpisode: MediaItem | null;
+  nextEpisode: MediaItem | null;
+  autoPlayNext: boolean;
   activeCategory: string;
   searchQuery: string;
   theme: ThemeMode;
   watchProgress: Record<string, WatchProgressEntry>;
   playRequestNonce: number;
   requestedStartAt: number;
+  onReshuffle: () => void;
+  onToggleAutoPlayNext: () => void;
   onCategoryChange: (cat: string) => void;
   onSearchChange: (q: string) => void;
   onToggleTheme: () => void;
   onStartPlayback: (slug: string, startAt?: number) => void;
+  onPlayShow: (show: CatalogShow) => void;
   onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
 }
 
@@ -41,27 +50,40 @@ function formatClock(seconds: number): string {
 }
 
 export function DesktopView({
-  items,
-  filteredItems,
+  shows,
+  filteredShows,
   activeItem,
+  activeShow,
+  prevEpisode,
+  nextEpisode,
+  autoPlayNext,
   activeCategory,
   searchQuery,
   theme,
   watchProgress,
   playRequestNonce,
   requestedStartAt,
+  onReshuffle,
+  onToggleAutoPlayNext,
   onCategoryChange,
   onSearchChange,
   onToggleTheme,
   onStartPlayback,
+  onPlayShow,
   onProgressUpdate,
 }: DesktopViewProps) {
   const resumeTime = watchProgress[activeItem.slug]?.currentTime || 0;
-  const categories = ['All', ...Array.from(new Set(items.map((item) => item.category)))];
+  const categories = ['All', ...Array.from(new Set(shows.map((s) => s.category)))];
+  const [selectedSeason, setSelectedSeason] = useState<number>(activeItem.season || 1);
+
+  useEffect(() => {
+    if (activeItem.season) {
+      setSelectedSeason(activeItem.season);
+    }
+  }, [activeItem.slug, activeItem.season]);
 
   return (
     <div className="pc-shell">
-      {/* Left Desktop Sidebar */}
       <aside className="pc-sidebar">
         <div className="pc-brand">
           <img src="/logo.jpg" alt="LUMINA" className="lm-brand-logo" />
@@ -80,7 +102,7 @@ export function DesktopView({
               onClick={() => onCategoryChange(cat)}
             >
               {cat === 'All' ? <Home size={18} /> : cat === 'Music Cinema' ? <Music2 size={18} /> : <Film size={18} />}
-              <span>{cat === 'All' ? 'All Titles' : cat}</span>
+              <span>{cat === 'All' ? 'All Posters' : cat}</span>
             </button>
           ))}
         </nav>
@@ -90,12 +112,11 @@ export function DesktopView({
         <div className="pc-theme-box">
           <button type="button" className="pc-theme-toggle" onClick={onToggleTheme}>
             {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
-            <span>{theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}</span>
+            <span>{theme === 'light' ? 'Dark Mode' : 'Light Mode'}</span>
           </button>
         </div>
       </aside>
 
-      {/* Main Desktop Workspace */}
       <div className="pc-main">
         <header className="pc-topbar">
           <div className="pc-search">
@@ -104,13 +125,20 @@ export function DesktopView({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search movies, music videos, actors..."
+              placeholder="Search shows, movies, music..."
               aria-label="Search catalog"
             />
           </div>
 
           <div className="pc-topbar-right">
-            <span className="pc-count-pill">{items.length} Titles Ready</span>
+            <button
+              type="button"
+              className="lm-icon-circle"
+              onClick={onReshuffle}
+              title="Shuffle catalog"
+            >
+              <Shuffle size={17} />
+            </button>
             <button
               type="button"
               className="lm-icon-circle"
@@ -122,14 +150,18 @@ export function DesktopView({
           </div>
         </header>
 
-        {/* 2-Column Theater Stage */}
         <section id="player-stage" className="pc-theater-grid">
           <div className="pc-theater-primary">
             <CinemaPlayer
               item={activeItem}
+              prevEpisode={prevEpisode}
+              nextEpisode={nextEpisode}
+              autoPlayNext={autoPlayNext}
               playRequestNonce={playRequestNonce}
               requestedStartAt={requestedStartAt}
               isMobileLayout={false}
+              onToggleAutoPlayNext={onToggleAutoPlayNext}
+              onSelectEpisode={(ep) => onStartPlayback(ep.slug, 0)}
               onProgressUpdate={onProgressUpdate}
             />
 
@@ -171,59 +203,96 @@ export function DesktopView({
             </div>
           </div>
 
-          {/* Right Side Panel: Scenes + Up Next */}
+          {/* Right Panel: Season 1 / Season 2 Episode Grid OR Scenes + Up Next */}
           <aside className="pc-side-panel">
-            <div className="pc-panel-block">
-              <div className="pc-panel-head">
-                <h3>Scenes in {activeItem.title}</h3>
-                <span>Jump direct</span>
+            {activeShow?.isSeries ? (
+              <div className="pc-panel-block">
+                <div className="pc-panel-head">
+                  <h3>{activeShow.title}</h3>
+                  <span>Episodes</span>
+                </div>
+                <div className="lm-season-row">
+                  {Object.keys(activeShow.seasons)
+                    .map(Number)
+                    .sort((a, b) => a - b)
+                    .map((sNum) => (
+                      <button
+                        key={sNum}
+                        type="button"
+                        className={`lm-season-pill ${selectedSeason === sNum ? 'is-active' : ''}`}
+                        onClick={() => setSelectedSeason(sNum)}
+                      >
+                        S{sNum} ({activeShow.seasons[sNum].length})
+                      </button>
+                    ))}
+                </div>
+                <div className="lm-ep-grid">
+                  {(activeShow.seasons[selectedSeason] || activeShow.episodes).map((ep, idx) => {
+                    const num = ep.episode ?? idx + 1;
+                    const isCurr = ep.slug === activeItem.slug;
+                    return (
+                      <button
+                        key={ep.slug}
+                        type="button"
+                        className={`lm-ep-btn ${isCurr ? 'is-active' : ''}`}
+                        onClick={() => onStartPlayback(ep.slug, 0)}
+                      >
+                        {String(num).padStart(2, '0')}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="pc-scenes-list">
-                {activeItem.chapters.map((ch, idx) => (
-                  <button
-                    key={ch.label}
-                    type="button"
-                    className="pc-scene-row"
-                    onClick={() => onStartPlayback(activeItem.slug, ch.timeSeconds)}
-                  >
-                    <span className="pc-scene-idx" style={{ backgroundColor: ch.tint }}>
-                      {idx + 1}
-                    </span>
-                    <div className="pc-scene-info">
-                      <strong>{ch.label}</strong>
-                      <span>{ch.description}</span>
-                    </div>
-                    <span className="pc-scene-time">
-                      <Clock size={12} />
-                      {formatClock(ch.timeSeconds)}
-                    </span>
-                  </button>
-                ))}
+            ) : (
+              <div className="pc-panel-block">
+                <div className="pc-panel-head">
+                  <h3>Scenes</h3>
+                  <span>Jump</span>
+                </div>
+                <div className="pc-scenes-list">
+                  {activeItem.chapters.map((ch, idx) => (
+                    <button
+                      key={ch.label}
+                      type="button"
+                      className="pc-scene-row"
+                      onClick={() => onStartPlayback(activeItem.slug, ch.timeSeconds)}
+                    >
+                      <span className="pc-scene-idx" style={{ backgroundColor: ch.tint }}>
+                        {idx + 1}
+                      </span>
+                      <div className="pc-scene-info">
+                        <strong>{ch.label}</strong>
+                        <span>{ch.description}</span>
+                      </div>
+                      <span className="pc-scene-time">
+                        <Clock size={12} />
+                        {formatClock(ch.timeSeconds)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="pc-panel-block">
               <div className="pc-panel-head">
-                <h3>Up Next</h3>
-                <span>JSON Catalog</span>
+                <h3>Shows & Movies</h3>
+                <span>{shows.length}</span>
               </div>
               <div className="pc-upnext-list">
-                {items.map((entry) => {
-                  const isActive = entry.slug === activeItem.slug;
-                  const prog = watchProgress[entry.slug];
+                {shows.map((show) => {
+                  const isActive = show.episodes.some((e) => e.slug === activeItem.slug);
                   return (
                     <button
-                      key={entry.slug}
+                      key={show.id}
                       type="button"
                       className={`pc-upnext-item ${isActive ? 'is-active' : ''}`}
-                      onClick={() => onStartPlayback(entry.slug, prog?.currentTime || 0)}
+                      onClick={() => onPlayShow(show)}
                     >
-                      <img src={entry.poster} alt={entry.title} />
+                      <img src={show.poster} alt={show.title} />
                       <div className="pc-upnext-meta">
-                        <strong>{entry.title}</strong>
-                        <span>
-                          {entry.category} • {entry.durationLabel}
-                        </span>
+                        <strong>{show.title}</strong>
+                        <span>{show.subtitle}</span>
                       </div>
                     </button>
                   );
@@ -233,46 +302,32 @@ export function DesktopView({
           </aside>
         </section>
 
-        {/* Full Catalog Grid */}
+        {/* JioHotstar-style Pure Poster Grid (NO text clutter below cards!) */}
         <section id="catalog-row" className="pc-catalog-section">
           <div className="pc-section-title-row">
-            <h2>Browse Library</h2>
-            <span>{filteredItems.length} available</span>
+            <h2>Explore</h2>
+            <span>{filteredShows.length}</span>
           </div>
 
-          <div className="pc-catalog-grid">
-            {filteredItems.map((entry) => {
-              const isActive = entry.slug === activeItem.slug;
-              const prog = watchProgress[entry.slug];
-              const pct =
-                prog && prog.duration > 0
-                  ? Math.min(100, Math.round((prog.currentTime / prog.duration) * 100))
-                  : 0;
-
+          <div className="lm-poster-grid">
+            {filteredShows.map((show) => {
+              const isActive = show.episodes.some((e) => e.slug === activeItem.slug);
               return (
                 <button
-                  key={entry.slug}
+                  key={show.id}
                   type="button"
-                  className={`lm-card ${isActive ? 'is-active' : ''}`}
-                  onClick={() => onStartPlayback(entry.slug, prog?.currentTime || 0)}
+                  className={`lm-poster-card ${isActive ? 'is-active' : ''}`}
+                  onClick={() => onPlayShow(show)}
+                  aria-label={show.title}
                 >
-                  <div className="lm-card-thumb">
-                    <img src={entry.poster} alt={entry.title} loading="lazy" />
-                    <span className="lm-card-badge">{isActive ? 'PLAYING' : entry.quality}</span>
-                    <span className="lm-card-dur">{entry.durationLabel}</span>
-                    <span className="lm-card-play">
-                      <Play size={18} fill="currentColor" />
-                    </span>
-                    {pct > 0 && (
-                      <div className="lm-card-prog">
-                        <div style={{ width: `${pct}%` }} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="lm-card-body">
-                    <h3>{entry.title}</h3>
-                    <p>{entry.subtitle}</p>
-                  </div>
+                  <img src={show.poster} alt={show.title} loading="lazy" />
+                  <div className="lm-poster-scrim" />
+                  <span className="lm-poster-badge">
+                    {show.isSeries ? `S1 • S${Object.keys(show.seasons).length}` : show.quality}
+                  </span>
+                  <span className="lm-poster-play">
+                    <Play size={22} fill="currentColor" />
+                  </span>
                 </button>
               );
             })}

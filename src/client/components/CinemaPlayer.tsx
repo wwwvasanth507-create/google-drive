@@ -13,11 +13,14 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Volume2,
   VolumeX,
   Wifi,
   WifiOff,
+  Repeat,
 } from 'lucide-react';
 import type { MediaItem } from '../../shared/catalog';
 import type { VisualPreset } from '../data/preferences';
@@ -25,9 +28,14 @@ import { applyAudioPreset, type AudioPreset } from '../utils/audioEnhancer';
 
 interface CinemaPlayerProps {
   item: MediaItem;
+  prevEpisode?: MediaItem | null;
+  nextEpisode?: MediaItem | null;
+  autoPlayNext?: boolean;
   playRequestNonce: number;
   requestedStartAt: number;
   isMobileLayout: boolean;
+  onToggleAutoPlayNext?: () => void;
+  onSelectEpisode?: (ep: MediaItem) => void;
   onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
 }
 
@@ -60,9 +68,14 @@ function formatTime(seconds: number): string {
 
 export function CinemaPlayer({
   item,
+  prevEpisode = null,
+  nextEpisode = null,
+  autoPlayNext = true,
   playRequestNonce,
   requestedStartAt,
   isMobileLayout,
+  onToggleAutoPlayNext,
+  onSelectEpisode,
   onProgressUpdate,
 }: CinemaPlayerProps) {
   const frameRef = useRef<HTMLDivElement>(null);
@@ -96,6 +109,7 @@ export function CinemaPlayer({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<{ pct: number; sec: number } | null>(null);
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
   const mediaSrc = item.directUrl || `/api/v/${encodeURIComponent(item.slug)}`;
   const fullStreamUrl =
@@ -121,8 +135,20 @@ export function CinemaPlayer({
     setStreamError(null);
     setRetryStatus(null);
     setHasActivated(false);
+    setNextCountdown(null);
     resumePositionRef.current = 0;
   }, [item.slug]);
+
+  useEffect(() => {
+    if (nextCountdown === null || !nextEpisode || !onSelectEpisode) return;
+    if (nextCountdown <= 0) {
+      setNextCountdown(null);
+      onSelectEpisode(nextEpisode);
+      return;
+    }
+    const t = window.setTimeout(() => setNextCountdown((c) => (c !== null ? c - 1 : null)), 1000);
+    return () => window.clearTimeout(t);
+  }, [nextCountdown, nextEpisode, onSelectEpisode]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -459,6 +485,9 @@ export function CinemaPlayer({
           onEnded={() => {
             setIsPlaying(false);
             setShowControls(true);
+            if (autoPlayNext && nextEpisode && onSelectEpisode) {
+              setNextCountdown(5);
+            }
           }}
           onError={() => {
             const el = videoRef.current;
@@ -508,6 +537,33 @@ export function CinemaPlayer({
               <Play size={30} fill="currentColor" style={{ marginLeft: 3 }} />
             )}
           </button>
+        )}
+
+        {nextCountdown !== null && nextEpisode && (
+          <div className="lm-player-error">
+            <p style={{ fontWeight: 700, color: '#fff' }}>
+              Next Episode in {nextCountdown}s: {nextEpisode.title}
+            </p>
+            <div className="lm-error-btns">
+              <button
+                type="button"
+                className="lm-btn-primary"
+                onClick={() => {
+                  setNextCountdown(null);
+                  onSelectEpisode?.(nextEpisode);
+                }}
+              >
+                Play Now
+              </button>
+              <button
+                type="button"
+                className="lm-btn-secondary"
+                onClick={() => setNextCountdown(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         )}
 
         {streamError && (
@@ -599,6 +655,28 @@ export function CinemaPlayer({
               >
                 <RotateCw size={16} />
               </button>
+
+              {prevEpisode && onSelectEpisode && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  onClick={() => onSelectEpisode(prevEpisode)}
+                  title="Previous Episode"
+                >
+                  <SkipBack size={16} />
+                </button>
+              )}
+
+              {nextEpisode && onSelectEpisode && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  onClick={() => onSelectEpisode(nextEpisode)}
+                  title="Next Episode"
+                >
+                  <SkipForward size={16} />
+                </button>
+              )}
 
               <div className="lm-volume-wrap">
                 <button
@@ -692,6 +770,17 @@ export function CinemaPlayer({
           <Wifi size={14} className="lm-chip-icon-amber" />
           <span>Network: <strong>{lowDataMode ? 'Low-Speed Shield' : 'Smooth Auto'}</strong></span>
         </button>
+
+        {onToggleAutoPlayNext && (nextEpisode || prevEpisode) && (
+          <button
+            type="button"
+            className={`lm-enhance-chip ${autoPlayNext ? 'is-active' : ''}`}
+            onClick={onToggleAutoPlayNext}
+          >
+            <Repeat size={14} className="lm-chip-icon-blue" />
+            <span>Auto-Next: <strong>{autoPlayNext ? 'ON' : 'OFF'}</strong></span>
+          </button>
+        )}
       </div>
     </div>
   );

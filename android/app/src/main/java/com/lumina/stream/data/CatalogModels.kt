@@ -20,10 +20,30 @@ data class MediaItem(
     val sizeLabel: String,
     val formatNote: String?,
     val posterUrl: String,
+    val bannerUrl: String,
     val directUrl: String,
+    val seriesId: String? = null,
+    val seriesTitle: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
     val tags: List<String>,
     val chapters: List<MediaChapter>
 )
+
+data class CatalogShow(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val category: String,
+    val posterUrl: String,
+    val bannerUrl: String,
+    val quality: String,
+    val episodes: List<MediaItem>,
+    val seasons: Map<Int, List<MediaItem>>,
+    val isSeries: Boolean
+) {
+    val primaryItem: MediaItem get() = episodes.first()
+}
 
 data class VaultSource(
     val r2Url: String,
@@ -45,7 +65,56 @@ data class WatchHistoryEntry(
 )
 
 data class RecommendedItem(
-    val item: MediaItem,
+    val show: CatalogShow,
     val score: Double,
     val reason: String
 )
+
+fun groupItemsIntoShows(items: List<MediaItem>): List<CatalogShow> {
+    val grouped = linkedMapOf<String, MutableList<MediaItem>>()
+    items.forEach { item ->
+        val key = item.seriesId ?: item.slug
+        grouped.getOrPut(key) { mutableListOf() }.add(item)
+    }
+
+    return grouped.map { (key, rawEpisodes) ->
+        val sorted = rawEpisodes.sortedWith(
+            compareBy<MediaItem> { it.season ?: 0 }.thenBy { it.episode ?: 0 }
+        )
+        val first = sorted.first()
+        val isSeries = sorted.size > 1 || !first.seriesId.isNullOrBlank()
+        val seasonsMap = sorted.groupBy { it.season ?: 1 }
+
+        CatalogShow(
+            id = key,
+            title = first.seriesTitle ?: first.title,
+            subtitle = if (isSeries) {
+                "${seasonsMap.size} Seasons • ${sorted.size} Episodes"
+            } else {
+                first.subtitle
+            },
+            category = first.category,
+            posterUrl = first.posterUrl,
+            bannerUrl = first.bannerUrl.ifBlank { first.posterUrl },
+            quality = first.quality,
+            episodes = sorted,
+            seasons = seasonsMap,
+            isSeries = isSeries
+        )
+    }
+}
+
+fun findAdjacentEpisode(
+    items: List<MediaItem>,
+    current: MediaItem,
+    offset: Int
+): MediaItem? {
+    val seriesKey = current.seriesId ?: return null
+    val episodes = items
+        .filter { it.seriesId == seriesKey }
+        .sortedWith(compareBy<MediaItem> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
+    val idx = episodes.indexOfFirst { it.slug == current.slug }
+    if (idx == -1) return null
+    val targetIdx = idx + offset
+    return episodes.getOrNull(targetIdx)
+}

@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,9 +24,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumina.stream.data.CatalogRepository
+import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.UserPreferencesStore
+import com.lumina.stream.data.findAdjacentEpisode
+import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.ui.HomeTab
 import com.lumina.stream.ui.LibraryTab
@@ -55,6 +59,8 @@ class MainActivity : ComponentActivity() {
             var isDarkTheme by remember { mutableStateOf(userStore.isDarkMode()) }
             var profileName by remember { mutableStateOf(userStore.getProfileName()) }
             var autoSyncEnabled by remember { mutableStateOf(userStore.isAutoSyncEnabled()) }
+            var autoPlayNext by remember { mutableStateOf(userStore.isAutoPlayNextEnabled()) }
+            var shuffleSeed by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
             var catalog by remember { mutableStateOf(repository.loadFallbackCatalog()) }
             var likedSlugs by remember { mutableStateOf(userStore.getLikedSlugs()) }
@@ -67,6 +73,10 @@ class MainActivity : ComponentActivity() {
             var isBusy by remember { mutableStateOf(false) }
             var liveBanner by remember { mutableStateOf<String?>(null) }
             var lastSyncedLabel by remember { mutableStateOf("On launch") }
+
+            val shows = remember(catalog.items) {
+                groupItemsIntoShows(catalog.items)
+            }
 
             val playerController = remember {
                 LuminaPlayerController(applicationContext) { slug, posMs ->
@@ -81,20 +91,22 @@ class MainActivity : ComponentActivity() {
             }
 
             val recommendations = remember(
-                catalog.items,
+                shows,
                 likedSlugs,
                 savedSlugs,
                 watchHistory,
                 catWeights,
-                tagWeights
+                tagWeights,
+                shuffleSeed
             ) {
-                RecommendationEngine.recommend(
-                    items = catalog.items,
+                RecommendationEngine.recommendShows(
+                    shows = shows,
                     likedSlugs = likedSlugs,
                     savedSlugs = savedSlugs,
                     history = watchHistory,
                     categoryWeights = catWeights,
-                    tagWeights = tagWeights
+                    tagWeights = tagWeights,
+                    shuffleSeed = shuffleSeed
                 )
             }
 
@@ -110,9 +122,9 @@ class MainActivity : ComponentActivity() {
                                 .format(Date())
                             if (changed || !silent) {
                                 liveBanner = if (changed) {
-                                    "Updated live (${liveDb.items.size} titles)"
+                                    "Live updated (${liveDb.items.size} items)"
                                 } else {
-                                    "Catalog synced (${liveDb.items.size} titles)"
+                                    "Catalog synced"
                                 }
                             }
                         }
@@ -125,10 +137,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun openAndPlay(item: MediaItem) {
+            fun openAndPlayEpisode(item: MediaItem) {
                 scope.launch {
                     isBusy = true
-                    liveBanner = "Starting ${item.title}..."
                     watchHistory = userStore.recordWatchStart(item)
                     catWeights = userStore.getCategoryWeights()
                     tagWeights = userStore.getTagWeights()
@@ -144,6 +155,21 @@ class MainActivity : ComponentActivity() {
                         }
                     isBusy = false
                 }
+            }
+
+            fun openShow(show: CatalogShow) {
+                if (!show.isSeries) {
+                    openAndPlayEpisode(show.primaryItem)
+                    return
+                }
+                // Resume most recently watched episode of this series, or start S1 Ep 1
+                val epSlugs = show.episodes.map { it.slug }.toSet()
+                val recentSlug = watchHistory.values
+                    .filter { epSlugs.contains(it.slug) }
+                    .maxByOrNull { it.lastWatchedAt }
+                    ?.slug
+                val targetEp = show.episodes.find { it.slug == recentSlug } ?: show.primaryItem
+                openAndPlayEpisode(targetEp)
             }
 
             fun handleToggleLike(item: MediaItem) {
@@ -208,11 +234,25 @@ class MainActivity : ComponentActivity() {
                 val playingItem = playerController.activeItem
 
                 if (playingItem != null && playerController.isExpanded) {
+                    val activeShow = shows.find { s -> s.episodes.any { it.slug == playingItem.slug } }
+                    val prevEp = findAdjacentEpisode(catalog.items, playingItem, -1)
+                    val nextEp = findAdjacentEpisode(catalog.items, playingItem, 1)
+
                     StreamPlayerScreen(
                         item = playingItem,
+                        seriesShow = activeShow,
+                        prevEpisode = prevEp,
+                        nextEpisode = nextEp,
+                        autoPlayNext = autoPlayNext,
                         controller = playerController,
                         isLiked = likedSlugs.contains(playingItem.slug),
                         isSaved = savedSlugs.contains(playingItem.slug),
+                        onToggleAutoPlayNext = {
+                            val next = !autoPlayNext
+                            autoPlayNext = next
+                            userStore.setAutoPlayNextEnabled(next)
+                        },
+                        onSelectEpisode = { ep -> openAndPlayEpisode(ep) },
                         onToggleLike = { handleToggleLike(playingItem) },
                         onToggleSave = { handleToggleSave(playingItem) },
                         onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() }
@@ -221,26 +261,31 @@ class MainActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize()) {
                         when (selectedTab) {
                             0 -> HomeTab(
-                                catalog = catalog,
+                                shows = shows,
                                 recommendations = recommendations,
                                 likedSlugs = likedSlugs,
                                 savedSlugs = savedSlugs,
                                 history = watchHistory,
+                                shuffleSeed = shuffleSeed,
                                 isBusy = isBusy,
                                 isDarkTheme = isDarkTheme,
-                                liveUpdateBanner = liveBanner,
+                                onReshuffle = { shuffleSeed = System.currentTimeMillis() },
                                 onToggleTheme = {
                                     val next = !isDarkTheme
                                     isDarkTheme = next
                                     userStore.setDarkMode(next)
                                 },
-                                onRefreshCatalog = { syncLiveCatalog(silent = false) },
-                                onPlayItem = { openAndPlay(it) },
+                                onRefreshCatalog = {
+                                    shuffleSeed = System.currentTimeMillis()
+                                    syncLiveCatalog(silent = false)
+                                },
+                                onPlayShow = { openShow(it) },
                                 onToggleLike = { handleToggleLike(it) },
                                 onToggleSave = { handleToggleSave(it) }
                             )
                             1 -> SearchTab(
-                                items = catalog.items,
+                                shows = shows,
+                                allItems = catalog.items,
                                 likedSlugs = likedSlugs,
                                 savedSlugs = savedSlugs,
                                 onSearchSignal = { q ->
@@ -248,16 +293,16 @@ class MainActivity : ComponentActivity() {
                                     catWeights = userStore.getCategoryWeights()
                                     tagWeights = userStore.getTagWeights()
                                 },
-                                onPlayItem = { openAndPlay(it) },
+                                onPlayShow = { openShow(it) },
                                 onToggleLike = { handleToggleLike(it) },
                                 onToggleSave = { handleToggleSave(it) }
                             )
                             2 -> LibraryTab(
-                                items = catalog.items,
+                                shows = shows,
                                 likedSlugs = likedSlugs,
                                 savedSlugs = savedSlugs,
                                 history = watchHistory,
-                                onPlayItem = { openAndPlay(it) },
+                                onPlayShow = { openShow(it) },
                                 onToggleLike = { handleToggleLike(it) },
                                 onToggleSave = { handleToggleSave(it) }
                             )
@@ -295,7 +340,6 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Compact Floating Mini-Player PiP + Floating Pill Bottom Dock
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
