@@ -34,8 +34,8 @@ const INITIAL_FALLBACK_ITEM: MediaItem = {
   durationLabel: '2h 49m',
   quality: '1080p HDRip',
   sizeLabel: '1.61 GB',
-  poster: '/posters/varisu-tamil.jpg',
-  banner: '/posters/varisu-tamil.jpg',
+  poster: 'https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/varisu-tamil.jpg',
+  banner: 'https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/varisu-tamil.jpg',
   tags: ['Tamil', 'Movies'],
   chapters: [],
 };
