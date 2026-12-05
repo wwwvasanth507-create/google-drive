@@ -511,7 +511,7 @@ export function CinemaPlayer({
 
             setStreamError(
               mediaErr === 4 || mediaErr === 3
-                ? 'This format requires Chrome/Edge/VLC hardware decoding on some devices. You can open the stream directly in VLC or retry.'
+                ? 'This HD codec cannot be decoded in the current browser tab. Tap Retry, open in LUMINA Android App, or open the stream in VLC.'
                 : 'Connection interrupted. Check your signal and tap retry to resume from where you left off.'
             );
           }}

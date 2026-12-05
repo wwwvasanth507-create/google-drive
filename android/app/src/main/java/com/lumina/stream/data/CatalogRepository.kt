@@ -55,7 +55,12 @@ class CatalogRepository(private val context: Context) {
             if (direct.isNotBlank()) {
                 if (YouTubeExtractor.isYouTubeUrl(direct)) {
                     val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver)
-                    return@runCatching ResolvedStream(yt.videoUrl, yt.audioUrl, yt.userAgent)
+                    return@runCatching ResolvedStream(
+                        videoUrl = yt.videoUrl,
+                        audioUrl = yt.audioUrl,
+                        userAgent = yt.userAgent,
+                        fallbackVideoUrl = yt.muxedFallbackUrl
+                    )
                 }
                 val driveMatch = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(direct)
                 if (direct.contains("drive.google.com", ignoreCase = true) && driveMatch != null) {
@@ -78,7 +83,12 @@ class CatalogRepository(private val context: Context) {
 
             if (entry.youtubeId.isNotBlank()) {
                 val yt = YouTubeExtractor.resolveDirectStreams(entry.youtubeId, preferDataSaver)
-                return@runCatching ResolvedStream(yt.videoUrl, yt.audioUrl, yt.userAgent)
+                return@runCatching ResolvedStream(
+                    videoUrl = yt.videoUrl,
+                    audioUrl = yt.audioUrl,
+                    userAgent = yt.userAgent,
+                    fallbackVideoUrl = yt.muxedFallbackUrl
+                )
             }
 
             if (entry.sourceId.isBlank()) {

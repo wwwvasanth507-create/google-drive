@@ -21,7 +21,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -30,6 +30,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.LuminaNetwork
+import com.lumina.stream.data.LuminaStreamDataSource
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.ResolvedStream
 
@@ -91,7 +92,12 @@ class LuminaPlayerController(
     private var player: ExoPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentStreamKey: String? = null
-    private val okHttpFactory = OkHttpDataSource.Factory(LuminaNetwork.getClient())
+    private var activeUserAgent: String = CatalogRepository.PLAYER_USER_AGENT
+    private var pendingFallbackStream: ResolvedStream? = null
+    private val streamDataSourceFactory = LuminaStreamDataSource.Factory(
+        client = LuminaNetwork.getClient(),
+        userAgentProvider = { activeUserAgent }
+    )
 
     fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
@@ -107,11 +113,9 @@ class LuminaPlayerController(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        okHttpFactory.setUserAgent(CatalogRepository.PLAYER_USER_AGENT)
-
         return ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(okHttpFactory))
+            .setMediaSourceFactory(ProgressiveMediaSource.Factory(streamDataSourceFactory))
             .build()
             .also { exo ->
                 exo.addListener(object : Player.Listener {
@@ -139,13 +143,39 @@ class LuminaPlayerController(
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        val fallback = pendingFallbackStream
+                        val currentItem = activeItem
+                        if (fallback != null && currentItem != null) {
+                            pendingFallbackStream = null
+                            val resumeAt = exo.currentPosition.coerceAtLeast(0L)
+                            startStream(currentItem, fallback, resumeAt)
+                            return
+                        }
                         isBuffering = false
-                        errorMessage = "Connection bump (${error.errorCodeName}). Tap Retry."
+                        val httpCode = findHttpStatusCode(error)
+                        errorMessage = if (httpCode != null) {
+                            "Connection bump (HTTP $httpCode). Tap Retry."
+                        } else {
+                            "Connection bump (${error.errorCodeName}). Tap Retry."
+                        }
                     }
                 })
                 applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
                 player = exo
             }
+    }
+
+    private fun findHttpStatusCode(error: Throwable?): Int? {
+        var cursor: Throwable? = error
+        var depth = 0
+        while (cursor != null && depth < 8) {
+            if (cursor is HttpDataSource.InvalidResponseCodeException) {
+                return cursor.responseCode
+            }
+            cursor = cursor.cause
+            depth++
+        }
+        return null
     }
 
     fun startStream(item: MediaItem, stream: ResolvedStream, resumeMs: Long) {
@@ -157,12 +187,16 @@ class LuminaPlayerController(
         isEnded = false
         errorMessage = null
 
-        okHttpFactory.setUserAgent(stream.userAgent)
+        activeUserAgent = stream.userAgent
+        pendingFallbackStream = stream.fallbackVideoUrl
+            ?.takeIf { it.isNotBlank() && it != stream.videoUrl }
+            ?.let { ResolvedStream(videoUrl = it, audioUrl = null, userAgent = stream.userAgent) }
+
         val exo = getOrCreatePlayer()
 
         if (!sameSource) {
             currentStreamKey = streamKey
-            val sourceFactory = ProgressiveMediaSource.Factory(okHttpFactory)
+            val sourceFactory = ProgressiveMediaSource.Factory(streamDataSourceFactory)
             if (!stream.audioUrl.isNullOrBlank()) {
                 val videoSource = sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl))
                 val audioSource = sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.audioUrl))

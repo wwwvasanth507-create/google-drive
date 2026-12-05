@@ -14,6 +14,8 @@ data class ExtractedYouTubeStreams(
 
 object YouTubeExtractor {
 
+    private const val ANDROID_UA =
+        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
     private const val IOS_UA =
         "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     private const val VR_UA =
@@ -42,6 +44,16 @@ object YouTubeExtractor {
             ?: throw IllegalArgumentException("Invalid stream reference")
 
         val clients = listOf(
+            Triple(
+                "ANDROID",
+                ANDROID_UA,
+                JSONObject()
+                    .put("clientName", "ANDROID")
+                    .put("clientVersion", "20.10.38")
+                    .put("androidSdkVersion", 34)
+                    .put("osName", "Android")
+                    .put("osVersion", "14")
+            ),
             Triple(
                 "IOS",
                 IOS_UA,

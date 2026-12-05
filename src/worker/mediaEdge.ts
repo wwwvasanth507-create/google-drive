@@ -22,10 +22,21 @@ const BROWSER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 hours in viewer browser
 const COOLDOWN_MS = 60 * 1000;
 const UPSTREAM_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
+const YT_ANDROID_UA =
+  'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip';
 const YT_VR_UA =
   'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US) gzip';
 const YT_IOS_UA =
   'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+
+function getBrowserContentType(source: VaultMediaSource): string {
+  // Browsers reject video/x-matroska upfront in <video>, whereas Chromium's
+  // WebM/Matroska demuxer decodes H.264/HEVC+AAC/Opus inside Matroska under video/webm.
+  if (source.mimeType.toLowerCase() === 'video/x-matroska') {
+    return 'video/webm';
+  }
+  return source.mimeType;
+}
 
 async function resolveYouTubeMuxedStream(
   rawIdOrUrl: string
@@ -37,6 +48,16 @@ async function resolveYouTubeMuxedStream(
   if (!videoId) throw new Error('NO_UPSTREAM_SOURCE');
 
   const clients = [
+    {
+      ua: YT_ANDROID_UA,
+      client: {
+        clientName: 'ANDROID',
+        clientVersion: '20.10.38',
+        androidSdkVersion: 34,
+        osName: 'Android',
+        osVersion: '14',
+      },
+    },
     {
       ua: YT_VR_UA,
       client: {
@@ -104,6 +125,7 @@ interface BlockData {
 
 const inFlightBlocks = new Map<string, Promise<BlockData>>();
 const cooldownUntil = new Map<string, number>();
+const knownTotalSizes = new Map<string, number>();
 
 const BASE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -179,7 +201,7 @@ async function tryServeFromR2Binding(
       status: 200,
       headers: {
         ...BASE_CORS_HEADERS,
-        'Content-Type': source.mimeType,
+        'Content-Type': getBrowserContentType(source),
         'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
         'Accept-Ranges': 'bytes',
         'Content-Length': String(headObj.size),
@@ -215,7 +237,7 @@ async function tryServeFromR2Binding(
       status: 206,
       headers: {
         ...BASE_CORS_HEADERS,
-        'Content-Type': source.mimeType,
+        'Content-Type': getBrowserContentType(source),
         'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
         'Accept-Ranges': 'bytes',
         'Content-Range': `bytes ${start}-${actualEnd}/${headObj.size}`,
@@ -233,7 +255,7 @@ async function tryServeFromR2Binding(
     status: 200,
     headers: {
       ...BASE_CORS_HEADERS,
-      'Content-Type': source.mimeType,
+      'Content-Type': getBrowserContentType(source),
       'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
       'Accept-Ranges': 'bytes',
       'Content-Length': String(fullObj.size),
@@ -270,10 +292,13 @@ async function fetchUpstreamBlock(
     )}&export=download&confirm=t`;
   }
 
+  const knownTotal = knownTotalSizes.get(slug);
+  const clampedEnd =
+    knownTotal && knownTotal > 0 ? Math.min(blockEnd, knownTotal - 1) : blockEnd;
   const reqHeaders = new Headers({
     'User-Agent': upstreamUa,
     Accept: '*/*',
-    Range: `bytes=${blockStart}-${blockEnd}`,
+    Range: `bytes=${blockStart}-${Math.max(blockStart, clampedEnd)}`,
   });
 
   if (!upstreamUrl) {
@@ -325,6 +350,9 @@ async function fetchUpstreamBlock(
 
   const buffer = await upstream.arrayBuffer();
   const parsedTotal = parseContentRangeTotal(upstream.headers.get('content-range'));
+  if (parsedTotal && parsedTotal > 0) {
+    knownTotalSizes.set(slug, parsedTotal);
+  }
   const totalSize = parsedTotal ?? blockStart + buffer.byteLength;
   const actualEnd = Math.min(blockStart + buffer.byteLength - 1, totalSize - 1);
 
@@ -343,7 +371,7 @@ async function getOrFetchBlock(
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
-  const cacheUrl = `https://lumina-edge-cache.internal/v3/${encodeURIComponent(slug)}/b/${blockIndex}`;
+  const cacheUrl = `https://lumina-edge-cache.internal/v4/${encodeURIComponent(slug)}/b/${blockIndex}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = getEdgeCache();
 
@@ -439,12 +467,12 @@ async function handleMediaStream(
     const payloadLength = Math.max(0, sliceEndExclusive - sliceStart);
     const outHeaders = new Headers({
       ...BASE_CORS_HEADERS,
-      'Content-Type': source.mimeType,
+      'Content-Type': getBrowserContentType(source),
       'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
       'Accept-Ranges': 'bytes',
       'Content-Length': String(payloadLength),
       'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-      ETag: `"${slug}-v3-${start}-${targetEnd}"`,
+      ETag: `"${slug}-v4-${start}-${targetEnd}"`,
       'X-Edge-Node': 'lumina-media',
     });
 

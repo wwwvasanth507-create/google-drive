@@ -55,7 +55,8 @@ data class VaultSource(
 data class ResolvedStream(
     val videoUrl: String,
     val audioUrl: String? = null,
-    val userAgent: String = CatalogRepository.PLAYER_USER_AGENT
+    val userAgent: String = CatalogRepository.PLAYER_USER_AGENT,
+    val fallbackVideoUrl: String? = null
 )
 
 data class CatalogDatabase(
