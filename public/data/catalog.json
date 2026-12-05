@@ -1,9 +1,8 @@
 {
-  "version": "2026.12.05.21",
+  "version": "2026.12.05.22",
   "streamBaseUrl": "",
-  "heroTitle": "This Week Special",
+  "heroTitle": "Today Special",
   "heroSlugs": [
-    "varisu-tamil",
     "solo-leveling"
   ],
   "items": [
