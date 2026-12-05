@@ -10,11 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.lumina.stream.data.CatalogDatabase
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.ui.HomeScreen
-import com.lumina.stream.ui.ServerEndpointDialog
 import com.lumina.stream.ui.StreamPlayerScreen
 import com.lumina.stream.ui.theme.LuminaTheme
 import kotlinx.coroutines.launch
@@ -28,27 +26,42 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             var isDarkTheme by remember { mutableStateOf(repository.isDarkMode()) }
             var catalog by remember { mutableStateOf(repository.loadFallbackCatalog()) }
-            var customBaseUrl by remember { mutableStateOf(repository.getCustomBaseUrl()) }
-            var isRefreshing by remember { mutableStateOf(false) }
+            var isBusy by remember { mutableStateOf(false) }
             var statusMessage by remember { mutableStateOf<String?>(null) }
 
             var activeItem by remember { mutableStateOf<MediaItem?>(null) }
             var activeStreamUrl by remember { mutableStateOf<String?>(null) }
-            var pendingItemForUrlPrompt by remember { mutableStateOf<MediaItem?>(null) }
 
             fun refreshLive() {
                 scope.launch {
-                    isRefreshing = true
+                    isBusy = true
                     statusMessage = null
                     repository.fetchLiveCatalog()
                         .onSuccess { liveDb ->
                             catalog = liveDb
-                            statusMessage = "Synced live catalog (${liveDb.items.size} titles)"
+                            statusMessage = "Live catalog ready (${liveDb.items.size} titles)"
                         }
                         .onFailure {
                             statusMessage = "Offline mode — using cached catalog"
                         }
-                    isRefreshing = false
+                    isBusy = false
+                }
+            }
+
+            fun openAndPlay(item: MediaItem) {
+                scope.launch {
+                    isBusy = true
+                    statusMessage = "Preparing ${item.title}..."
+                    repository.resolveStandaloneStreamUrl(item, catalog.vault)
+                        .onSuccess { resolvedUrl ->
+                            statusMessage = null
+                            activeItem = item
+                            activeStreamUrl = resolvedUrl
+                        }
+                        .onFailure {
+                            statusMessage = "Could not start stream right now. Please try again."
+                        }
+                    isBusy = false
                 }
             }
 
@@ -79,9 +92,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     HomeScreen(
                         catalog = catalog,
-                        isRefreshing = isRefreshing,
+                        isBusy = isBusy,
                         isDarkTheme = isDarkTheme,
-                        customBaseUrl = customBaseUrl,
                         statusMessage = statusMessage,
                         onToggleTheme = {
                             val next = !isDarkTheme
@@ -89,37 +101,8 @@ class MainActivity : ComponentActivity() {
                             repository.setDarkMode(next)
                         },
                         onRefreshCatalog = { refreshLive() },
-                        onSaveBaseUrl = { newUrl ->
-                            repository.setCustomBaseUrl(newUrl)
-                            customBaseUrl = repository.getCustomBaseUrl()
-                        },
-                        onPlayItem = { item ->
-                            val resolved = repository.resolvePlaybackUrl(item, catalog.streamBaseUrl)
-                            if (resolved != null) {
-                                activeItem = item
-                                activeStreamUrl = resolved
-                            } else {
-                                pendingItemForUrlPrompt = item
-                            }
-                        }
+                        onPlayItem = { item -> openAndPlay(item) }
                     )
-
-                    pendingItemForUrlPrompt?.let { pending ->
-                        ServerEndpointDialog(
-                            initialUrl = customBaseUrl.ifBlank { catalog.streamBaseUrl },
-                            onDismiss = { pendingItemForUrlPrompt = null },
-                            onSave = { newUrl ->
-                                repository.setCustomBaseUrl(newUrl)
-                                customBaseUrl = repository.getCustomBaseUrl()
-                                pendingItemForUrlPrompt = null
-                                val resolved = repository.resolvePlaybackUrl(pending, catalog.streamBaseUrl)
-                                if (resolved != null) {
-                                    activeItem = pending
-                                    activeStreamUrl = resolved
-                                }
-                            }
-                        )
-                    }
                 }
             }
         }

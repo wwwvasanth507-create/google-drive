@@ -25,8 +25,14 @@ data class MediaItem(
     val chapters: List<MediaChapter>
 )
 
+data class VaultSource(
+    val r2Url: String,
+    val sourceId: String,
+    val mimeType: String
+)
+
 data class CatalogDatabase(
     val version: String,
-    val streamBaseUrl: String,
-    val items: List<MediaItem>
+    val items: List<MediaItem>,
+    val vault: Map<String, VaultSource>
 )

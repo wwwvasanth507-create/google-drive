@@ -27,8 +27,6 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,7 +40,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,18 +65,15 @@ import com.lumina.stream.data.MediaItem
 @Composable
 fun HomeScreen(
     catalog: CatalogDatabase,
-    isRefreshing: Boolean,
+    isBusy: Boolean,
     isDarkTheme: Boolean,
-    customBaseUrl: String,
     statusMessage: String?,
     onToggleTheme: () -> Unit,
     onRefreshCatalog: () -> Unit,
-    onSaveBaseUrl: (String) -> Unit,
     onPlayItem: (MediaItem) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
-    var showServerDialog by remember { mutableStateOf(false) }
 
     val categories = remember(catalog.items) {
         listOf("All") + catalog.items.map { it.category }.distinct()
@@ -121,9 +115,6 @@ fun HomeScreen(
                     IconButton(onClick = onRefreshCatalog) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh Live Catalog")
                     }
-                    IconButton(onClick = { showServerDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Stream Server Settings")
-                    }
                     IconButton(onClick = onToggleTheme) {
                         Icon(
                             imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -140,7 +131,7 @@ fun HomeScreen(
                 .padding(padding),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            if (isRefreshing) {
+            if (isBusy) {
                 item {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -193,7 +184,6 @@ fun HomeScreen(
                 }
             }
 
-            // Featured Premiere Card
             filtered.firstOrNull()?.let { featured ->
                 item {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -358,55 +348,4 @@ fun HomeScreen(
             }
         }
     }
-
-    if (showServerDialog) {
-        ServerEndpointDialog(
-            initialUrl = customBaseUrl.ifBlank { catalog.streamBaseUrl },
-            onDismiss = { showServerDialog = false },
-            onSave = { newUrl ->
-                onSaveBaseUrl(newUrl)
-                showServerDialog = false
-            }
-        )
-    }
-}
-
-@Composable
-fun ServerEndpointDialog(
-    initialUrl: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var input by remember(initialUrl) { mutableStateOf(initialUrl) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Stream Server URL") },
-        text = {
-            Column {
-                Text(
-                    text = "Enter your deployed Cloudflare Worker URL (or set \"streamBaseUrl\" / R2 \"directUrl\" in catalog.json so all users get it automatically).",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("https://lumina-stream.example.workers.dev") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(input) }) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
 }

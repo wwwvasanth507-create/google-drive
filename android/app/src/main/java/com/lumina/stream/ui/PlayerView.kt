@@ -74,6 +74,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView as Media3PlayerView
+import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.MediaItem
 import kotlinx.coroutines.delay
 
@@ -108,6 +109,7 @@ fun StreamPlayerScreen(
             .build()
 
         val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(CatalogRepository.PLAYER_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(15_000)

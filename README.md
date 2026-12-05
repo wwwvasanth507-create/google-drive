@@ -18,12 +18,11 @@ The Worker (`src/worker/mediaEdge.ts`) and catalog (`public/data/catalog.json`) 
 3. **Edge-Cached Google Drive Fallback (`sourceId`)**:
    - Kept strictly server-side inside `src/worker/vault.json` with 4 MB 30-day edge caching (`caches.default`) and a 60s rate-limit cooldown shield.
 
-## 2. Live JSON Catalog Updates (Web + Android)
+## 2. Live JSON Catalog Updates (Web + Standalone Android)
 
-- Edit `public/data/catalog.json` and push to `main`:
+- Edit `public/data/catalog.json` (and `src/worker/vault.json` for private source IDs) and push to `main`:
   - **Website** fetches `/data/catalog.json` with `cache: 'no-cache'`.
-  - **Android App** fetches `catalog.json` and posters live from GitHub (`raw.githubusercontent.com`) with **0 Cloudflare Worker requests**.
-  - Set `"streamBaseUrl": "https://your-worker.workers.dev"` once in `public/data/catalog.json` after deploying Cloudflare Workers so every Android user automatically connects without rebuilding the APK.
+  - **Android App** runs **100% standalone** (does **not** connect to Cloudflare Workers): it fetches `catalog.json`, `vault.json`, and posters live from GitHub (`raw.githubusercontent.com`) and resolves Cloudflare R2 (`directUrl` / `r2Url`) or direct streams directly on the device with Media3 ExoPlayer.
 
 ## 3. Build Android APK (100% Free)
 
