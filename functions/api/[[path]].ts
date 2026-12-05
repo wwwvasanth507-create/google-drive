@@ -1,7 +1,7 @@
-import { handleApiRequest } from '../../src/worker/mediaEdge';
+import { handleApiRequest, type MediaEnv } from '../../src/worker/mediaEdge';
 
-export const onRequest: PagesFunction = async (context) => {
-  const response = await handleApiRequest(context.request);
+export const onRequest: PagesFunction<MediaEnv> = async (context) => {
+  const response = await handleApiRequest(context.request, context.env);
   if (response) {
     return response;
   }

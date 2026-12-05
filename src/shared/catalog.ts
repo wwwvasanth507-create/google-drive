@@ -25,5 +25,6 @@ export interface MediaItem {
 
 export interface CatalogDatabase {
   version: string;
+  streamBaseUrl?: string;
   items: MediaItem[];
 }

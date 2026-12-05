@@ -5,6 +5,14 @@ node_modules/
 dist/
 .wrangler/
 
+# Android build & local SDK config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
 # Environment & local secrets
 .env
 .env.local

@@ -1,9 +1,15 @@
 import vaultData from './vault.json';
 
 export interface VaultMediaSource {
-  sourceId: string;
+  r2Key?: string;
+  r2Url?: string;
+  sourceId?: string;
   mimeType: string;
   ext: string;
+}
+
+export interface MediaEnv {
+  MEDIA_BUCKET?: R2Bucket;
 }
 
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
@@ -79,6 +85,91 @@ function parseRangeHeader(rangeHeader: string | null): { start: number; end: num
   };
 }
 
+/**
+ * Serves directly from Cloudflare R2 Bucket binding if configured and object exists.
+ */
+async function tryServeFromR2Binding(
+  request: Request,
+  slug: string,
+  source: VaultMediaSource,
+  env?: MediaEnv
+): Promise<Response | null> {
+  if (!env?.MEDIA_BUCKET || !source.r2Key) {
+    return null;
+  }
+
+  const rangeHeader = request.headers.get('Range');
+  if (request.method === 'HEAD') {
+    const headObj = await env.MEDIA_BUCKET.head(source.r2Key);
+    if (!headObj) return null;
+    return new Response(null, {
+      status: 200,
+      headers: {
+        ...BASE_CORS_HEADERS,
+        'Content-Type': source.mimeType,
+        'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(headObj.size),
+        'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+        'X-Edge-Node': 'lumina-r2',
+      },
+    });
+  }
+
+  if (rangeHeader) {
+    const { start, end } = parseRangeHeader(rangeHeader);
+    const headObj = await env.MEDIA_BUCKET.head(source.r2Key);
+    if (!headObj) return null;
+
+    if (start >= headObj.size) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          'Content-Range': `bytes */${headObj.size}`,
+          ...BASE_CORS_HEADERS,
+        },
+      });
+    }
+
+    const actualEnd = end !== null ? Math.min(end, headObj.size - 1) : Math.min(start + BLOCK_SIZE - 1, headObj.size - 1);
+    const length = actualEnd - start + 1;
+    const obj = await env.MEDIA_BUCKET.get(source.r2Key, {
+      range: { offset: start, length },
+    });
+    if (!obj) return null;
+
+    return new Response(obj.body, {
+      status: 206,
+      headers: {
+        ...BASE_CORS_HEADERS,
+        'Content-Type': source.mimeType,
+        'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${start}-${actualEnd}/${headObj.size}`,
+        'Content-Length': String(length),
+        'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+        'X-Edge-Node': 'lumina-r2',
+      },
+    });
+  }
+
+  const fullObj = await env.MEDIA_BUCKET.get(source.r2Key);
+  if (!fullObj) return null;
+
+  return new Response(fullObj.body, {
+    status: 200,
+    headers: {
+      ...BASE_CORS_HEADERS,
+      'Content-Type': source.mimeType,
+      'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(fullObj.size),
+      'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+      'X-Edge-Node': 'lumina-r2',
+    },
+  });
+}
+
 async function fetchUpstreamBlock(
   slug: string,
   source: VaultMediaSource,
@@ -90,15 +181,24 @@ async function fetchUpstreamBlock(
     throw new Error('UPSTREAM_COOLDOWN');
   }
 
-  const upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
-    source.sourceId
-  )}&export=download&confirm=t`;
-
   const reqHeaders = new Headers({
     'User-Agent': UPSTREAM_USER_AGENT,
     Accept: '*/*',
     Range: `bytes=${blockStart}-${blockEnd}`,
   });
+
+  // Prefer explicit R2 URL if configured in vault.json, otherwise fallback to private sourceId
+  const upstreamUrl = source.r2Url?.trim()
+    ? source.r2Url.trim()
+    : source.sourceId
+      ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
+          source.sourceId
+        )}&export=download&confirm=t`
+      : '';
+
+  if (!upstreamUrl) {
+    throw new Error('NO_UPSTREAM_SOURCE');
+  }
 
   let upstream = await fetch(upstreamUrl, {
     method: 'GET',
@@ -216,13 +316,24 @@ async function getOrFetchBlock(
   return promise;
 }
 
-async function handleMediaStream(request: Request, slug: string): Promise<Response> {
+async function handleMediaStream(
+  request: Request,
+  slug: string,
+  env?: MediaEnv
+): Promise<Response> {
   const source = MEDIA_VAULT[slug];
   if (!source) {
     return jsonError('Media not found', 404);
   }
 
   try {
+    // 1. Prioritize native Cloudflare R2 binding if attached & object uploaded
+    const r2Response = await tryServeFromR2Binding(request, slug, source, env);
+    if (r2Response) {
+      return r2Response;
+    }
+
+    // 2. Fallback / Hybrid edge-cached block streaming (R2 public URL or private Drive source)
     const hasRangeHeader = request.headers.has('Range');
     const { start, end: requestedEnd } = parseRangeHeader(request.headers.get('Range'));
     const blockIndex = Math.floor(start / BLOCK_SIZE);
@@ -291,7 +402,7 @@ async function handleMediaStream(request: Request, slug: string): Promise<Respon
   }
 }
 
-export async function handleApiRequest(request: Request): Promise<Response | null> {
+export async function handleApiRequest(request: Request, env?: MediaEnv): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
 
@@ -309,7 +420,7 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
 
   const mediaMatch = path.match(/^\/api\/v\/([a-z0-9-]+)$/);
   if (mediaMatch?.[1]) {
-    return handleMediaStream(request, mediaMatch[1]);
+    return handleMediaStream(request, mediaMatch[1], env);
   }
 
   return jsonError('Not found', 404);

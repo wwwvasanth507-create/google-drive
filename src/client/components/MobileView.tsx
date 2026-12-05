@@ -8,7 +8,6 @@ import {
   Play,
   RotateCcw,
   Search,
-  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
@@ -72,9 +71,7 @@ export function MobileView({
       {/* Compact Google-clean Mobile Header */}
       <header className="mob-header">
         <div className="mob-brand">
-          <span className="lm-brand-dot">
-            <Sparkles size={14} />
-          </span>
+          <img src="/logo.jpg" alt="LUMINA" className="lm-brand-logo mob-logo-sm" />
           <strong>LUMINA</strong>
         </div>
 

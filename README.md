@@ -1,21 +1,35 @@
-# LUMINA — Dual-View Cinema Stream on Cloudflare Workers
+# LUMINA — Hybrid Web + Native Android Streaming Platform
 
-A clean, Google-inspired Light/Dark streaming web app with dedicated **PC/Laptop** and **Mobile** interfaces, JSON-driven catalog database, studio Web Audio EQ/compressor, picture clarity presets, and 4 MB edge-cached delivery.
+A free, Google-clean Light/Dark cinema platform with:
+- **Separate PC & Mobile Web Views** (`React + Vite + TypeScript + Cloudflare Workers`)
+- **Native Android App** (`android/` — Kotlin + Jetpack Compose + Media3 ExoPlayer)
+- **Live JSON Database** (`public/data/catalog.json` + server-only `src/worker/vault.json`)
+- **Hybrid Google Drive + Cloudflare R2 Streaming**
+- **Free Automated APK Builds** via GitHub Actions (`.github/workflows/android-apk.yml`)
 
-## JSON Database Structure
+## 1. Hybrid Streaming (Google Drive + Cloudflare R2)
 
-- **Public Catalog (`public/data/catalog.json`)**: Stores titles, categories, descriptions, posters, durations, and scene timestamps. Served as a Cloudflare Static Asset (**0 Worker requests**).
-- **Private Vault (`src/worker/vault.json`)**: Server-only mapping from opaque slugs (`varisu-tamil`, `spark-goat`) to private upstream media IDs. Never included in the frontend bundle.
+The Worker (`src/worker/mediaEdge.ts`) and catalog (`public/data/catalog.json`) support **all 3 modes**:
 
-### Adding a New Movie / Video
+1. **Direct R2 CDN (Best for Millions of Users — 0 Worker Requests)**:
+   - Upload your MP4/MKV to a public Cloudflare R2 bucket / Custom Domain and paste the URL into `"directUrl"` inside `public/data/catalog.json`. Both Web and Android stream straight from R2 CDN.
+2. **Private R2 Bucket Binding (`env.MEDIA_BUCKET`)**:
+   - Create an R2 bucket (`npx wrangler r2 bucket create lumina-media`), upload `varisu-tamil.mkv` / `spark-goat.mp4`, and add `"r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "lumina-media" }]` to `wrangler.jsonc`. The Worker automatically serves R2 first and falls back to `r2Url` or `sourceId`.
+3. **Edge-Cached Google Drive Fallback (`sourceId`)**:
+   - Kept strictly server-side inside `src/worker/vault.json` with 4 MB 30-day edge caching (`caches.default`) and a 60s rate-limit cooldown shield.
 
-1. Save a thumbnail image in `public/posters/<slug>.jpg`.
-2. Add the item object to `public/data/catalog.json`.
-3. Add `"<slug>": { "sourceId": "...", "mimeType": "video/mp4", "ext": "mp4" }` to `src/worker/vault.json`.
-4. Commit and push to GitHub to update all users automatically.
+## 2. Live JSON Catalog Updates (Web + Android)
 
-## Scaling Note (Cloudflare Requests & High Traffic)
+- Edit `public/data/catalog.json` and push to `main`:
+  - **Website** fetches `/data/catalog.json` with `cache: 'no-cache'`.
+  - **Android App** fetches `catalog.json` and posters live from GitHub (`raw.githubusercontent.com`) with **0 Cloudflare Worker requests**.
+  - Set `"streamBaseUrl": "https://your-worker.workers.dev"` once in `public/data/catalog.json` after deploying Cloudflare Workers so every Android user automatically connects without rebuilding the APK.
 
-- Static pages, `catalog.json`, JS, CSS, and `posters/*` do **not** invoke the Worker (`0` Worker requests).
-- Video routes `/api/v/:slug` invoke the Worker on `*.workers.dev` and cache 4 MB blocks in `caches.default` with a rate-limit cooldown shield.
-- For **millions of concurrent viewers** with **0 Worker requests** and **0 personal Drive quota risk**, upload MP4 (H.264/AAC) media to **Cloudflare R2** behind a Custom Domain and set `"directUrl"` on each entry in `public/data/catalog.json`.
+## 3. Build Android APK (100% Free)
+
+- **Via GitHub Actions**: Push to `main` (or click **Actions → Build Android APK → Run workflow**) and download `lumina-android-apks`.
+- **Locally**:
+  ```bash
+  cd android
+  ./gradlew assembleDebug
+  ```

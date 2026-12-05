@@ -1,12 +1,12 @@
-import { handleApiRequest } from './mediaEdge';
+import { handleApiRequest, type MediaEnv } from './mediaEdge';
 
-export interface Env {
+export interface Env extends MediaEnv {
   ASSETS: Fetcher;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const apiResponse = await handleApiRequest(request);
+    const apiResponse = await handleApiRequest(request, env);
     if (apiResponse) {
       return apiResponse;
     }

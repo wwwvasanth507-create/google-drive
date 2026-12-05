@@ -1,0 +1,89 @@
+{
+  "version": "2026.12.05",
+  "streamBaseUrl": "",
+  "items": [
+    {
+      "slug": "varisu-tamil",
+      "title": "Varisu",
+      "subtitle": "2023 • Tamil • Thalapathy Vijay • Rashmika Mandanna • Vamshi Paidipally",
+      "description": "Vijay Rajendran, the carefree youngest son of business tycoon Rajendran, steps up to rebuild his fractured family and defend their empire against ruthless corporate rivals.",
+      "category": "Movies",
+      "badge": "TAMIL FULL MOVIE",
+      "year": "2023",
+      "durationLabel": "2h 49m",
+      "quality": "1080p HDRip",
+      "sizeLabel": "1.61 GB",
+      "formatNote": "MKV HEVC • Best in Chrome / Edge / Android App",
+      "poster": "/posters/varisu-tamil.jpg",
+      "directUrl": "",
+      "tags": ["Tamil", "Family Drama", "Action", "1080p"],
+      "chapters": [
+        {
+          "label": "Opening & Family Intro",
+          "timeSeconds": 0,
+          "description": "Introduction to the Rajendran family & Vijay",
+          "tint": "#1a73e8"
+        },
+        {
+          "label": "Ranjithame Vibe",
+          "timeSeconds": 1800,
+          "description": "Celebration sequence and high-energy dance number",
+          "tint": "#ea4335"
+        },
+        {
+          "label": "Boardroom Turning Point",
+          "timeSeconds": 4800,
+          "description": "Vijay takes charge of the business empire",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax Resolution",
+          "timeSeconds": 8400,
+          "description": "Final confrontation and family reunion",
+          "tint": "#34a853"
+        }
+      ]
+    },
+    {
+      "slug": "spark-goat",
+      "title": "Spark — The Greatest Of All Time",
+      "subtitle": "2024 • Music Cinema • Thalapathy Vijay • Yuvan Shankar Raja",
+      "description": "High-octane theatrical music showcase directed by Venkat Prabhu, tuned for rich studio audio clarity and instant smooth playback on any connection.",
+      "category": "Music Cinema",
+      "badge": "MUSIC PREMIERE",
+      "year": "2024",
+      "durationLabel": "3m 45s",
+      "quality": "MP4 Stream",
+      "sizeLabel": "14.7 MB",
+      "poster": "/posters/spark-goat.jpg",
+      "directUrl": "",
+      "tags": ["Music Video", "Dance", "Theatrical", "2024"],
+      "chapters": [
+        {
+          "label": "Opening Groove",
+          "timeSeconds": 0,
+          "description": "Synth intro & title sequence",
+          "tint": "#1a73e8"
+        },
+        {
+          "label": "First Verse Drop",
+          "timeSeconds": 38,
+          "description": "Lead entry & beat switch",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Main Spark Chorus",
+          "timeSeconds": 88,
+          "description": "Signature hook & stage choreography",
+          "tint": "#ea4335"
+        },
+        {
+          "label": "Grand Finale",
+          "timeSeconds": 145,
+          "description": "Full-cast closing showcase",
+          "tint": "#34a853"
+        }
+      ]
+    }
+  ]
+}

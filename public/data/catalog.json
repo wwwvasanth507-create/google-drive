@@ -1,5 +1,6 @@
 {
   "version": "2026.12.05",
+  "streamBaseUrl": "",
   "items": [
     {
       "slug": "varisu-tamil",
@@ -12,8 +13,9 @@
       "durationLabel": "2h 49m",
       "quality": "1080p HDRip",
       "sizeLabel": "1.61 GB",
-      "formatNote": "MKV HEVC • Best in Chrome / Edge / VLC",
+      "formatNote": "MKV HEVC • Best in Chrome / Edge / Android App",
       "poster": "/posters/varisu-tamil.jpg",
+      "directUrl": "",
       "tags": ["Tamil", "Family Drama", "Action", "1080p"],
       "chapters": [
         {
@@ -54,6 +56,7 @@
       "quality": "MP4 Stream",
       "sizeLabel": "14.7 MB",
       "poster": "/posters/spark-goat.jpg",
+      "directUrl": "",
       "tags": ["Music Video", "Dance", "Theatrical", "2024"],
       "chapters": [
         {

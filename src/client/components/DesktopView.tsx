@@ -7,7 +7,6 @@ import {
   Play,
   RotateCcw,
   Search,
-  Sparkles,
   Sun,
 } from 'lucide-react';
 import type { MediaItem } from '../../shared/catalog';
@@ -64,9 +63,7 @@ export function DesktopView({
       {/* Left Desktop Sidebar */}
       <aside className="pc-sidebar">
         <div className="pc-brand">
-          <span className="lm-brand-dot">
-            <Sparkles size={16} />
-          </span>
+          <img src="/logo.jpg" alt="LUMINA" className="lm-brand-logo" />
           <div>
             <strong>LUMINA</strong>
             <span>Cinema Studio</span>
