@@ -1,8 +1,18 @@
-import { MEDIA_VAULT, type VaultMediaSource } from './vault';
+import vaultData from './vault.json';
 
-const BLOCK_SIZE = 8 * 1024 * 1024; // 8 MB edge-cached blocks
+export interface VaultMediaSource {
+  sourceId: string;
+  mimeType: string;
+  ext: string;
+}
+
+const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
+
+// 4 MB blocks start rapidly on slow mobile networks and stay safe for large 1.6GB+ movies
+const BLOCK_SIZE = 4 * 1024 * 1024;
 const EDGE_CACHE_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days at Cloudflare edge
-const BROWSER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24h browser cache
+const BROWSER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 hours in viewer browser
+const COOLDOWN_MS = 60 * 1000;
 const UPSTREAM_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
 
@@ -13,8 +23,8 @@ interface BlockData {
   blockEnd: number;
 }
 
-// Coalesces concurrent cold-cache requests for the same block inside an isolate
 const inFlightBlocks = new Map<string, Promise<BlockData>>();
+const cooldownUntil = new Map<string, number>();
 
 const BASE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -23,12 +33,13 @@ const BASE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
 };
 
-function jsonError(message: string, status: number): Response {
+function jsonError(message: string, status: number, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       ...BASE_CORS_HEADERS,
+      ...extraHeaders,
     },
   });
 }
@@ -69,10 +80,16 @@ function parseRangeHeader(rangeHeader: string | null): { start: number; end: num
 }
 
 async function fetchUpstreamBlock(
+  slug: string,
   source: VaultMediaSource,
   blockStart: number,
   blockEnd: number
 ): Promise<BlockData> {
+  const blockedUntil = cooldownUntil.get(slug) || 0;
+  if (Date.now() < blockedUntil) {
+    throw new Error('UPSTREAM_COOLDOWN');
+  }
+
   const upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
     source.sourceId
   )}&export=download&confirm=t`;
@@ -87,6 +104,7 @@ async function fetchUpstreamBlock(
     method: 'GET',
     headers: reqHeaders,
     redirect: 'follow',
+    signal: AbortSignal.timeout(15000),
   });
 
   const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -106,10 +124,18 @@ async function fetchUpstreamBlock(
         method: 'GET',
         headers: reqHeaders,
         redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
       });
     } else {
-      throw new Error('UPSTREAM_TEMPORARILY_UNAVAILABLE');
+      cooldownUntil.set(slug, Date.now() + COOLDOWN_MS);
+      throw new Error('UPSTREAM_RATE_LIMITED');
     }
+  }
+
+  if (upstream.status === 403 || upstream.status === 429) {
+    await upstream.body?.cancel().catch(() => {});
+    cooldownUntil.set(slug, Date.now() + COOLDOWN_MS);
+    throw new Error('UPSTREAM_RATE_LIMITED');
   }
 
   if (!upstream.ok && upstream.status !== 206) {
@@ -137,7 +163,7 @@ async function getOrFetchBlock(
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
-  const cacheUrl = `https://lumina-edge-cache.internal/v2/${encodeURIComponent(slug)}/b/${blockIndex}`;
+  const cacheUrl = `https://lumina-edge-cache.internal/v3/${encodeURIComponent(slug)}/b/${blockIndex}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = getEdgeCache();
 
@@ -166,7 +192,7 @@ async function getOrFetchBlock(
   }
 
   const promise = (async () => {
-    const data = await fetchUpstreamBlock(source, blockStart, blockEnd);
+    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd);
 
     if (edgeCache && data.buffer.byteLength > 0) {
       const cacheResponse = new Response(data.buffer.slice(0), {
@@ -223,11 +249,11 @@ async function handleMediaStream(request: Request, slug: string): Promise<Respon
     const outHeaders = new Headers({
       ...BASE_CORS_HEADERS,
       'Content-Type': source.mimeType,
-      'Content-Disposition': `inline; filename="${slug}.mp4"`,
+      'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
       'Accept-Ranges': 'bytes',
       'Content-Length': String(payloadLength),
       'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-      ETag: `"${slug}-v2-${start}-${targetEnd}"`,
+      ETag: `"${slug}-v3-${start}-${targetEnd}"`,
       'X-Edge-Node': 'lumina-media',
     });
 
@@ -254,7 +280,13 @@ async function handleMediaStream(request: Request, slug: string): Promise<Respon
       status: isFullSingleFileWithoutRange ? 200 : 206,
       headers: outHeaders,
     });
-  } catch {
+  } catch (err) {
+    const code = err instanceof Error ? err.message : '';
+    if (code === 'UPSTREAM_COOLDOWN' || code === 'UPSTREAM_RATE_LIMITED') {
+      return jsonError('Media edge is cooling down. Please retry shortly.', 503, {
+        'Retry-After': '30',
+      });
+    }
     return jsonError('Media stream temporarily busy. Please retry.', 503);
   }
 }
