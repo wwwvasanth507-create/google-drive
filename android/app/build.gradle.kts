@@ -1,7 +1,27 @@
+import com.android.build.gradle.internal.api.BaseVariantOutputImpl
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+
+val propsStorePath = keystoreProps.getProperty("storeFile")?.trim().orEmpty()
+val envKeystorePath = System.getenv("LUMINA_KEYSTORE_PATH")?.trim().orEmpty()
+val releaseStoreFile = when {
+    propsStorePath.isNotEmpty() && rootProject.file(propsStorePath).exists() ->
+        rootProject.file(propsStorePath)
+    envKeystorePath.isNotEmpty() && rootProject.file(envKeystorePath).exists() ->
+        rootProject.file(envKeystorePath)
+    else -> null
 }
 
 android {
@@ -20,18 +40,41 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                if (propsStorePath.isNotEmpty()) {
+                    storeFile = releaseStoreFile
+                    storePassword = keystoreProps.getProperty("storePassword")
+                    keyAlias = keystoreProps.getProperty("keyAlias")
+                    keyPassword = keystoreProps.getProperty("keyPassword")
+                } else {
+                    storeFile = releaseStoreFile
+                    storePassword = System.getenv("LUMINA_KEYSTORE_PASSWORD")
+                    keyAlias = System.getenv("LUMINA_KEY_ALIAS")
+                    keyPassword = System.getenv("LUMINA_KEY_PASSWORD")
+                }
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
             applicationIdSuffix = ".debug"
+            isDebuggable = true
         }
     }
 
@@ -52,6 +95,15 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+
+    applicationVariants.all {
+        val variantName = buildType.name
+        val appVersion = defaultConfig.versionName ?: "1.0.0"
+        outputs.all {
+            (this as? BaseVariantOutputImpl)?.outputFileName =
+                "LUMINA-v$appVersion-$variantName.apk"
         }
     }
 }

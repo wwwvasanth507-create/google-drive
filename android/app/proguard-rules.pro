@@ -1,2 +1,18 @@
+# Production R8 rules for LUMINA Stream
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Media3 ExoPlayer
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
+
+# Coil image loader
+-keep class coil.** { *; }
+-dontwarn coil.**
+
+# Android audio effects & JSON
+-keep class android.media.audiofx.LoudnessEnhancer { *; }
+-keep class org.json.** { *; }
+
+# Keep MainActivity entry point
+-keep class com.lumina.stream.MainActivity { *; }

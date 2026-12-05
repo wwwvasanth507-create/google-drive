@@ -10,6 +10,10 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/keystore/
+android/keystore.properties
+*.jks
+*.keystore
 android/.idea/
 *.iml
 
