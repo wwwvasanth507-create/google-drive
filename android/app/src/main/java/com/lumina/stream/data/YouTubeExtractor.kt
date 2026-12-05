@@ -110,9 +110,34 @@ object YouTubeExtractor {
         val url: String
     )
 
-    private fun tailProbe206(url: String, contentLength: Long, userAgent: String): Boolean {
-        val tailStart = if (contentLength > 2048L) contentLength - 1024L else 0L
-        val tailEnd = if (contentLength > 1L) contentLength - 1L else 1023L
+    private fun extractContentLength(f: JSONObject, url: String): Long {
+        val jsonLen = f.optString("contentLength", "").toLongOrNull() ?: 0L
+        if (jsonLen > 0L) return jsonLen
+        val queryLen = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull()
+        if (queryLen != null && queryLen > 0L) return queryLen
+        return 0L
+    }
+
+    private fun tailProbe206(url: String, knownLength: Long, userAgent: String): Boolean {
+        var length = knownLength
+        if (length <= 0L) {
+            val probeReq = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "*/*")
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=0-0")
+                .build()
+            length = runCatching {
+                LuminaNetwork.getClient().newCall(probeReq).execute().use { res ->
+                    val cr = res.header("Content-Range").orEmpty()
+                    Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                }
+            }.getOrDefault(0L)
+        }
+        val tailStart = if (length > 2048L) length - 1024L else 0L
+        val tailEnd = if (length > 1L) length - 1L else 1023L
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
@@ -190,13 +215,13 @@ object YouTubeExtractor {
                             mime.contains("av01") -> 0
                             else -> 1
                         }
-                        val clen = f.optString("contentLength", "").toLongOrNull() ?: 0L
+                        val clen = extractContentLength(f, url)
                         if (height >= 360) {
                             adaptiveVideos.add(AdaptiveCandidate(height, fps, codecRank, bitrate, clen, url))
                         }
                     } else if (mime.startsWith("audio/mp4") || mime.startsWith("audio/webm")) {
                         val bitrate = f.optInt("bitrate", 0)
-                        val clen = f.optString("contentLength", "").toLongOrNull() ?: 0L
+                        val clen = extractContentLength(f, url)
                         // Prefer AAC MP4 slightly when close in bitrate for universal hardware HAL support
                         val audioScore = if (mime.startsWith("audio/mp4")) bitrate + 30_000 else bitrate
                         adaptiveAudios.add(Triple(audioScore, clen, url))
@@ -216,39 +241,32 @@ object YouTubeExtractor {
                 }
                 .sortedByDescending { it.height }
 
-            val top1 = topByTier.getOrNull(0)
-            val top2 = topByTier.getOrNull(1)
             val bestAudio = adaptiveAudios.maxByOrNull { it.first }
-
             val muxedSorted = muxed.sortedByDescending { it.first }
             val top1Muxed = muxedSorted.getOrNull(0)
             val top2Muxed = muxedSorted.getOrNull(1)
 
-            // Verify 1080p/4K adaptive tail works end-to-end on this network before choosing it;
-            // if the client/network rejects adaptive tail with 403, keep complete muxed fallback.
-            if (top1 != null && bestAudio != null) {
+            // Verify highest available adaptive tiers (4K -> 1440p -> 1080p -> 720p -> 480p) end-to-end;
+            // only fall back to muxed if the client/network rejects adaptive tail with 403.
+            if (topByTier.isNotEmpty() && bestAudio != null) {
                 val audioOk = tailProbe206(bestAudio.third, bestAudio.second, userAgent)
-                if (audioOk && tailProbe206(top1.url, top1.contentLength, userAgent)) {
-                    return ExtractedYouTubeStreams(
-                        videoUrl = top1.url,
-                        audioUrl = bestAudio.third,
-                        muxedFallbackUrl = top2?.url ?: top1Muxed?.second,
-                        fallbackVideoUrl = top2?.url ?: top1Muxed?.second,
-                        primaryQualityLabel = "${top1.height}p",
-                        fallbackQualityLabel = "${top2?.height ?: top1Muxed?.first ?: top1.height}p",
-                        userAgent = userAgent
-                    )
-                }
-                if (audioOk && top2 != null && tailProbe206(top2.url, top2.contentLength, userAgent)) {
-                    return ExtractedYouTubeStreams(
-                        videoUrl = top2.url,
-                        audioUrl = bestAudio.third,
-                        muxedFallbackUrl = top1Muxed?.second,
-                        fallbackVideoUrl = null,
-                        primaryQualityLabel = "${top2.height}p",
-                        fallbackQualityLabel = "${top1Muxed?.first ?: top2.height}p",
-                        userAgent = userAgent
-                    )
+                if (audioOk) {
+                    val workingCandidates = topByTier.filter { it.height >= 480 }
+                    for (idx in workingCandidates.indices) {
+                        val cand = workingCandidates[idx]
+                        if (tailProbe206(cand.url, cand.contentLength, userAgent)) {
+                            val nextCand = workingCandidates.getOrNull(idx + 1)
+                            return ExtractedYouTubeStreams(
+                                videoUrl = cand.url,
+                                audioUrl = bestAudio.third,
+                                muxedFallbackUrl = top1Muxed?.second,
+                                fallbackVideoUrl = nextCand?.url,
+                                primaryQualityLabel = "${cand.height}p",
+                                fallbackQualityLabel = "${nextCand?.height ?: top1Muxed?.first ?: cand.height}p",
+                                userAgent = userAgent
+                            )
+                        }
+                    }
                 }
             }
 

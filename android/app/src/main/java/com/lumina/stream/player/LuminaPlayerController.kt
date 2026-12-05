@@ -198,8 +198,13 @@ class LuminaPlayerController(
         errorMessage = null
 
         activeUserAgent = stream.userAgent
-        topQualityLocked = stream.qualityLabel.isNotBlank()
+        topQualityLocked = stream.isYouTube || stream.qualityLabel.isNotBlank()
         activeQualityLabel = stream.qualityLabel.ifBlank { item.quality.ifBlank { "HD" } }
+        if (stream.isYouTube) {
+            pictureMode = PictureMode.HDR_BOOST
+        } else if (pictureMode == PictureMode.HDR_BOOST) {
+            pictureMode = PictureMode.CRISP_HD
+        }
         pendingFallbackStream = stream.fallbackVideoUrl
             ?.takeIf { it.isNotBlank() && it != stream.videoUrl }
             ?.let {
@@ -411,10 +416,12 @@ class LuminaPlayerController(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
 
         if (mode == NetworkMode.DATA_SAVER && !topQualityLocked) {
+            builder.setForceHighestSupportedBitrate(false)
             builder.setMaxVideoBitrate(1_500_000)
         } else {
             builder.clearVideoSizeConstraints()
             builder.setMaxVideoBitrate(Int.MAX_VALUE)
+            builder.setForceHighestSupportedBitrate(topQualityLocked)
         }
         exo.trackSelectionParameters = builder.build()
     }

@@ -62,7 +62,8 @@ class CatalogRepository(private val context: Context) {
                         userAgent = yt.userAgent,
                         fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
                         fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
-                        qualityLabel = yt.primaryQualityLabel
+                        qualityLabel = yt.primaryQualityLabel,
+                        isYouTube = true
                     )
                 }
                 val driveMatch = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(direct)
@@ -93,7 +94,8 @@ class CatalogRepository(private val context: Context) {
                     userAgent = yt.userAgent,
                     fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
                     fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
-                    qualityLabel = yt.primaryQualityLabel
+                    qualityLabel = yt.primaryQualityLabel,
+                    isYouTube = true
                 )
             }
 

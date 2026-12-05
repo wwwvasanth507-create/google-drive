@@ -58,7 +58,8 @@ data class ResolvedStream(
     val userAgent: String = CatalogRepository.PLAYER_USER_AGENT,
     val fallbackVideoUrl: String? = null,
     val fallbackAudioUrl: String? = null,
-    val qualityLabel: String = ""
+    val qualityLabel: String = "",
+    val isYouTube: Boolean = false
 )
 
 data class CatalogDatabase(
