@@ -2,9 +2,11 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Media3 ExoPlayer
+# Media3 ExoPlayer + OkHttp DataSource
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
 
 # Coil image loader
 -keep class coil.** { *; }

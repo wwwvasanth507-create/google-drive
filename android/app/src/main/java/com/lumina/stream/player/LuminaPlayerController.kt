@@ -21,14 +21,17 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lumina.stream.data.CatalogRepository
+import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.MediaItem
+import com.lumina.stream.data.ResolvedStream
 
 enum class PictureMode(val label: String) {
     NATURAL("Natural"),
@@ -39,9 +42,9 @@ enum class PictureMode(val label: String) {
 }
 
 enum class NetworkMode(val label: String) {
-    AUTO("Adaptive"),
+    AUTO("Fast Auto"),
     DATA_SAVER("Data Saver"),
-    TURBO("High Buffer")
+    TURBO("Turbo Buffer")
 }
 
 @OptIn(UnstableApi::class)
@@ -78,39 +81,37 @@ class LuminaPlayerController(
         private set
     var zoomFill by mutableStateOf(false)
         private set
-    var soundBoostLevel by mutableIntStateOf(1) // 0=Standard, 1=Studio +6dB, 2=Max +10dB
+    var soundBoostLevel by mutableIntStateOf(1)
         private set
     var playbackSpeed by mutableFloatStateOf(1f)
         private set
-    var networkLabel by mutableStateOf("Auto")
+    var networkLabel by mutableStateOf("Fast Auto")
         private set
 
     private var player: ExoPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var currentStreamUrl: String? = null
+    private var currentStreamKey: String? = null
+    private val okHttpFactory = OkHttpDataSource.Factory(LuminaNetwork.getClient())
 
     fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
 
-        val (minBuf, maxBuf, startBuf, rebuf) = when (networkMode) {
-            NetworkMode.DATA_SAVER -> arrayOf(8_000, 22_000, 900, 1_800)
-            NetworkMode.TURBO -> arrayOf(20_000, 80_000, 1_500, 3_000)
-            NetworkMode.AUTO -> arrayOf(15_000, 60_000, 1_100, 2_200)
-        }
-
+        // Fast-start HTTP/2 LoadControl: 500ms first frame + 45s smooth ahead buffer
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(minBuf, maxBuf, startBuf, rebuf)
+            .setBufferDurationsMs(
+                12_000, // minBufferMs
+                45_000, // maxBufferMs
+                500,    // fast initial playback start (0.5s!)
+                1_200   // rebuffer threshold
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(CatalogRepository.PLAYER_USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+        okHttpFactory.setUserAgent(CatalogRepository.PLAYER_USER_AGENT)
 
         return ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(ProgressiveMediaSource.Factory(okHttpFactory))
             .build()
             .also { exo ->
                 exo.addListener(object : Player.Listener {
@@ -139,7 +140,7 @@ class LuminaPlayerController(
 
                     override fun onPlayerError(error: PlaybackException) {
                         isBuffering = false
-                        errorMessage = "Connection bump (${error.errorCodeName}). Tap retry to continue."
+                        errorMessage = "Connection bump (${error.errorCodeName}). Tap Retry."
                     }
                 })
                 applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
@@ -147,23 +148,34 @@ class LuminaPlayerController(
             }
     }
 
-    fun startStream(item: MediaItem, streamUrl: String, resumeMs: Long) {
+    fun startStream(item: MediaItem, stream: ResolvedStream, resumeMs: Long) {
         refreshNetworkStatus()
-        val sameSource = activeItem?.slug == item.slug && currentStreamUrl == streamUrl && player != null
+        val streamKey = "${item.slug}:${stream.videoUrl}"
+        val sameSource = activeItem?.slug == item.slug && currentStreamKey == streamKey && player != null
         activeItem = item
         isExpanded = true
         isEnded = false
         errorMessage = null
 
+        okHttpFactory.setUserAgent(stream.userAgent)
         val exo = getOrCreatePlayer()
+
         if (!sameSource) {
-            currentStreamUrl = streamUrl
-            exo.setMediaItem(ExoMediaItem.fromUri(streamUrl))
+            currentStreamKey = streamKey
+            val sourceFactory = ProgressiveMediaSource.Factory(okHttpFactory)
+            if (!stream.audioUrl.isNullOrBlank()) {
+                val videoSource = sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl))
+                val audioSource = sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.audioUrl))
+                exo.setMediaSource(MergingMediaSource(videoSource, audioSource))
+            } else {
+                exo.setMediaSource(sourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl)))
+            }
             if (resumeMs > 2000L) {
                 exo.seekTo(resumeMs)
             }
             exo.prepare()
         }
+
         exo.playWhenReady = true
         exo.setPlaybackSpeed(playbackSpeed)
         applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
@@ -182,11 +194,7 @@ class LuminaPlayerController(
 
     fun togglePlayPause() {
         val exo = player ?: return
-        if (exo.isPlaying) {
-            exo.pause()
-        } else {
-            exo.play()
-        }
+        if (exo.isPlaying) exo.pause() else exo.play()
     }
 
     fun seekTo(positionMs: Long) {
@@ -215,16 +223,12 @@ class LuminaPlayerController(
     }
 
     fun expandFromMiniPlayer() {
-        if (activeItem != null) {
-            isExpanded = true
-        }
+        if (activeItem != null) isExpanded = true
     }
 
     fun pauseOnLeaveApp() {
         val exo = player ?: return
-        if (exo.isPlaying) {
-            exo.pause()
-        }
+        if (exo.isPlaying) exo.pause()
         activeItem?.slug?.let { slug ->
             if (exo.currentPosition > 1500L) {
                 onProgressPersist(slug, exo.currentPosition)
@@ -239,7 +243,7 @@ class LuminaPlayerController(
             }
         }
         activeItem = null
-        currentStreamUrl = null
+        currentStreamKey = null
         isExpanded = false
         isPlaying = false
         player?.stop()
@@ -285,8 +289,8 @@ class LuminaPlayerController(
             caps == null -> "Offline"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi HD"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
-                if (networkMode == NetworkMode.DATA_SAVER) "Mobile Saver" else "Mobile Data"
-            else -> "Connected"
+                if (networkMode == NetworkMode.DATA_SAVER) "Saver" else "Mobile"
+            else -> "Online"
         }
     }
 
@@ -312,22 +316,22 @@ class LuminaPlayerController(
         val matrix = ColorMatrix()
         when (mode) {
             PictureMode.CRISP_HD -> {
-                applyContrastBrightness(matrix, contrast = 1.12f, brightness = 5f)
-                val sat = ColorMatrix().apply { setSaturation(1.16f) }
+                applyContrastBrightness(matrix, contrast = 1.14f, brightness = 6f)
+                val sat = ColorMatrix().apply { setSaturation(1.18f) }
                 matrix.postConcat(sat)
             }
             PictureMode.VIVID -> {
-                applyContrastBrightness(matrix, contrast = 1.18f, brightness = 8f)
-                val sat = ColorMatrix().apply { setSaturation(1.32f) }
+                applyContrastBrightness(matrix, contrast = 1.20f, brightness = 9f)
+                val sat = ColorMatrix().apply { setSaturation(1.34f) }
                 matrix.postConcat(sat)
             }
             PictureMode.HDR_BOOST -> {
-                applyContrastBrightness(matrix, contrast = 1.24f, brightness = 12f)
-                val sat = ColorMatrix().apply { setSaturation(1.22f) }
+                applyContrastBrightness(matrix, contrast = 1.26f, brightness = 14f)
+                val sat = ColorMatrix().apply { setSaturation(1.24f) }
                 matrix.postConcat(sat)
             }
             PictureMode.EYE_COMFORT -> {
-                matrix.setScale(1.02f, 0.98f, 0.85f, 1f)
+                matrix.setScale(1.02f, 0.98f, 0.84f, 1f)
             }
             PictureMode.NATURAL -> Unit
         }

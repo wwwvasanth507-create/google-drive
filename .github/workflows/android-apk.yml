@@ -17,10 +17,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Sync latest catalog.json and vault.json into Android fallback assets
+      - name: Sync latest catalog.json, vault.json, and posters into Android assets
         run: |
           cp public/data/catalog.json android/app/src/main/assets/catalog.json
           cp src/worker/vault.json android/app/src/main/assets/vault.json
+          mkdir -p android/app/src/main/assets/posters
+          cp public/posters/* android/app/src/main/assets/posters/
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4

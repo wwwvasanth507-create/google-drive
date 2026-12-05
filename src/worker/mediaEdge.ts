@@ -3,6 +3,7 @@ import vaultData from './vault.json';
 export interface VaultMediaSource {
   r2Key?: string;
   r2Url?: string;
+  youtubeId?: string;
   sourceId?: string;
   mimeType: string;
   ext: string;
@@ -21,6 +22,45 @@ const BROWSER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 hours in viewer browser
 const COOLDOWN_MS = 60 * 1000;
 const UPSTREAM_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
+const YT_VR_UA =
+  'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US) gzip';
+
+async function resolveYouTubeMuxedStream(
+  rawIdOrUrl: string
+): Promise<{ url: string; userAgent: string }> {
+  const idMatch = rawIdOrUrl.match(
+    /(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/live\/|youtube\.com\/embed\/|^)([a-zA-Z0-9_-]{11})/
+  );
+  const videoId = idMatch?.[1];
+  if (!videoId) throw new Error('NO_UPSTREAM_SOURCE');
+
+  const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': YT_VR_UA },
+    body: JSON.stringify({
+      videoId,
+      context: {
+        client: {
+          clientName: 'ANDROID_VR',
+          clientVersion: '1.60.19',
+          androidSdkVersion: 32,
+          osName: 'Android',
+          osVersion: '12',
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`UPSTREAM_STATUS_${res.status}`);
+  const data = (await res.json()) as {
+    streamingData?: { formats?: Array<{ url?: string; height?: number }> };
+  };
+  const formats = (data.streamingData?.formats || []).filter((f) => Boolean(f.url));
+  formats.sort((a, b) => (b.height || 0) - (a.height || 0));
+  const best = formats[0]?.url;
+  if (!best) throw new Error('NO_UPSTREAM_SOURCE');
+  return { url: best, userAgent: YT_VR_UA };
+}
 
 interface BlockData {
   buffer: ArrayBuffer;
@@ -181,20 +221,27 @@ async function fetchUpstreamBlock(
     throw new Error('UPSTREAM_COOLDOWN');
   }
 
+  // Prefer explicit R2 URL, then YouTube InnerTube muxed MP4, then private sourceId
+  let upstreamUrl = '';
+  let upstreamUa = UPSTREAM_USER_AGENT;
+
+  if (source.r2Url?.trim()) {
+    upstreamUrl = source.r2Url.trim();
+  } else if (source.youtubeId?.trim()) {
+    const yt = await resolveYouTubeMuxedStream(source.youtubeId.trim());
+    upstreamUrl = yt.url;
+    upstreamUa = yt.userAgent;
+  } else if (source.sourceId) {
+    upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
+      source.sourceId
+    )}&export=download&confirm=t`;
+  }
+
   const reqHeaders = new Headers({
-    'User-Agent': UPSTREAM_USER_AGENT,
+    'User-Agent': upstreamUa,
     Accept: '*/*',
     Range: `bytes=${blockStart}-${blockEnd}`,
   });
-
-  // Prefer explicit R2 URL if configured in vault.json, otherwise fallback to private sourceId
-  const upstreamUrl = source.r2Url?.trim()
-    ? source.r2Url.trim()
-    : source.sourceId
-      ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(
-          source.sourceId
-        )}&export=download&confirm=t`
-      : '';
 
   if (!upstreamUrl) {
     throw new Error('NO_UPSTREAM_SOURCE');

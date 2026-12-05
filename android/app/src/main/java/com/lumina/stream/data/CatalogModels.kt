@@ -47,8 +47,15 @@ data class CatalogShow(
 
 data class VaultSource(
     val r2Url: String,
+    val youtubeId: String,
     val sourceId: String,
     val mimeType: String
+)
+
+data class ResolvedStream(
+    val videoUrl: String,
+    val audioUrl: String? = null,
+    val userAgent: String = CatalogRepository.PLAYER_USER_AGENT
 )
 
 data class CatalogDatabase(

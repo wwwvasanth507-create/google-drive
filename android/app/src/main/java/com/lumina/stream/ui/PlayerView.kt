@@ -634,7 +634,11 @@ fun StreamPlayerScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
-                    Text(text = "Mini", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = "Mini",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }

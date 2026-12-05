@@ -2,17 +2,25 @@ package com.lumina.stream.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URLEncoder
-import java.net.URL
 
 class CatalogRepository(private val context: Context) {
+
+    private val bundledPosters: Set<String> by lazy {
+        runCatching { context.assets.list("posters")?.toSet() ?: emptySet() }
+            .getOrElse { emptySet() }
+    }
 
     companion object {
         private const val REPO_RAW =
             "https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main"
+        private const val REPO_CDN =
+            "https://cdn.jsdelivr.net/gh/wwwvasanth507-create/google-drive@main"
         private const val LIVE_CATALOG_URL = "$REPO_RAW/public/data/catalog.json"
         private const val LIVE_VAULT_URL = "$REPO_RAW/src/worker/vault.json"
         const val PLAYER_USER_AGENT =
@@ -22,10 +30,14 @@ class CatalogRepository(private val context: Context) {
     suspend fun fetchLiveCatalog(): Result<CatalogDatabase> = withContext(Dispatchers.IO) {
         runCatching {
             val stamp = System.currentTimeMillis()
-            val catalogRaw = fetchText("$LIVE_CATALOG_URL?t=$stamp")
-            val vaultRaw = runCatching { fetchText("$LIVE_VAULT_URL?t=$stamp") }
-                .getOrElse { loadAssetText("vault.json") }
-            parseCatalogDatabase(catalogRaw, vaultRaw)
+            coroutineScope {
+                val catalogDeferred = async { fetchText("$LIVE_CATALOG_URL?t=$stamp") }
+                val vaultDeferred = async {
+                    runCatching { fetchText("$LIVE_VAULT_URL?t=$stamp") }
+                        .getOrElse { loadAssetText("vault.json") }
+                }
+                parseCatalogDatabase(catalogDeferred.await(), vaultDeferred.await())
+            }
         }
     }
 
@@ -35,82 +47,66 @@ class CatalogRepository(private val context: Context) {
 
     suspend fun resolveStandaloneStreamUrl(
         item: MediaItem,
-        vault: Map<String, VaultSource>
-    ): Result<String> = withContext(Dispatchers.IO) {
+        vault: Map<String, VaultSource>,
+        preferDataSaver: Boolean = false
+    ): Result<ResolvedStream> = withContext(Dispatchers.IO) {
         runCatching {
-            if (item.directUrl.isNotBlank()) {
-                return@runCatching item.directUrl.trim()
+            val direct = item.directUrl.trim()
+            if (direct.isNotBlank()) {
+                if (YouTubeExtractor.isYouTubeUrl(direct)) {
+                    val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver)
+                    return@runCatching ResolvedStream(yt.videoUrl, yt.audioUrl, yt.userAgent)
+                }
+                return@runCatching ResolvedStream(direct)
             }
 
             val entry = vault[item.slug]
                 ?: throw IllegalStateException("Media source unavailable")
 
             if (entry.r2Url.isNotBlank()) {
-                return@runCatching entry.r2Url.trim()
+                return@runCatching ResolvedStream(entry.r2Url.trim())
+            }
+
+            if (entry.youtubeId.isNotBlank()) {
+                val yt = YouTubeExtractor.resolveDirectStreams(entry.youtubeId, preferDataSaver)
+                return@runCatching ResolvedStream(yt.videoUrl, yt.audioUrl, yt.userAgent)
             }
 
             if (entry.sourceId.isBlank()) {
                 throw IllegalStateException("Media source not configured")
             }
 
-            resolveDirectSourceUrl(entry.sourceId)
+            // Pass direct download URL straight to OkHttpDataSource with zero blocking pre-probe!
+            val encoded = URLEncoder.encode(entry.sourceId, "UTF-8")
+            ResolvedStream(
+                videoUrl = "https://drive.usercontent.google.com/download?id=$encoded&export=download&confirm=t",
+                audioUrl = null,
+                userAgent = PLAYER_USER_AGENT
+            )
         }
     }
 
-    private fun resolveDirectSourceUrl(sourceId: String): String {
-        val encoded = URLEncoder.encode(sourceId, "UTF-8")
-        val candidate = "https://drive.usercontent.google.com/download?id=$encoded&export=download&confirm=t"
-
-        val conn = (URL(candidate).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 10000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", PLAYER_USER_AGENT)
-            setRequestProperty("Range", "bytes=0-0")
+    private fun resolveFastPosterUrl(rawPath: String): String {
+        val clean = rawPath.trim()
+        if (clean.startsWith("http")) return clean
+        val filename = clean.substringAfterLast('/')
+        if (filename.isNotBlank() && bundledPosters.contains(filename)) {
+            return "file:///android_asset/posters/$filename"
         }
-
-        return try {
-            val ct = (conn.contentType ?: "").lowercase()
-            if (!ct.contains("text/html")) {
-                conn.url.toString()
-            } else {
-                val html = conn.inputStream.bufferedReader().use { it.readText() }
-                val actionMatch = Regex("action=\"([^\"]+)\"", RegexOption.IGNORE_CASE).find(html)
-                val inputMatches = Regex(
-                    "<input[^>]+type=\"hidden\"[^>]+name=\"([^\"]+)\"[^>]+value=\"([^\"]*)\"",
-                    RegexOption.IGNORE_CASE
-                ).findAll(html).toList()
-
-                if (actionMatch != null && inputMatches.isNotEmpty()) {
-                    val baseAction = actionMatch.groupValues[1].replace("&amp;", "&")
-                    val separator = if (baseAction.contains("?")) "&" else "?"
-                    val params = inputMatches.joinToString("&") {
-                        "${URLEncoder.encode(it.groupValues[1], "UTF-8")}=${URLEncoder.encode(it.groupValues[2], "UTF-8")}"
-                    }
-                    "$baseAction$separator$params"
-                } else {
-                    candidate
-                }
-            }
-        } finally {
-            conn.disconnect()
-        }
+        val normalized = if (clean.startsWith("/")) clean else "/$clean"
+        return "$REPO_CDN/public$normalized"
     }
 
     private fun fetchText(urlString: String): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 8000
-            setRequestProperty("Cache-Control", "no-cache")
-        }
-        return try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code")
+        val req = Request.Builder()
+            .url(urlString)
+            .header("Cache-Control", "no-cache")
+            .build()
+        LuminaNetwork.getClient().newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                throw IllegalStateException("HTTP ${res.code}")
             }
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
+            return res.body?.string() ?: throw IllegalStateException("Empty response")
         }
     }
 
@@ -128,17 +124,9 @@ class CatalogRepository(private val context: Context) {
             for (i in 0 until itemsArr.length()) {
                 val obj = itemsArr.getJSONObject(i)
                 val rawPoster = obj.optString("poster", "")
-                val posterUrl = when {
-                    rawPoster.startsWith("http") -> rawPoster
-                    rawPoster.startsWith("/") -> "$REPO_RAW/public$rawPoster"
-                    else -> "$REPO_RAW/public/$rawPoster"
-                }
+                val posterUrl = resolveFastPosterUrl(rawPoster)
                 val rawBanner = obj.optString("banner", rawPoster)
-                val bannerUrl = when {
-                    rawBanner.startsWith("http") -> rawBanner
-                    rawBanner.startsWith("/") -> "$REPO_RAW/public$rawBanner"
-                    else -> "$REPO_RAW/public/$rawBanner"
-                }
+                val bannerUrl = resolveFastPosterUrl(rawBanner)
 
                 val tagsArr = obj.optJSONArray("tags")
                 val tags = buildList {
@@ -157,7 +145,7 @@ class CatalogRepository(private val context: Context) {
                                     label = ch.optString("label", "Scene ${c + 1}"),
                                     timeSeconds = ch.optLong("timeSeconds", 0L),
                                     description = ch.optString("description", ""),
-                                    tint = ch.optString("tint", "#1A73E8")
+                                    tint = ch.optString("tint", "#2563EB")
                                 )
                             )
                         }
@@ -201,6 +189,7 @@ class CatalogRepository(private val context: Context) {
                     slug,
                     VaultSource(
                         r2Url = v.optString("r2Url", ""),
+                        youtubeId = v.optString("youtubeId", ""),
                         sourceId = v.optString("sourceId", ""),
                         mimeType = v.optString("mimeType", "video/mp4")
                     )

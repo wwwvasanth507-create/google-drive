@@ -23,14 +23,17 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.Coil
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.CatalogShow
+import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.UserPreferencesStore
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.player.LuminaPlayerController
+import com.lumina.stream.player.NetworkMode
 import com.lumina.stream.ui.HomeTab
 import com.lumina.stream.ui.LibraryTab
 import com.lumina.stream.ui.MiniPlayerBar
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Coil.setImageLoader(LuminaNetwork.getImageLoader(applicationContext))
         val repository = CatalogRepository(applicationContext)
         val userStore = UserPreferencesStore(applicationContext)
 
@@ -144,11 +148,15 @@ class MainActivity : ComponentActivity() {
                     catWeights = userStore.getCategoryWeights()
                     tagWeights = userStore.getTagWeights()
 
-                    repository.resolveStandaloneStreamUrl(item, catalog.vault)
-                        .onSuccess { resolvedUrl ->
+                    repository.resolveStandaloneStreamUrl(
+                        item = item,
+                        vault = catalog.vault,
+                        preferDataSaver = playerController.networkMode == NetworkMode.DATA_SAVER
+                    )
+                        .onSuccess { resolvedStream ->
                             liveBanner = null
                             val resumeMs = watchHistory[item.slug]?.positionMs ?: 0L
-                            playerController.startStream(item, resolvedUrl, resumeMs)
+                            playerController.startStream(item, resolvedStream, resumeMs)
                         }
                         .onFailure {
                             liveBanner = "Could not start stream right now. Please retry."

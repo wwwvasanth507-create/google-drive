@@ -123,10 +123,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Media3 ExoPlayer (native MKV/HEVC + MP4 + HTTP Range + adaptive buffering)
+    // Media3 ExoPlayer + OkHttp HTTP/2 pooled DataSource for rapid streaming
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Poster image loader
     implementation("io.coil-kt:coil-compose:2.7.0")
