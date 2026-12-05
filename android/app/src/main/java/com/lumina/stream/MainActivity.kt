@@ -5,13 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -33,8 +34,10 @@ import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.UserPreferencesStore
+import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.ui.HomeTab
 import com.lumina.stream.ui.LibraryTab
+import com.lumina.stream.ui.MiniPlayerBar
 import com.lumina.stream.ui.ProfileTab
 import com.lumina.stream.ui.SearchTab
 import com.lumina.stream.ui.StreamPlayerScreen
@@ -71,8 +74,17 @@ class MainActivity : ComponentActivity() {
             var liveBanner by remember { mutableStateOf<String?>(null) }
             var lastSyncedLabel by remember { mutableStateOf("On launch") }
 
-            var activeItem by remember { mutableStateOf<MediaItem?>(null) }
-            var activeStreamUrl by remember { mutableStateOf<String?>(null) }
+            val playerController = remember {
+                LuminaPlayerController(applicationContext) { slug, posMs ->
+                    watchHistory = userStore.updateWatchPosition(slug, posMs)
+                }
+            }
+
+            DisposableEffect(Unit) {
+                onDispose {
+                    playerController.release()
+                }
+            }
 
             val recommendations = remember(
                 catalog.items,
@@ -130,8 +142,8 @@ class MainActivity : ComponentActivity() {
                     repository.resolveStandaloneStreamUrl(item, catalog.vault)
                         .onSuccess { resolvedUrl ->
                             liveBanner = null
-                            activeItem = item
-                            activeStreamUrl = resolvedUrl
+                            val resumeMs = watchHistory[item.slug]?.positionMs ?: 0L
+                            playerController.startStream(item, resolvedUrl, resumeMs)
                         }
                         .onFailure {
                             liveBanner = "Could not start stream right now. Please retry."
@@ -152,15 +164,34 @@ class MainActivity : ComponentActivity() {
                 tagWeights = userStore.getTagWeights()
             }
 
-            // Live sync when returning to app
+            // Pause immediately when leaving the app (ON_STOP); sync live on ON_RESUME
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME && activeItem == null) {
-                        syncLiveCatalog(silent = true)
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            if (!isChangingConfigurations) {
+                                playerController.pauseOnLeaveApp()
+                            }
+                        }
+                        Lifecycle.Event.ON_RESUME -> {
+                            playerController.refreshNetworkStatus()
+                            if (playerController.activeItem == null) {
+                                syncLiveCatalog(silent = true)
+                            }
+                        }
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            // Smooth playback progress ticker for both Full Player & Mini-Player PiP
+            LaunchedEffect(playerController.activeItem) {
+                while (playerController.activeItem != null) {
+                    playerController.pollProgress()
+                    delay(500L)
+                }
             }
 
             // Live background foreground-polling every 45 seconds
@@ -168,70 +199,71 @@ class MainActivity : ComponentActivity() {
                 syncLiveCatalog(silent = false)
                 while (autoSyncEnabled) {
                     delay(45_000L)
-                    if (activeItem == null) {
+                    if (playerController.activeItem == null) {
                         syncLiveCatalog(silent = true)
                     }
                 }
             }
 
-            BackHandler(enabled = activeItem != null || selectedTab != 0) {
-                if (activeItem != null) {
-                    activeItem = null
-                    activeStreamUrl = null
+            // Back inside app minimizes video into bottom Mini-Player PiP!
+            BackHandler(enabled = playerController.isExpanded || selectedTab != 0) {
+                if (playerController.isExpanded) {
+                    playerController.minimizeToMiniPlayer()
                 } else {
                     selectedTab = 0
                 }
             }
 
             LuminaTheme(darkTheme = isDarkTheme) {
-                val playing = activeItem
-                val streamUrl = activeStreamUrl
+                val playingItem = playerController.activeItem
 
-                if (playing != null && streamUrl != null) {
+                if (playingItem != null && playerController.isExpanded) {
                     StreamPlayerScreen(
-                        item = playing,
-                        streamUrl = streamUrl,
-                        initialPositionMs = watchHistory[playing.slug]?.positionMs ?: 0L,
-                        isLiked = likedSlugs.contains(playing.slug),
-                        isSaved = savedSlugs.contains(playing.slug),
-                        onToggleLike = { handleToggleLike(playing) },
-                        onToggleSave = { handleToggleSave(playing) },
-                        onSaveProgress = { posMs ->
-                            watchHistory = userStore.updateWatchPosition(playing.slug, posMs)
-                        },
-                        onBack = {
-                            activeItem = null
-                            activeStreamUrl = null
-                        }
+                        item = playingItem,
+                        controller = playerController,
+                        isLiked = likedSlugs.contains(playingItem.slug),
+                        isSaved = savedSlugs.contains(playingItem.slug),
+                        onToggleLike = { handleToggleLike(playingItem) },
+                        onToggleSave = { handleToggleSave(playingItem) },
+                        onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() }
                     )
                 } else {
                     Scaffold(
                         bottomBar = {
-                            NavigationBar {
-                                NavigationBarItem(
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                                    label = { Text("Home") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                    label = { Text("Search") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 2,
-                                    onClick = { selectedTab = 2 },
-                                    icon = { Icon(Icons.Default.Bookmarks, contentDescription = null) },
-                                    label = { Text("Library") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 3,
-                                    onClick = { selectedTab = 3 },
-                                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
-                                    label = { Text("Profile") }
-                                )
+                            Column {
+                                if (playingItem != null && !playerController.isExpanded) {
+                                    MiniPlayerBar(
+                                        controller = playerController,
+                                        onExpand = { playerController.expandFromMiniPlayer() },
+                                        onClose = { playerController.closePlayer() }
+                                    )
+                                }
+                                NavigationBar {
+                                    NavigationBarItem(
+                                        selected = selectedTab == 0,
+                                        onClick = { selectedTab = 0 },
+                                        icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                                        label = { Text("Home") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 1,
+                                        onClick = { selectedTab = 1 },
+                                        icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                        label = { Text("Search") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 2,
+                                        onClick = { selectedTab = 2 },
+                                        icon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null) },
+                                        label = { Text("Library") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = selectedTab == 3,
+                                        onClick = { selectedTab = 3 },
+                                        icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                        label = { Text("Profile") }
+                                    )
+                                }
                             }
                         }
                     ) { innerPadding ->

@@ -1,5 +1,6 @@
 package com.lumina.stream.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,29 +20,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,10 +61,13 @@ import com.lumina.stream.data.CatalogDatabase
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.data.WatchHistoryEntry
+import com.lumina.stream.ui.components.CreativeIconBadge
+import com.lumina.stream.ui.components.GradientActionButton
+import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.MediaListCard
 import com.lumina.stream.ui.components.RecommendationRailCard
+import com.lumina.stream.ui.theme.LuminaGradients
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeTab(
     catalog: CatalogDatabase,
@@ -103,38 +104,79 @@ fun HomeTab(
 
     val heroItem = recommendations.firstOrNull()?.item ?: catalog.items.firstOrNull()
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Creative Colorful Top App Header
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 2.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painter = painterResource(id = R.drawable.lumina_logo),
                         contentDescription = "LUMINA Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "LUMINA",
-                        fontWeight = FontWeight.ExtraBold,
-                        style = MaterialTheme.typography.titleLarge
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "LUMINA",
+                                fontWeight = FontWeight.ExtraBold,
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(LuminaGradients.Emerald)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "LIVE",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Curated Cinema • ${catalog.items.size} Titles",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CreativeIconBadge(
+                        icon = Icons.Rounded.Sync,
+                        brush = LuminaGradients.Ocean,
+                        contentDescription = "Sync Live Catalog",
+                        onClick = onRefreshCatalog
                     )
-                }
-            },
-            actions = {
-                IconButton(onClick = onRefreshCatalog) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Sync Live Catalog")
-                }
-                IconButton(onClick = onToggleTheme) {
-                    Icon(
-                        imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                        contentDescription = "Toggle Theme"
+                    CreativeIconBadge(
+                        icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        brush = if (isDarkTheme) LuminaGradients.Sunset else LuminaGradients.VioletGlow,
+                        contentDescription = "Toggle Theme",
+                        onClick = onToggleTheme
                     )
                 }
             }
-        )
+        }
 
         if (isBusy) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -142,45 +184,49 @@ fun HomeTab(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 20.dp)
+            contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             liveUpdateBanner?.let { msg ->
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp)
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(11.dp)
                         )
                     }
                 }
             }
 
+            // Colorful Hero Spotlight Card
             heroItem?.let { hero ->
                 val heroLiked = likedSlugs.contains(hero.slug)
                 val heroSaved = savedSlugs.contains(hero.slug)
                 val heroReason = recommendations.firstOrNull { it.item.slug == hero.slug }?.reason
 
                 item {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .clickable { onPlayItem(hero) },
-                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                        border = BorderStroke(1.5.dp, LuminaGradients.Prism),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 10f)
+                                .aspectRatio(16f / 11f)
                         ) {
                             AsyncImage(
                                 model = hero.posterUrl,
@@ -193,7 +239,11 @@ fun HomeTab(
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, Color(0xDD080B16))
+                                            colors = listOf(
+                                                Color(0x22000000),
+                                                Color(0x660B1020),
+                                                Color(0xEE080B16)
+                                            )
                                         )
                                     )
                             )
@@ -202,19 +252,20 @@ fun HomeTab(
                                     .align(Alignment.BottomStart)
                                     .padding(16.dp)
                             ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(6.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(LuminaGradients.Sunset)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = heroReason ?: "${hero.badge} • ${hero.quality}",
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = hero.title,
                                     color = Color.White,
@@ -223,42 +274,49 @@ fun HomeTab(
                                 )
                                 Text(
                                     text = hero.subtitle,
-                                    color = Color(0xFFD6E2FF),
+                                    color = Color(0xFFE0E7FF),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Button(onClick = { onPlayItem(hero) }) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Watch Now")
-                                    }
-                                    Surface(
-                                        color = Color(0x66FFFFFF),
-                                        shape = RoundedCornerShape(12.dp)
+                                    GradientActionButton(
+                                        text = "Watch Now",
+                                        icon = Icons.Rounded.PlayArrow,
+                                        brush = LuminaGradients.Prism,
+                                        onClick = { onPlayItem(hero) }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x44FFFFFF)),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         IconButton(onClick = { onToggleLike(hero) }) {
                                             Icon(
-                                                imageVector = if (heroLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                                imageVector = if (heroLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                                 contentDescription = "Like",
-                                                tint = if (heroLiked) Color(0xFFFF6B6B) else Color.White
+                                                tint = if (heroLiked) Color(0xFFFF4D79) else Color.White
                                             )
                                         }
                                     }
-                                    Surface(
-                                        color = Color(0x66FFFFFF),
-                                        shape = RoundedCornerShape(12.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x44FFFFFF)),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         IconButton(onClick = { onToggleSave(hero) }) {
                                             Icon(
-                                                imageVector = if (heroSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                                imageVector = if (heroSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                                 contentDescription = "Save",
-                                                tint = if (heroSaved) Color(0xFF93C5FD) else Color.White
+                                                tint = if (heroSaved) Color(0xFF60A5FA) else Color.White
                                             )
                                         }
                                     }
@@ -269,27 +327,35 @@ fun HomeTab(
                 }
             }
 
-            // Personalized Suggestions Row (Learned from activity)
+            // Picked For You Row
             if (recommendations.isNotEmpty()) {
                 item {
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LuminaGradients.VioletGlow),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Picked For You",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -312,14 +378,14 @@ fun HomeTab(
                 }
             }
 
-            // Continue Watching Row
+            // Continue Watching
             if (continueItems.isNotEmpty()) {
                 item {
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
                     Text(
                         text = "Continue Watching",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -330,6 +396,7 @@ fun HomeTab(
                         isLiked = likedSlugs.contains(item.slug),
                         isSaved = savedSlugs.contains(item.slug),
                         resumeLabel = "Resume ${formatMs(hist.positionMs)}",
+                        accentBrush = LuminaGradients.Sunset,
                         onPlay = { onPlayItem(item) },
                         onToggleLike = { onToggleLike(item) },
                         onToggleSave = { onToggleSave(item) }
@@ -337,29 +404,29 @@ fun HomeTab(
                 }
             }
 
-            // Category Filter & Full Catalog
+            // Colorful Category Filter & All Titles
             item {
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(20.dp))
                 Text(
-                    text = "Browse Catalog",
+                    text = "Explore Collection",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(categories) { cat ->
-                        FilterChip(
+                        GradientCategoryPill(
+                            label = cat,
                             selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat) }
+                            onClick = { selectedCategory = cat }
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
             }
 
             items(filtered, key = { "cat_${it.slug}" }) { item ->
@@ -367,6 +434,11 @@ fun HomeTab(
                     item = item,
                     isLiked = likedSlugs.contains(item.slug),
                     isSaved = savedSlugs.contains(item.slug),
+                    accentBrush = if (item.category == "Music Cinema") {
+                        LuminaGradients.VioletGlow
+                    } else {
+                        LuminaGradients.Ocean
+                    },
                     onPlay = { onPlayItem(item) },
                     onToggleLike = { onToggleLike(item) },
                     onToggleSave = { onToggleSave(item) }
