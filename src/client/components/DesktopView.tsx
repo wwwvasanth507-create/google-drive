@@ -12,12 +12,14 @@ import {
   Sun,
 } from 'lucide-react';
 import type { CatalogShow, MediaItem } from '../../shared/catalog';
-import type { ThemeMode, WatchProgressEntry } from '../data/preferences';
+import type { ThemeMode, UpNextRecommendation, WatchProgressEntry } from '../data/preferences';
 import { CinemaPlayer } from './CinemaPlayer';
 
 interface DesktopViewProps {
   shows: CatalogShow[];
   filteredShows: CatalogShow[];
+  recommendedNext: UpNextRecommendation[];
+  upNextTitle: string;
   activeItem: MediaItem;
   activeShow: CatalogShow | null;
   prevEpisode: MediaItem | null;
@@ -52,6 +54,8 @@ function formatClock(seconds: number): string {
 export function DesktopView({
   shows,
   filteredShows,
+  recommendedNext,
+  upNextTitle,
   activeItem,
   activeShow,
   prevEpisode,
@@ -276,27 +280,30 @@ export function DesktopView({
 
             <div className="pc-panel-block">
               <div className="pc-panel-head">
-                <h3>Shows & Movies</h3>
-                <span>{shows.length}</span>
+                <h3>{upNextTitle}</h3>
+                <span>{recommendedNext.length}</span>
               </div>
               <div className="pc-upnext-list">
-                {shows.map((show) => {
-                  const isActive = show.episodes.some((e) => e.slug === activeItem.slug);
-                  return (
+                {recommendedNext.length > 0 ? (
+                  recommendedNext.map(({ show, reason }) => (
                     <button
                       key={show.id}
                       type="button"
-                      className={`pc-upnext-item ${isActive ? 'is-active' : ''}`}
+                      className="pc-upnext-item"
                       onClick={() => onPlayShow(show)}
                     >
                       <img src={show.poster} alt={show.title} />
                       <div className="pc-upnext-meta">
                         <strong>{show.title}</strong>
-                        <span>{show.subtitle}</span>
+                        <span>{reason} • {show.subtitle}</span>
                       </div>
                     </button>
-                  );
-                })}
+                  ))
+                ) : (
+                  <p className="pc-desc" style={{ padding: '8px 4px', margin: 0 }}>
+                    Add more titles in {activeItem.category} to grow this category queue.
+                  </p>
+                )}
               </div>
             </div>
           </aside>

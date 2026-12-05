@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.05.5",
+  "version": "2026.12.05.6",
   "streamBaseUrl": "",
   "items": [
     {
@@ -1310,6 +1310,48 @@
           "timeSeconds": 140,
           "description": "Closing orchestral climax",
           "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "roundtable-rival",
+      "title": "Roundtable Rival",
+      "subtitle": "Lindsey Stirling • Official Music Video",
+      "description": "Pre-Order my new album Duality coming out 6/14! Head here for tour dates, tickets, and VIP upgrades: Stream/Download ‘Lose You Now’ here: Watch the 'Lose You Now' music video: Watch behind t...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2014",
+      "durationLabel": "3m 38s",
+      "quality": "HD Stream",
+      "sizeLabel": "12.6 MB",
+      "poster": "/posters/roundtable-rival.jpg",
+      "banner": "/posters/roundtable-rival.jpg",
+      "directUrl": "",
+      "tags": [
+        "roundtable rival",
+        "roundtable",
+        "Lindsey Stirling (Musical Artist)",
+        "Music (TV Genre)",
+        "music"
+      ],
+      "chapters": [
+        {
+          "label": "Opening Intro",
+          "timeSeconds": 0,
+          "description": "Opening showcase & rhythm",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Drop",
+          "timeSeconds": 76,
+          "description": "Peak energy & choreography",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Grand Finale",
+          "timeSeconds": 153,
+          "description": "Closing climax sequence",
+          "tint": "#ea4335"
         }
       ]
     }

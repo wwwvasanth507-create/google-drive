@@ -9,11 +9,17 @@ import {
 import { DesktopView } from './components/DesktopView';
 import { MobileView } from './components/MobileView';
 import {
+  getRecommendedUpNext,
+  loadTasteProfile,
   loadThemeMode,
   loadWatchProgress,
+  nextHeadingForCategory,
+  recordPlaySignal,
   saveThemeMode,
   saveWatchProgress,
+  type TasteProfile,
   type ThemeMode,
+  type UpNextRecommendation,
   type WatchProgressEntry,
 } from './data/preferences';
 
@@ -57,6 +63,7 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now());
   const [autoPlayNext, setAutoPlayNext] = useState<boolean>(true);
+  const [taste, setTaste] = useState<TasteProfile>(() => loadTasteProfile());
   const [watchProgress, setWatchProgress] = useState<Record<string, WatchProgressEntry>>(() =>
     loadWatchProgress()
   );
@@ -151,12 +158,28 @@ export function App() {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
-  const handleStartPlayback = useCallback((slug: string, startAt = 0) => {
-    setActiveSlug(slug);
-    setRequestedStartAt(startAt);
-    setPlayRequestNonce((n) => n + 1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleStartPlayback = useCallback(
+    (slug: string, startAt = 0) => {
+      const target = items.find((i) => i.slug === slug);
+      if (target) {
+        setTaste(recordPlaySignal(target));
+      }
+      setActiveSlug(slug);
+      setRequestedStartAt(startAt);
+      setPlayRequestNonce((n) => n + 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [items]
+  );
+
+  const recommendedNext = useMemo<UpNextRecommendation[]>(
+    () => getRecommendedUpNext(shows, activeItem, taste, 10),
+    [shows, activeItem, taste]
+  );
+  const upNextTitle = useMemo(
+    () => nextHeadingForCategory(activeItem.category),
+    [activeItem.category]
+  );
 
   const handlePlayShow = useCallback(
     (show: CatalogShow) => {
@@ -185,6 +208,8 @@ export function App() {
   const sharedProps = {
     shows,
     filteredShows,
+    recommendedNext,
+    upNextTitle,
     activeItem,
     activeShow,
     prevEpisode,

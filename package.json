@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "deploy": "npm run build && wrangler deploy",
-    "add-media": "node scripts/add-media.mjs"
+    "add-media": "node scripts/add-media.mjs",
+    "studio": "node scripts/local-studio.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

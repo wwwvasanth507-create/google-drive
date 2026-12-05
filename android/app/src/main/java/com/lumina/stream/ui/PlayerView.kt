@@ -104,9 +104,12 @@ import androidx.media3.ui.PlayerView
 import com.lumina.stream.R
 import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
+import com.lumina.stream.data.RecommendationEngine
+import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
+import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.delay
 
@@ -118,18 +121,24 @@ fun StreamPlayerScreen(
     prevEpisode: MediaItem?,
     nextEpisode: MediaItem?,
     autoPlayNext: Boolean,
-    controller: LuminaPlayerController,
-    isLiked: Boolean,
-    isSaved: Boolean,
+    recommendedNext: List<RecommendedItem> = emptyList(),
+    likedSlugs: Set<String>,
+    savedSlugs: Set<String>,
     onToggleAutoPlayNext: () -> Unit,
     onSelectEpisode: (MediaItem) -> Unit,
+    onPlayShow: (CatalogShow) -> Unit = {},
     onToggleLike: () -> Unit,
     onToggleSave: () -> Unit,
-    onMinimizeToMiniPlayer: () -> Unit
+    onToggleShowLike: (MediaItem) -> Unit = {},
+    onToggleShowSave: (MediaItem) -> Unit = {},
+    onMinimizeToMiniPlayer: () -> Unit,
+    controller: LuminaPlayerController
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     val exo = controller.getOrCreatePlayer()
+    val isLiked = likedSlugs.contains(item.slug)
+    val isSaved = savedSlugs.contains(item.slug)
 
     var isFullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -887,6 +896,40 @@ fun StreamPlayerScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        if (recommendedNext.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = RecommendationEngine.nextHeadingForCategory(item.category),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            val rowAccents = listOf(
+                LuminaGradients.Ocean,
+                LuminaGradients.Sunset,
+                LuminaGradients.VioletGlow,
+                LuminaGradients.Prism
+            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                itemsIndexed(recommendedNext) { idx, rec ->
+                    HotstarPosterCard(
+                        show = rec.show,
+                        isLiked = rec.show.episodes.any { likedSlugs.contains(it.slug) },
+                        isSaved = rec.show.episodes.any { savedSlugs.contains(it.slug) },
+                        badgeText = rec.reason,
+                        accentBrush = rowAccents[idx % rowAccents.size],
+                        modifier = Modifier.width(156.dp),
+                        onPlay = { onPlayShow(rec.show) },
+                        onToggleLike = { onToggleShowLike(rec.show.primaryItem) },
+                        onToggleSave = { onToggleShowSave(rec.show.primaryItem) }
+                    )
                 }
             }
         }

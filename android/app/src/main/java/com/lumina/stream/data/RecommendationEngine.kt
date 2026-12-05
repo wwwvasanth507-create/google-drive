@@ -61,4 +61,90 @@ object RecommendationEngine {
             RecommendedItem(show = show, score = score, reason = reason)
         }.sortedByDescending { it.score }
     }
+
+    fun categoryBucket(category: String): String {
+        val c = category.trim().lowercase()
+        return when {
+            c.contains("music") || c.contains("song") -> "songs"
+            c.contains("anime") -> "anime"
+            c.contains("kid") || c.contains("cartoon") -> "kids"
+            c.contains("movie") || c.contains("film") -> "movies"
+            else -> c
+        }
+    }
+
+    fun nextHeadingForCategory(category: String): String {
+        return when (categoryBucket(category)) {
+            "songs" -> "Next Recommended Songs"
+            "movies" -> "Next Recommended Movies"
+            "anime" -> "Next Recommended Anime"
+            "kids" -> "Next Recommended Kids"
+            else -> "Next in $category"
+        }
+    }
+
+    /**
+     * Strictly recommends up to [limit] shows from the SAME category bucket
+     * based on the user's local learned watch history, tag similarity, likes, and saves.
+     */
+    fun recommendNextInCategory(
+        shows: List<CatalogShow>,
+        activeItem: MediaItem,
+        likedSlugs: Set<String>,
+        savedSlugs: Set<String>,
+        history: Map<String, WatchHistoryEntry>,
+        categoryWeights: Map<String, Double>,
+        tagWeights: Map<String, Double>,
+        limit: Int = 10
+    ): List<RecommendedItem> {
+        val targetBucket = categoryBucket(activeItem.category)
+        val activeTagsLower = activeItem.tags.map { it.trim().lowercase() }.toSet()
+
+        return shows
+            .asSequence()
+            .filter { show ->
+                categoryBucket(show.category) == targetBucket &&
+                    show.episodes.none { it.slug == activeItem.slug }
+            }
+            .map { show ->
+                val rep = show.primaryItem
+                var score = (categoryWeights[show.category] ?: 0.0) * 0.6
+
+                // Boost items sharing genre / artist tags with what is playing right now
+                val sharedTags = rep.tags.filter { activeTagsLower.contains(it.trim().lowercase()) }
+                score += sharedTags.size * 3.5
+
+                // Boost items aligned with locally learned listener/viewer tag weights
+                val learnedTags = rep.tags
+                    .map { tag -> tag to (tagWeights[tag] ?: 0.0) }
+                    .filter { it.second > 0.0 }
+                    .sortedByDescending { it.second }
+                score += learnedTags.sumOf { it.second * 1.4 }
+
+                val anyLiked = show.episodes.any { likedSlugs.contains(it.slug) }
+                val anySaved = show.episodes.any { savedSlugs.contains(it.slug) }
+                if (anyLiked) score += 4.0
+                if (anySaved) score += 2.5
+
+                val watchCount = show.episodes.sumOf { history[it.slug]?.watchCount ?: 0 }
+                val lastWatchedAt = show.episodes.maxOfOrNull { history[it.slug]?.lastWatchedAt ?: 0L } ?: 0L
+                score += watchCount * 1.1
+                if (lastWatchedAt > 0L) {
+                    val ageMinutes = ((System.currentTimeMillis() - lastWatchedAt) / 60_000L).coerceAtLeast(0L)
+                    if (ageMinutes < 15L) score -= 1.2
+                }
+
+                val reason = when {
+                    sharedTags.isNotEmpty() -> sharedTags.first()
+                    anyLiked -> "❤️ Liked"
+                    anySaved -> "🔖 Saved"
+                    learnedTags.isNotEmpty() -> learnedTags.first().first
+                    else -> "Next Up"
+                }
+                RecommendedItem(show = show, score = score, reason = reason)
+            }
+            .sortedByDescending { it.score }
+            .take(limit)
+            .toList()
+    }
 }

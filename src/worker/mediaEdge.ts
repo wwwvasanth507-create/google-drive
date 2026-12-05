@@ -71,11 +71,6 @@ const ytStreamCache = new Map<string, { expiresAt: number; value: ResolvedYouTub
 
 function getBrowserContentType(source: VaultMediaSource, overrideMime?: string): string {
   const mime = (overrideMime || source.mimeType).toLowerCase();
-  // Browsers reject video/x-matroska upfront in <video>, whereas Chromium's
-  // WebM/Matroska demuxer decodes H.264/HEVC+AAC/Opus inside Matroska under video/webm.
-  if (mime === 'video/x-matroska') {
-    return 'video/webm';
-  }
   return mime.split(';')[0].trim() || source.mimeType;
 }
 

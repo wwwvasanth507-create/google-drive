@@ -12,12 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import type { CatalogShow, MediaItem } from '../../shared/catalog';
-import type { ThemeMode, WatchProgressEntry } from '../data/preferences';
+import type { ThemeMode, UpNextRecommendation, WatchProgressEntry } from '../data/preferences';
 import { CinemaPlayer } from './CinemaPlayer';
 
 interface MobileViewProps {
   shows: CatalogShow[];
   filteredShows: CatalogShow[];
+  recommendedNext: UpNextRecommendation[];
+  upNextTitle: string;
   activeItem: MediaItem;
   activeShow: CatalogShow | null;
   prevEpisode: MediaItem | null;
@@ -52,6 +54,8 @@ function formatClock(seconds: number): string {
 export function MobileView({
   shows,
   filteredShows,
+  recommendedNext,
+  upNextTitle,
   activeItem,
   activeShow,
   prevEpisode,
@@ -212,6 +216,32 @@ export function MobileView({
                 </button>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {/* Category-Locked Local History Up-Next Queue (Up to 10) */}
+      {recommendedNext.length > 0 && (
+        <section className="mob-section">
+          <div className="mob-section-head">
+            <h2>{upNextTitle}</h2>
+            <span>Top {recommendedNext.length}</span>
+          </div>
+          <div className="pc-upnext-list">
+            {recommendedNext.map(({ show, reason }) => (
+              <button
+                key={show.id}
+                type="button"
+                className="pc-upnext-item"
+                onClick={() => onPlayShow(show)}
+              >
+                <img src={show.poster} alt={show.title} />
+                <div className="pc-upnext-meta">
+                  <strong>{show.title}</strong>
+                  <span>{reason} • {show.subtitle}</span>
+                </div>
+              </button>
+            ))}
           </div>
         </section>
       )}

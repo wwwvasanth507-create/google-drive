@@ -245,6 +245,26 @@ class MainActivity : ComponentActivity() {
                     val activeShow = shows.find { s -> s.episodes.any { it.slug == playingItem.slug } }
                     val prevEp = findAdjacentEpisode(catalog.items, playingItem, -1)
                     val nextEp = findAdjacentEpisode(catalog.items, playingItem, 1)
+                    val nextRecs = remember(
+                        shows,
+                        playingItem.slug,
+                        likedSlugs,
+                        savedSlugs,
+                        watchHistory,
+                        catWeights,
+                        tagWeights
+                    ) {
+                        RecommendationEngine.recommendNextInCategory(
+                            shows = shows,
+                            activeItem = playingItem,
+                            likedSlugs = likedSlugs,
+                            savedSlugs = savedSlugs,
+                            history = watchHistory,
+                            categoryWeights = catWeights,
+                            tagWeights = tagWeights,
+                            limit = 10
+                        )
+                    }
 
                     StreamPlayerScreen(
                         item = playingItem,
@@ -252,18 +272,22 @@ class MainActivity : ComponentActivity() {
                         prevEpisode = prevEp,
                         nextEpisode = nextEp,
                         autoPlayNext = autoPlayNext,
-                        controller = playerController,
-                        isLiked = likedSlugs.contains(playingItem.slug),
-                        isSaved = savedSlugs.contains(playingItem.slug),
+                        recommendedNext = nextRecs,
+                        likedSlugs = likedSlugs,
+                        savedSlugs = savedSlugs,
                         onToggleAutoPlayNext = {
                             val next = !autoPlayNext
                             autoPlayNext = next
                             userStore.setAutoPlayNextEnabled(next)
                         },
                         onSelectEpisode = { ep -> openAndPlayEpisode(ep) },
+                        onPlayShow = { openShow(it) },
                         onToggleLike = { handleToggleLike(playingItem) },
                         onToggleSave = { handleToggleSave(playingItem) },
-                        onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() }
+                        onToggleShowLike = { handleToggleLike(it) },
+                        onToggleShowSave = { handleToggleSave(it) },
+                        onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() },
+                        controller = playerController
                     )
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {

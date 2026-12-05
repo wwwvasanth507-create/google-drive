@@ -195,5 +195,13 @@
     "sourceId": "",
     "mimeType": "video/mp4",
     "ext": "mp4"
+  },
+  "roundtable-rival": {
+    "r2Key": "roundtable-rival.mp4",
+    "r2Url": "",
+    "youtubeId": "jvipPYFebWc",
+    "sourceId": "",
+    "mimeType": "video/mp4",
+    "ext": "mp4"
   }
 }

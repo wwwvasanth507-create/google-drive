@@ -21,9 +21,18 @@ Result: **Run `npm run add-media` -> `git push origin main` -> both Website and 
 
 ---
 
-## 2. Quick Start: Add Content in One Command (`npm run add-media`)
+## 2. Quick Start: Local Copy-Paste Studio (`npm run studio`) or CLI (`npm run add-media`)
 
-Run the interactive wizard from the project root:
+### Local Copy-Paste Studio (Runs ONLY on Your PC)
+Run this on your Windows PC whenever you want to add new YouTube / Google Drive / Cloudflare R2 links:
+
+```bash
+npm run studio
+```
+
+It opens **`http://127.0.0.1:4177`** locally (never deployed to your live website), lets you paste any link(s), extracts title, duration, size, tags & HD thumbnail automatically, shows **exact copy-paste snippets with where to paste them** (`public/data/catalog.json`, `src/worker/vault.json`, `public/posters/`), OR saves directly with one click.
+
+### Fast Terminal Wizard (`npm run add-media`)
 
 ```bash
 npm run add-media
