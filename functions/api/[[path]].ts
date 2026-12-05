@@ -1,4 +1,4 @@
-import { handleApiRequest } from '../../src/worker/driveProxy';
+import { handleApiRequest } from '../../src/worker/mediaEdge';
 
 export const onRequest: PagesFunction = async (context) => {
   const response = await handleApiRequest(context.request);

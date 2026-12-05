@@ -1,4 +1,4 @@
-import { handleApiRequest } from './driveProxy';
+import { handleApiRequest } from './mediaEdge';
 
 export interface Env {
   ASSETS: Fetcher;

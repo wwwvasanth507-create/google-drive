@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "cinedrive-stream",
+  "name": "lumina-stream",
   "main": "src/worker/index.ts",
   "compatibility_date": "2025-05-01",
   "assets": {

@@ -64,7 +64,7 @@ function localApiBridge(): Plugin {
           res.setHeader('Content-Type', 'application/json');
           res.end(
             JSON.stringify({
-              error: err instanceof Error ? err.message : 'Local API proxy error',
+              error: err instanceof Error ? err.message : 'Local media edge error',
             })
           );
         }
@@ -73,10 +73,10 @@ function localApiBridge(): Plugin {
   };
 
   return {
-    name: 'cinedrive-local-api-bridge',
+    name: 'lumina-local-api-bridge',
     configureServer(server) {
       attachMiddleware(server.middlewares, async () => {
-        const mod = await server.ssrLoadModule('/src/worker/driveProxy.ts');
+        const mod = await server.ssrLoadModule('/src/worker/mediaEdge.ts');
         return mod.handleApiRequest;
       });
     },

@@ -1,23 +1,10 @@
-import { useState, type FormEvent } from 'react';
-import {
-  CheckCircle2,
-  ExternalLink,
-  Film,
-  Link2,
-  Play,
-  Plus,
-  Radio,
-  Sparkles,
-} from 'lucide-react';
-import type { CatalogVideo, DriveVideoMeta } from '../../shared/drive';
+import { Play, RotateCcw, Sparkles } from 'lucide-react';
+import type { MediaItem } from '../../shared/catalog';
 
 interface HeroSectionProps {
-  video: CatalogVideo;
-  liveMeta: DriveVideoMeta | null;
+  item: MediaItem;
   resumeTime: number | null;
-  onPlayNow: (startAt?: number) => void;
-  onQuickPlayUrl: (rawUrl: string) => Promise<void>;
-  onOpenAddModal: () => void;
+  onWatchNow: (startAt?: number) => void;
 }
 
 function formatClock(seconds: number): string {
@@ -26,136 +13,46 @@ function formatClock(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function HeroSection({
-  video,
-  liveMeta,
-  resumeTime,
-  onPlayNow,
-  onQuickPlayUrl,
-  onOpenAddModal,
-}: HeroSectionProps) {
-  const [quickInput, setQuickInput] = useState('');
-  const [quickLoading, setQuickLoading] = useState(false);
-  const [quickError, setQuickError] = useState<string | null>(null);
-
-  const displayTitle = liveMeta?.title && video.isCustom ? liveMeta.title : video.title;
-  const sizeBadge = liveMeta?.sizeFormatted || video.sizeFormatted || 'HD Stream';
-
-  async function handleQuickSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!quickInput.trim()) return;
-    setQuickError(null);
-    setQuickLoading(true);
-    try {
-      await onQuickPlayUrl(quickInput);
-      setQuickInput('');
-    } catch (err) {
-      setQuickError(err instanceof Error ? err.message : 'Could not load that Drive link');
-    } finally {
-      setQuickLoading(false);
-    }
-  }
-
+export function HeroSection({ item, resumeTime, onWatchNow }: HeroSectionProps) {
   return (
-    <section id="hero-section" className="cd-hero">
-      <div className="cd-hero-backdrop">
-        <img
-          src={`/api/thumb/${encodeURIComponent(video.id)}`}
-          alt={displayTitle}
-          className="cd-hero-img"
-        />
-        <div className="cd-hero-scrim" />
-        <div className="cd-hero-glow" />
+    <section id="hero-section" className="lm-hero">
+      <div className="lm-hero-media">
+        <img src={item.poster} alt={item.title} className="lm-hero-poster" />
+        <div className="lm-hero-scrim" />
       </div>
 
-      <div className="cd-hero-content">
-        <div className="cd-hero-badges">
-          <span className="cd-pill cd-pill-crimson">
-            <Radio size={12} />
-            {video.badge}
+      <div className="lm-hero-inner">
+        <div className="lm-hero-pills">
+          <span className="lm-pill lm-pill-prism">
+            <Sparkles size={12} />
+            {item.badge}
           </span>
-          <span className="cd-pill cd-pill-glass">
-            <Film size={12} />
-            {sizeBadge}
-          </span>
-          <span className="cd-pill cd-pill-glass">
-            <CheckCircle2 size={12} />
-            Edge Direct Stream
-          </span>
-          {video.year && <span className="cd-pill cd-pill-glass">{video.year}</span>}
+          <span className="lm-pill lm-pill-soft">{item.category}</span>
+          <span className="lm-pill lm-pill-soft">{item.quality}</span>
+          <span className="lm-pill lm-pill-soft">{item.year}</span>
         </div>
 
-        <h1 className="cd-hero-title">{displayTitle}</h1>
+        <h1 className="lm-hero-title">{item.title}</h1>
+        <p className="lm-hero-subtitle">{item.subtitle}</p>
+        <p className="lm-hero-desc">{item.description}</p>
 
-        {video.subtitle && <p className="cd-hero-subtitle">{video.subtitle}</p>}
-
-        <p className="cd-hero-desc">{video.description}</p>
-
-        <div className="cd-hero-tags">
-          {video.tags.map((tag) => (
-            <span key={tag} className="cd-tag">
-              {tag}
-            </span>
-          ))}
-        </div>
-
-        <div className="cd-hero-actions">
-          <button type="button" className="cd-btn-primary" onClick={() => onPlayNow(0)}>
-            <Play size={19} fill="currentColor" />
-            <span>Play Direct</span>
+        <div className="lm-hero-actions">
+          <button type="button" className="lm-btn-prism" onClick={() => onWatchNow(0)}>
+            <Play size={18} fill="currentColor" />
+            <span>Watch Now</span>
           </button>
 
           {resumeTime && resumeTime > 5 && (
             <button
               type="button"
-              className="cd-btn-secondary"
-              onClick={() => onPlayNow(resumeTime)}
+              className="lm-btn-glass"
+              onClick={() => onWatchNow(resumeTime)}
             >
-              <Sparkles size={17} />
+              <RotateCcw size={16} />
               <span>Resume {formatClock(resumeTime)}</span>
             </button>
           )}
-
-          <button type="button" className="cd-btn-ghost" onClick={onOpenAddModal}>
-            <Plus size={17} />
-            <span>Add to Library</span>
-          </button>
-
-          <a
-            href={video.driveUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="cd-btn-ghost"
-          >
-            <ExternalLink size={16} />
-            <span>Drive Source</span>
-          </a>
         </div>
-
-        <form className="cd-quick-stream" onSubmit={handleQuickSubmit}>
-          <div className="cd-quick-input-wrap">
-            <Link2 size={16} className="cd-quick-icon" />
-            <input
-              type="text"
-              value={quickInput}
-              onChange={(e) => {
-                setQuickInput(e.target.value);
-                if (quickError) setQuickError(null);
-              }}
-              placeholder="Paste any public Google Drive video URL or File ID to stream instantly..."
-              aria-label="Google Drive URL or File ID"
-            />
-          </div>
-          <button
-            type="submit"
-            className="cd-quick-submit"
-            disabled={quickLoading || !quickInput.trim()}
-          >
-            {quickLoading ? 'Loading...' : 'Stream Link'}
-          </button>
-        </form>
-
-        {quickError && <p className="cd-quick-error">{quickError}</p>}
       </div>
     </section>
   );

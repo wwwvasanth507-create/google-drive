@@ -1,35 +1,28 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
-  AlertTriangle,
-  ExternalLink,
+  AlertCircle,
   Gauge,
   Loader2,
   Maximize2,
   Minimize2,
-  MonitorPlay,
   Pause,
   PictureInPicture2,
   Play,
-  Radio,
   RotateCcw,
   RotateCw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { CatalogVideo, DriveVideoMeta } from '../../shared/drive';
+import type { MediaItem } from '../../shared/catalog';
 
 interface CinemaPlayerProps {
-  video: CatalogVideo;
-  liveMeta: DriveVideoMeta | null;
+  item: MediaItem;
   playRequestNonce: number;
   requestedStartAt: number;
-  shouldAutoPlay: boolean;
-  onProgressUpdate: (videoId: string, currentTime: number, duration: number) => void;
+  onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
 }
 
-type StreamMode = 'direct' | 'embed';
-
-const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
+const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -43,39 +36,34 @@ function formatTime(seconds: number): string {
 }
 
 export function CinemaPlayer({
-  video,
-  liveMeta,
+  item,
   playRequestNonce,
   requestedStartAt,
-  shouldAutoPlay,
   onProgressUpdate,
 }: CinemaPlayerProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const progressBarRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
   const lastSavedAtRef = useRef<number>(0);
 
-  const [mode, setMode] = useState<StreamMode>('direct');
+  const [hasActivated, setHasActivated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPercent, setBufferedPercent] = useState(0);
-  const [volume, setVolume] = useState(0.9);
+  const [volume, setVolume] = useState(0.95);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [theaterWide, setTheaterWide] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
-  const [hoverTime, setHoverTime] = useState<{ xPercent: number; seconds: number } | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<{ pct: number; sec: number } | null>(null);
 
-  const streamSrc = `/api/stream/${encodeURIComponent(video.id)}`;
-  const embedSrc = `https://drive.google.com/file/d/${encodeURIComponent(video.id)}/preview`;
-  const posterSrc = `/api/thumb/${encodeURIComponent(video.id)}`;
+  const mediaSrc = `/api/v/${encodeURIComponent(item.slug)}`;
 
-  const scheduleControlsHide = useCallback(() => {
+  const scheduleHide = useCallback(() => {
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
     }
@@ -84,83 +72,86 @@ export function CinemaPlayer({
       if (videoRef.current && !videoRef.current.paused) {
         setShowControls(false);
       }
-    }, 2800);
+    }, 2600);
   }, []);
 
   useEffect(() => {
-    setStreamError(null);
-    setMode('direct');
+    setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     setBufferedPercent(0);
-    setIsPlaying(false);
-  }, [video.id]);
+    setStreamError(null);
+    setHasActivated(false);
+  }, [item.slug]);
 
-  // Handle explicit play requests (Hero Play button, Chapter click, Library click)
   useEffect(() => {
     if (playRequestNonce === 0) return;
-    setMode('direct');
+    setHasActivated(true);
     setStreamError(null);
 
-    const el = videoRef.current;
-    if (!el) return;
+    const timer = window.setTimeout(() => {
+      const el = videoRef.current;
+      if (!el) return;
 
-    const applySeekAndPlay = () => {
-      if (requestedStartAt > 0 && Number.isFinite(requestedStartAt)) {
-        try {
-          el.currentTime = requestedStartAt;
-        } catch {
-          // Ignore until metadata loads
+      const seekAndPlay = () => {
+        if (requestedStartAt > 0 && Number.isFinite(requestedStartAt)) {
+          try {
+            el.currentTime = requestedStartAt;
+          } catch {
+            // Wait for metadata
+          }
         }
-      }
-      if (shouldAutoPlay) {
-        el.play().catch(() => {
-          // Autoplay blocked by browser policy; user can click play
-        });
-      }
-    };
-
-    if (el.readyState >= 1) {
-      applySeekAndPlay();
-    } else {
-      const onLoadedMeta = () => {
-        applySeekAndPlay();
-        el.removeEventListener('loadedmetadata', onLoadedMeta);
+        el.play().catch(() => {});
       };
-      el.addEventListener('loadedmetadata', onLoadedMeta);
-      return () => el.removeEventListener('loadedmetadata', onLoadedMeta);
-    }
-  }, [playRequestNonce, requestedStartAt, shouldAutoPlay]);
+
+      if (el.readyState >= 1) {
+        seekAndPlay();
+      } else {
+        const onMeta = () => {
+          seekAndPlay();
+          el.removeEventListener('loadedmetadata', onMeta);
+        };
+        el.addEventListener('loadedmetadata', onMeta);
+      }
+    }, 20);
+
+    return () => window.clearTimeout(timer);
+  }, [playRequestNonce, requestedStartAt]);
 
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
   const togglePlay = useCallback(() => {
+    if (!hasActivated) {
+      setHasActivated(true);
+      window.setTimeout(() => {
+        videoRef.current?.play().catch(() => {});
+      }, 20);
+      return;
+    }
     const el = videoRef.current;
-    if (!el || mode !== 'direct') return;
+    if (!el) return;
     if (el.paused) {
       el.play().catch(() => {});
     } else {
       el.pause();
     }
-    scheduleControlsHide();
-  }, [mode, scheduleControlsHide]);
+    scheduleHide();
+  }, [hasActivated, scheduleHide]);
 
   const seekBy = useCallback(
-    (deltaSeconds: number) => {
+    (delta: number) => {
       const el = videoRef.current;
-      if (!el || mode !== 'direct') return;
-      const next = Math.max(0, Math.min(el.duration || 0, el.currentTime + deltaSeconds));
+      if (!el || !hasActivated) return;
+      const next = Math.max(0, Math.min(el.duration || 0, el.currentTime + delta));
       el.currentTime = next;
       setCurrentTime(next);
-      scheduleControlsHide();
+      scheduleHide();
     },
-    [mode, scheduleControlsHide]
+    [hasActivated, scheduleHide]
   );
 
   const toggleMute = useCallback(() => {
@@ -171,16 +162,16 @@ export function CinemaPlayer({
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    const container = containerRef.current;
-    if (!container) return;
+    const frame = frameRef.current;
+    if (!frame) return;
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
       } else {
-        await container.requestFullscreen();
+        await frame.requestFullscreen();
       }
     } catch {
-      // Ignore fullscreen denial
+      // Ignore fullscreen denial on restricted mobile webviews
     }
   }, []);
 
@@ -194,411 +185,322 @@ export function CinemaPlayer({
         await el.requestPictureInPicture();
       }
     } catch {
-      // Ignore PiP errors
+      // Ignore PiP failure
     }
   }, []);
 
-  const cyclePlaybackRate = useCallback(() => {
+  const cycleSpeed = useCallback(() => {
     const el = videoRef.current;
-    if (!el) return;
-    const idx = PLAYBACK_RATES.indexOf(playbackRate);
-    const next = PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
-    el.playbackRate = next;
+    const next = SPEED_OPTIONS[(SPEED_OPTIONS.indexOf(playbackRate) + 1) % SPEED_OPTIONS.length];
     setPlaybackRate(next);
+    if (el) el.playbackRate = next;
   }, [playbackRate]);
 
-  // Keyboard shortcuts when player is active
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-
-      if (mode !== 'direct') return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
       switch (e.key.toLowerCase()) {
         case ' ':
         case 'k':
-          if (document.activeElement === document.body || containerRef.current?.contains(document.activeElement)) {
+          if (
+            document.activeElement === document.body ||
+            frameRef.current?.contains(document.activeElement)
+          ) {
             e.preventDefault();
             togglePlay();
           }
           break;
         case 'j':
         case 'arrowleft':
-          if (containerRef.current?.contains(document.activeElement) || isPlaying) {
+          if (isPlaying || frameRef.current?.contains(document.activeElement)) {
             e.preventDefault();
             seekBy(-10);
           }
           break;
         case 'l':
         case 'arrowright':
-          if (containerRef.current?.contains(document.activeElement) || isPlaying) {
+          if (isPlaying || frameRef.current?.contains(document.activeElement)) {
             e.preventDefault();
             seekBy(10);
           }
           break;
         case 'm':
-          if (containerRef.current?.contains(document.activeElement) || isPlaying) {
+          if (isPlaying) {
             e.preventDefault();
             toggleMute();
           }
           break;
         case 'f':
-          if (containerRef.current?.contains(document.activeElement) || isPlaying) {
+          if (isPlaying) {
             e.preventDefault();
             void toggleFullscreen();
           }
           break;
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isPlaying, mode, seekBy, toggleFullscreen, toggleMute, togglePlay]);
+  }, [isPlaying, seekBy, toggleFullscreen, toggleMute, togglePlay]);
 
-  function handleProgressClick(e: MouseEvent<HTMLDivElement>) {
-    const bar = progressBarRef.current;
+  function handleTrackClick(e: MouseEvent<HTMLDivElement>) {
+    const track = trackRef.current;
     const el = videoRef.current;
-    if (!bar || !el || !duration) return;
-    const rect = bar.getBoundingClientRect();
+    if (!track || !el || !duration) return;
+    const rect = track.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const targetTime = ratio * duration;
-    el.currentTime = targetTime;
-    setCurrentTime(targetTime);
-    scheduleControlsHide();
+    const target = ratio * duration;
+    el.currentTime = target;
+    setCurrentTime(target);
+    scheduleHide();
   }
 
-  function handleProgressMove(e: MouseEvent<HTMLDivElement>) {
-    const bar = progressBarRef.current;
-    if (!bar || !duration) return;
-    const rect = bar.getBoundingClientRect();
+  function handleTrackHover(e: MouseEvent<HTMLDivElement>) {
+    const track = trackRef.current;
+    if (!track || !duration) return;
+    const rect = track.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    setHoverTime({
-      xPercent: ratio * 100,
-      seconds: ratio * duration,
-    });
+    setHoverPreview({ pct: ratio * 100, sec: ratio * duration });
   }
 
-  const playedPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <section
-      id="player-stage"
-      className={`cd-player-section ${theaterWide ? 'is-wide' : ''}`}
-    >
-      <div className="cd-player-header">
-        <div className="cd-player-meta">
-          <span className="cd-live-dot" />
+    <section id="player-stage" className="lm-player-section">
+      <div className="lm-player-topline">
+        <div className="lm-player-title-wrap">
+          <span className="lm-status-dot" />
           <div>
-            <div className="cd-player-eyebrow">
-              NOW STREAMING • {liveMeta?.mimeType?.toUpperCase() || 'VIDEO/MP4'} •{' '}
-              {liveMeta?.sizeFormatted || video.sizeFormatted || 'CLOUDFLARE EDGE'}
-            </div>
-            <h2 className="cd-player-heading">{video.title}</h2>
+            <span className="lm-player-kicker">
+              {item.category} • {item.quality}
+            </span>
+            <h2 className="lm-player-title">{item.title}</h2>
           </div>
         </div>
-
-        <div className="cd-player-mode-switch">
-          <button
-            type="button"
-            className={`cd-mode-btn ${mode === 'direct' ? 'is-active' : ''}`}
-            onClick={() => {
-              setStreamError(null);
-              setMode('direct');
-            }}
-          >
-            <Radio size={14} />
-            <span>Direct Stream</span>
-          </button>
-          <button
-            type="button"
-            className={`cd-mode-btn ${mode === 'embed' ? 'is-active' : ''}`}
-            onClick={() => setMode('embed')}
-          >
-            <MonitorPlay size={14} />
-            <span>Drive Embed</span>
-          </button>
-          <a
-            href={video.driveUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="cd-mode-btn"
-            title="Open original file in Google Drive"
-          >
-            <ExternalLink size={14} />
-            <span className="cd-hide-sm">Original</span>
-          </a>
-        </div>
+        <span className="lm-player-duration-chip">{item.durationLabel}</span>
       </div>
 
       <div
-        ref={containerRef}
-        className={`cd-player-frame ${showControls || !isPlaying ? 'controls-visible' : 'controls-hidden'}`}
-        onMouseMove={scheduleControlsHide}
+        ref={frameRef}
+        className={`lm-player-shell ${showControls || !isPlaying ? 'controls-on' : 'controls-off'}`}
+        onMouseMove={scheduleHide}
+        onTouchStart={scheduleHide}
         onMouseLeave={() => {
           if (isPlaying) setShowControls(false);
         }}
         tabIndex={0}
       >
-        {mode === 'direct' ? (
-          <>
-            <video
-              ref={videoRef}
-              key={video.id}
-              src={streamSrc}
-              poster={posterSrc}
-              playsInline
-              preload="metadata"
-              className="cd-video-el"
-              onClick={togglePlay}
-              onDoubleClick={() => void toggleFullscreen()}
-              onPlay={() => {
-                setIsPlaying(true);
+        <video
+          ref={videoRef}
+          key={item.slug}
+          src={hasActivated ? mediaSrc : undefined}
+          poster={item.poster}
+          preload="none"
+          playsInline
+          className="lm-video"
+          onClick={togglePlay}
+          onDoubleClick={() => void toggleFullscreen()}
+          onPlay={() => {
+            setIsPlaying(true);
+            setStreamError(null);
+            scheduleHide();
+          }}
+          onPause={() => {
+            setIsPlaying(false);
+            setShowControls(true);
+          }}
+          onWaiting={() => setIsBuffering(true)}
+          onCanPlay={() => setIsBuffering(false)}
+          onPlaying={() => setIsBuffering(false)}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            setDuration(el.duration || 0);
+            el.volume = volume;
+            el.muted = isMuted;
+            el.playbackRate = playbackRate;
+          }}
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            setCurrentTime(el.currentTime);
+            if (el.duration && el.buffered.length > 0) {
+              const end = el.buffered.end(el.buffered.length - 1);
+              setBufferedPercent(Math.min(100, (end / el.duration) * 100));
+            }
+            const now = Date.now();
+            if (now - lastSavedAtRef.current > 2000 && el.duration > 0) {
+              lastSavedAtRef.current = now;
+              onProgressUpdate(item.slug, el.currentTime, el.duration);
+            }
+          }}
+          onEnded={() => {
+            setIsPlaying(false);
+            setShowControls(true);
+          }}
+          onError={() => {
+            setIsBuffering(false);
+            setIsPlaying(false);
+            setStreamError('Playback hit a brief connection bump. Tap retry to continue.');
+          }}
+        />
+
+        {!streamError && (isBuffering || !isPlaying) && (
+          <button
+            type="button"
+            className="lm-center-play"
+            onClick={togglePlay}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+          >
+            {isBuffering ? (
+              <Loader2 size={32} className="lm-spin" />
+            ) : (
+              <Play size={32} fill="currentColor" style={{ marginLeft: 3 }} />
+            )}
+          </button>
+        )}
+
+        {streamError && (
+          <div className="lm-player-error">
+            <AlertCircle size={32} />
+            <p>{streamError}</p>
+            <button
+              type="button"
+              className="lm-btn-prism"
+              onClick={() => {
                 setStreamError(null);
-                scheduleControlsHide();
+                setHasActivated(true);
+                window.setTimeout(() => {
+                  videoRef.current?.load();
+                  videoRef.current?.play().catch(() => {});
+                }, 20);
               }}
-              onPause={() => {
-                setIsPlaying(false);
-                setShowControls(true);
-              }}
-              onWaiting={() => setIsBuffering(true)}
-              onCanPlay={() => setIsBuffering(false)}
-              onPlaying={() => setIsBuffering(false)}
-              onLoadedMetadata={(e) => {
-                const el = e.currentTarget;
-                setDuration(el.duration || 0);
-                el.volume = volume;
-                el.muted = isMuted;
-                el.playbackRate = playbackRate;
-              }}
-              onTimeUpdate={(e) => {
-                const el = e.currentTarget;
-                setCurrentTime(el.currentTime);
-                if (el.duration && el.buffered.length > 0) {
-                  const end = el.buffered.end(el.buffered.length - 1);
-                  setBufferedPercent(Math.min(100, (end / el.duration) * 100));
-                }
-                const now = Date.now();
-                if (now - lastSavedAtRef.current > 2000 && el.duration > 0) {
-                  lastSavedAtRef.current = now;
-                  onProgressUpdate(video.id, el.currentTime, el.duration);
-                }
-              }}
-              onEnded={() => {
-                setIsPlaying(false);
-                setShowControls(true);
-              }}
-              onError={() => {
-                setIsBuffering(false);
-                setIsPlaying(false);
-                setStreamError(
-                  'Direct Worker stream could not decode or access this file. Make sure the Google Drive file is shared as "Anyone with the link" — or switch to Drive Embed.'
-                );
-              }}
-            />
+            >
+              Retry Stream
+            </button>
+          </div>
+        )}
 
-            {/* Center Play Button / Buffering Indicator */}
-            {!streamError && (isBuffering || !isPlaying) && (
-              <button
-                type="button"
-                className="cd-center-play"
-                onClick={togglePlay}
-                aria-label={isPlaying ? 'Pause video' : 'Play video'}
-              >
-                {isBuffering ? (
-                  <Loader2 size={34} className="cd-spin" />
-                ) : (
-                  <Play size={34} fill="currentColor" style={{ marginLeft: 3 }} />
-                )}
-              </button>
-            )}
-
-            {/* Error Fallback Overlay */}
-            {streamError && (
-              <div className="cd-player-error">
-                <AlertTriangle size={34} className="cd-error-icon" />
-                <h3>Direct Stream Unavailable</h3>
-                <p>{streamError}</p>
-                <div className="cd-error-actions">
-                  <button
-                    type="button"
-                    className="cd-btn-primary"
-                    onClick={() => setMode('embed')}
-                  >
-                    <MonitorPlay size={17} />
-                    <span>Switch to Drive Embed</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="cd-btn-secondary"
-                    onClick={() => {
-                      setStreamError(null);
-                      videoRef.current?.load();
-                    }}
-                  >
-                    Retry Direct
-                  </button>
-                </div>
+        <div className="lm-controls">
+          <div
+            ref={trackRef}
+            className="lm-track-hit"
+            onClick={handleTrackClick}
+            onMouseMove={handleTrackHover}
+            onMouseLeave={() => setHoverPreview(null)}
+            role="slider"
+            aria-label="Seek video"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(currentTime)}
+          >
+            {hoverPreview && (
+              <div className="lm-hover-pill" style={{ left: `${hoverPreview.pct}%` }}>
+                {formatTime(hoverPreview.sec)}
               </div>
             )}
-
-            {/* Custom Netflix-style Bottom Controls */}
-            <div className="cd-controls-overlay">
-              <div
-                ref={progressBarRef}
-                className="cd-progress-wrap"
-                onClick={handleProgressClick}
-                onMouseMove={handleProgressMove}
-                onMouseLeave={() => setHoverTime(null)}
-                role="slider"
-                aria-label="Seek timeline"
-                aria-valuemin={0}
-                aria-valuemax={Math.round(duration)}
-                aria-valuenow={Math.round(currentTime)}
-              >
-                {hoverTime && (
-                  <div
-                    className="cd-hover-time"
-                    style={{ left: `${hoverTime.xPercent}%` }}
-                  >
-                    {formatTime(hoverTime.seconds)}
-                  </div>
-                )}
-                <div className="cd-progress-track">
-                  <div
-                    className="cd-progress-buffered"
-                    style={{ width: `${bufferedPercent}%` }}
-                  />
-                  <div
-                    className="cd-progress-played"
-                    style={{ width: `${playedPercent}%` }}
-                  >
-                    <span className="cd-progress-thumb" />
-                  </div>
-                </div>
-              </div>
-
-              <div className="cd-controls-bar">
-                <div className="cd-controls-left">
-                  <button
-                    type="button"
-                    className="cd-icon-btn"
-                    onClick={togglePlay}
-                    title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-                  >
-                    {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="cd-icon-btn"
-                    onClick={() => seekBy(-10)}
-                    title="Rewind 10s (J)"
-                  >
-                    <RotateCcw size={18} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className="cd-icon-btn"
-                    onClick={() => seekBy(10)}
-                    title="Forward 10s (L)"
-                  >
-                    <RotateCw size={18} />
-                  </button>
-
-                  <div className="cd-volume-group">
-                    <button
-                      type="button"
-                      className="cd-icon-btn"
-                      onClick={toggleMute}
-                      title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
-                    >
-                      {isMuted || volume === 0 ? <VolumeX size={19} /> : <Volume2 size={19} />}
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={isMuted ? 0 : volume}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setVolume(val);
-                        setIsMuted(val === 0);
-                        if (videoRef.current) {
-                          videoRef.current.volume = val;
-                          videoRef.current.muted = val === 0;
-                        }
-                      }}
-                      className="cd-volume-slider"
-                      aria-label="Volume"
-                    />
-                  </div>
-
-                  <span className="cd-timecode">
-                    {formatTime(currentTime)} <span className="cd-timecode-sep">/</span>{' '}
-                    {formatTime(duration)}
-                  </span>
-                </div>
-
-                <div className="cd-controls-right">
-                  <button
-                    type="button"
-                    className="cd-speed-btn"
-                    onClick={cyclePlaybackRate}
-                    title="Playback speed"
-                  >
-                    <Gauge size={14} />
-                    <span>{playbackRate}x</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="cd-icon-btn cd-hide-sm"
-                    onClick={() => setTheaterWide((w) => !w)}
-                    title={theaterWide ? 'Standard width' : 'Theater width'}
-                  >
-                    <MonitorPlay size={18} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className="cd-icon-btn cd-hide-sm"
-                    onClick={() => void togglePiP()}
-                    title="Picture in Picture"
-                  >
-                    <PictureInPicture2 size={18} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className="cd-icon-btn"
-                    onClick={() => void toggleFullscreen()}
-                    title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
-                  >
-                    {isFullscreen ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
-                  </button>
-                </div>
+            <div className="lm-track">
+              <div className="lm-track-buffer" style={{ width: `${bufferedPercent}%` }} />
+              <div className="lm-track-fill" style={{ width: `${playedPct}%` }}>
+                <span className="lm-track-knob" />
               </div>
             </div>
-          </>
-        ) : (
-          <iframe
-            src={embedSrc}
-            title={video.title}
-            allow="autoplay; fullscreen; picture-in-picture"
-            allowFullScreen
-            className="cd-embed-iframe"
-          />
-        )}
+          </div>
+
+          <div className="lm-controls-row">
+            <div className="lm-controls-group">
+              <button
+                type="button"
+                className="lm-ctrl-btn"
+                onClick={togglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isPlaying ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}
+              </button>
+
+              <button
+                type="button"
+                className="lm-ctrl-btn"
+                onClick={() => seekBy(-10)}
+                aria-label="Back 10 seconds"
+              >
+                <RotateCcw size={17} />
+              </button>
+
+              <button
+                type="button"
+                className="lm-ctrl-btn"
+                onClick={() => seekBy(10)}
+                aria-label="Forward 10 seconds"
+              >
+                <RotateCw size={17} />
+              </button>
+
+              <div className="lm-volume-wrap">
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  onClick={toggleMute}
+                  aria-label={isMuted ? 'Unmute' : 'Mute'}
+                >
+                  {isMuted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={isMuted ? 0 : volume}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setVolume(next);
+                    setIsMuted(next === 0);
+                    if (videoRef.current) {
+                      videoRef.current.volume = next;
+                      videoRef.current.muted = next === 0;
+                    }
+                  }}
+                  className="lm-volume-slider"
+                  aria-label="Volume"
+                />
+              </div>
+
+              <span className="lm-time">
+                {formatTime(currentTime)}
+                <span className="lm-time-muted"> / {formatTime(duration)}</span>
+              </span>
+            </div>
+
+            <div className="lm-controls-group">
+              <button
+                type="button"
+                className="lm-speed-pill"
+                onClick={cycleSpeed}
+                aria-label="Playback speed"
+              >
+                <Gauge size={13} />
+                <span>{playbackRate}x</span>
+              </button>
+
+              <button
+                type="button"
+                className="lm-ctrl-btn lm-desktop-only"
+                onClick={() => void togglePiP()}
+                aria-label="Picture in Picture"
+              >
+                <PictureInPicture2 size={17} />
+              </button>
+
+              <button
+                type="button"
+                className="lm-ctrl-btn"
+                onClick={() => void toggleFullscreen()}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              >
+                {isFullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   );
