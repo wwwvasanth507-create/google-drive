@@ -272,7 +272,7 @@ class LuminaPlayerController(
             pictureMode = PictureMode.CRISP_HD
         }
         pendingFallbackStream = stream.fallbackVideoUrl
-            ?.takeIf { it.isNotBlank() && it != stream.videoUrl }
+            ?.takeIf { it.isNotBlank() && (stream.preferWebHdEngine || it != stream.videoUrl) }
             ?.let {
                 ResolvedStream(
                     videoUrl = it,
