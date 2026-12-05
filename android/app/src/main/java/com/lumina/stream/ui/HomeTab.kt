@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -67,6 +68,7 @@ import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.MediaListCard
 import com.lumina.stream.ui.components.RecommendationRailCard
 import com.lumina.stream.ui.theme.LuminaGradients
+import java.util.Calendar
 
 @Composable
 fun HomeTab(
@@ -86,6 +88,15 @@ fun HomeTab(
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
 
+    val greeting = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when {
+            hour < 12 -> "Good Morning"
+            hour < 17 -> "Good Afternoon"
+            else -> "Good Evening"
+        }
+    }
+
     val categories = remember(catalog.items) {
         listOf("All") + catalog.items.map { it.category }.distinct()
     }
@@ -103,78 +114,74 @@ fun HomeTab(
     }
 
     val heroItem = recommendations.firstOrNull()?.item ?: catalog.items.firstOrNull()
+    val secondaryBentoItem = recommendations.getOrNull(1)?.item ?: catalog.items.lastOrNull()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
     ) {
-        // Creative Colorful Top App Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 2.dp
+        // Airy Editorial Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(id = R.drawable.lumina_logo),
-                        contentDescription = "LUMINA Logo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painter = painterResource(id = R.drawable.lumina_logo),
+                    contentDescription = "LUMINA Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "LUMINA",
-                                fontWeight = FontWeight.ExtraBold,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(LuminaGradients.Emerald)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "LIVE",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Curated Cinema • ${catalog.items.size} Titles",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "LUMINA",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold
                         )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(LuminaGradients.Emerald)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "LIVE",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
                 }
+            }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CreativeIconBadge(
-                        icon = Icons.Rounded.Sync,
-                        brush = LuminaGradients.Ocean,
-                        contentDescription = "Sync Live Catalog",
-                        onClick = onRefreshCatalog
-                    )
-                    CreativeIconBadge(
-                        icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        brush = if (isDarkTheme) LuminaGradients.Sunset else LuminaGradients.VioletGlow,
-                        contentDescription = "Toggle Theme",
-                        onClick = onToggleTheme
-                    )
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CreativeIconBadge(
+                    icon = Icons.Rounded.Sync,
+                    brush = LuminaGradients.Ocean,
+                    contentDescription = "Sync Live Catalog",
+                    onClick = onRefreshCatalog
+                )
+                CreativeIconBadge(
+                    icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                    brush = if (isDarkTheme) LuminaGradients.Sunset else LuminaGradients.VioletGlow,
+                    contentDescription = "Toggle Theme",
+                    onClick = onToggleTheme
+                )
             }
         }
 
@@ -184,17 +191,17 @@ fun HomeTab(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            contentPadding = PaddingValues(bottom = 104.dp)
         ) {
             liveUpdateBanner?.let { msg ->
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = msg,
@@ -206,19 +213,19 @@ fun HomeTab(
                 }
             }
 
-            // Colorful Hero Spotlight Card
+            // Editorial Spotlight Hero Card
             heroItem?.let { hero ->
                 val heroLiked = likedSlugs.contains(hero.slug)
                 val heroSaved = savedSlugs.contains(hero.slug)
                 val heroReason = recommendations.firstOrNull { it.item.slug == hero.slug }?.reason
 
                 item {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(26.dp))
                             .clickable { onPlayItem(hero) },
                         border = BorderStroke(1.5.dp, LuminaGradients.Prism),
                         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
@@ -240,9 +247,9 @@ fun HomeTab(
                                     .background(
                                         Brush.verticalGradient(
                                             colors = listOf(
-                                                Color(0x22000000),
-                                                Color(0x660B1020),
-                                                Color(0xEE080B16)
+                                                Color(0x18000000),
+                                                Color(0x66090D1C),
+                                                Color(0xF0070A14)
                                             )
                                         )
                                     )
@@ -261,16 +268,14 @@ fun HomeTab(
                                     Text(
                                         text = heroReason ?: "${hero.badge} • ${hero.quality}",
                                         color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold
+                                        style = MaterialTheme.typography.labelSmall
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = hero.title,
                                     color = Color.White,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.ExtraBold
+                                    style = MaterialTheme.typography.headlineSmall
                                 )
                                 Text(
                                     text = hero.subtitle,
@@ -327,6 +332,95 @@ fun HomeTab(
                 }
             }
 
+            // Asymmetric 2-Column Bento Quick Tiles
+            item {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    secondaryBentoItem?.let { quick ->
+                        Card(
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .height(104.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onPlayItem(quick) },
+                            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(LuminaGradients.Ocean)
+                                    .padding(14.dp)
+                            ) {
+                                Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                    Text(
+                                        text = "QUICK PLAY",
+                                        color = Color(0xFFE0F2FE),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = quick.title,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${quick.durationLabel} →",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.align(Alignment.BottomStart)
+                                )
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                selectedCategory = if (selectedCategory == "Music Cinema") "All" else "Music Cinema"
+                            },
+                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(LuminaGradients.VioletGlow)
+                                .padding(14.dp)
+                        ) {
+                            Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                Text(
+                                    text = "LIBRARY",
+                                    color = Color(0xFFFCE7F3),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${catalog.items.size} Live Titles",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            Text(
+                                text = "${likedSlugs.size} Liked • ${savedSlugs.size} Saved",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.align(Alignment.BottomStart)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Picked For You Row
             if (recommendations.isNotEmpty()) {
                 item {
@@ -340,7 +434,7 @@ fun HomeTab(
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(9.dp))
                                 .background(LuminaGradients.VioletGlow),
                             contentAlignment = Alignment.Center
                         ) {
@@ -354,8 +448,7 @@ fun HomeTab(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Picked For You",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
+                            style = MaterialTheme.typography.titleMedium
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -385,7 +478,6 @@ fun HomeTab(
                     Text(
                         text = "Continue Watching",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -404,13 +496,12 @@ fun HomeTab(
                 }
             }
 
-            // Colorful Category Filter & All Titles
+            // Category Filter & All Titles
             item {
                 Spacer(modifier = Modifier.height(20.dp))
                 Text(
                     text = "Explore Collection",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Spacer(modifier = Modifier.height(10.dp))

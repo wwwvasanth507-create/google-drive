@@ -4,20 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -41,6 +33,7 @@ import com.lumina.stream.ui.MiniPlayerBar
 import com.lumina.stream.ui.ProfileTab
 import com.lumina.stream.ui.SearchTab
 import com.lumina.stream.ui.StreamPlayerScreen
+import com.lumina.stream.ui.components.FloatingNavDock
 import com.lumina.stream.ui.theme.LuminaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -51,6 +44,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val repository = CatalogRepository(applicationContext)
         val userStore = UserPreferencesStore(applicationContext)
 
@@ -164,7 +158,6 @@ class MainActivity : ComponentActivity() {
                 tagWeights = userStore.getTagWeights()
             }
 
-            // Pause immediately when leaving the app (ON_STOP); sync live on ON_RESUME
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
@@ -186,7 +179,6 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            // Smooth playback progress ticker for both Full Player & Mini-Player PiP
             LaunchedEffect(playerController.activeItem) {
                 while (playerController.activeItem != null) {
                     playerController.pollProgress()
@@ -194,7 +186,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Live background foreground-polling every 45 seconds
             LaunchedEffect(autoSyncEnabled) {
                 syncLiveCatalog(silent = false)
                 while (autoSyncEnabled) {
@@ -205,7 +196,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Back inside app minimizes video into bottom Mini-Player PiP!
             BackHandler(enabled = playerController.isExpanded || selectedTab != 0) {
                 if (playerController.isExpanded) {
                     playerController.minimizeToMiniPlayer()
@@ -228,125 +218,100 @@ class MainActivity : ComponentActivity() {
                         onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() }
                     )
                 } else {
-                    Scaffold(
-                        bottomBar = {
-                            Column {
-                                if (playingItem != null && !playerController.isExpanded) {
-                                    MiniPlayerBar(
-                                        controller = playerController,
-                                        onExpand = { playerController.expandFromMiniPlayer() },
-                                        onClose = { playerController.closePlayer() }
-                                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (selectedTab) {
+                            0 -> HomeTab(
+                                catalog = catalog,
+                                recommendations = recommendations,
+                                likedSlugs = likedSlugs,
+                                savedSlugs = savedSlugs,
+                                history = watchHistory,
+                                isBusy = isBusy,
+                                isDarkTheme = isDarkTheme,
+                                liveUpdateBanner = liveBanner,
+                                onToggleTheme = {
+                                    val next = !isDarkTheme
+                                    isDarkTheme = next
+                                    userStore.setDarkMode(next)
+                                },
+                                onRefreshCatalog = { syncLiveCatalog(silent = false) },
+                                onPlayItem = { openAndPlay(it) },
+                                onToggleLike = { handleToggleLike(it) },
+                                onToggleSave = { handleToggleSave(it) }
+                            )
+                            1 -> SearchTab(
+                                items = catalog.items,
+                                likedSlugs = likedSlugs,
+                                savedSlugs = savedSlugs,
+                                onSearchSignal = { q ->
+                                    userStore.recordSearchSignal(q, catalog.items)
+                                    catWeights = userStore.getCategoryWeights()
+                                    tagWeights = userStore.getTagWeights()
+                                },
+                                onPlayItem = { openAndPlay(it) },
+                                onToggleLike = { handleToggleLike(it) },
+                                onToggleSave = { handleToggleSave(it) }
+                            )
+                            2 -> LibraryTab(
+                                items = catalog.items,
+                                likedSlugs = likedSlugs,
+                                savedSlugs = savedSlugs,
+                                history = watchHistory,
+                                onPlayItem = { openAndPlay(it) },
+                                onToggleLike = { handleToggleLike(it) },
+                                onToggleSave = { handleToggleSave(it) }
+                            )
+                            3 -> ProfileTab(
+                                profileName = profileName,
+                                catalog = catalog,
+                                lastSyncedLabel = lastSyncedLabel,
+                                autoSyncEnabled = autoSyncEnabled,
+                                isDarkTheme = isDarkTheme,
+                                likedCount = likedSlugs.size,
+                                savedCount = savedSlugs.size,
+                                history = watchHistory,
+                                categoryWeights = catWeights,
+                                tagWeights = tagWeights,
+                                onUpdateProfileName = { name ->
+                                    userStore.setProfileName(name)
+                                    profileName = userStore.getProfileName()
+                                },
+                                onToggleAutoSync = { enabled ->
+                                    autoSyncEnabled = enabled
+                                    userStore.setAutoSyncEnabled(enabled)
+                                },
+                                onToggleTheme = { enabled ->
+                                    isDarkTheme = enabled
+                                    userStore.setDarkMode(enabled)
+                                },
+                                onSyncNow = { syncLiveCatalog(silent = false) },
+                                onResetLearning = {
+                                    userStore.clearLearningAndHistory()
+                                    watchHistory = emptyMap()
+                                    catWeights = emptyMap()
+                                    tagWeights = emptyMap()
+                                    liveBanner = "History and recommendations reset"
                                 }
-                                NavigationBar {
-                                    NavigationBarItem(
-                                        selected = selectedTab == 0,
-                                        onClick = { selectedTab = 0 },
-                                        icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                                        label = { Text("Home") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = selectedTab == 1,
-                                        onClick = { selectedTab = 1 },
-                                        icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                        label = { Text("Search") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = selectedTab == 2,
-                                        onClick = { selectedTab = 2 },
-                                        icon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null) },
-                                        label = { Text("Library") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = selectedTab == 3,
-                                        onClick = { selectedTab = 3 },
-                                        icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                                        label = { Text("Profile") }
-                                    )
-                                }
-                            }
+                            )
                         }
-                    ) { innerPadding ->
-                        Box(
+
+                        // Compact Floating Mini-Player PiP + Floating Pill Bottom Dock
+                        Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter)
                         ) {
-                            when (selectedTab) {
-                                0 -> HomeTab(
-                                    catalog = catalog,
-                                    recommendations = recommendations,
-                                    likedSlugs = likedSlugs,
-                                    savedSlugs = savedSlugs,
-                                    history = watchHistory,
-                                    isBusy = isBusy,
-                                    isDarkTheme = isDarkTheme,
-                                    liveUpdateBanner = liveBanner,
-                                    onToggleTheme = {
-                                        val next = !isDarkTheme
-                                        isDarkTheme = next
-                                        userStore.setDarkMode(next)
-                                    },
-                                    onRefreshCatalog = { syncLiveCatalog(silent = false) },
-                                    onPlayItem = { openAndPlay(it) },
-                                    onToggleLike = { handleToggleLike(it) },
-                                    onToggleSave = { handleToggleSave(it) }
-                                )
-                                1 -> SearchTab(
-                                    items = catalog.items,
-                                    likedSlugs = likedSlugs,
-                                    savedSlugs = savedSlugs,
-                                    onSearchSignal = { q ->
-                                        userStore.recordSearchSignal(q, catalog.items)
-                                        catWeights = userStore.getCategoryWeights()
-                                        tagWeights = userStore.getTagWeights()
-                                    },
-                                    onPlayItem = { openAndPlay(it) },
-                                    onToggleLike = { handleToggleLike(it) },
-                                    onToggleSave = { handleToggleSave(it) }
-                                )
-                                2 -> LibraryTab(
-                                    items = catalog.items,
-                                    likedSlugs = likedSlugs,
-                                    savedSlugs = savedSlugs,
-                                    history = watchHistory,
-                                    onPlayItem = { openAndPlay(it) },
-                                    onToggleLike = { handleToggleLike(it) },
-                                    onToggleSave = { handleToggleSave(it) }
-                                )
-                                3 -> ProfileTab(
-                                    profileName = profileName,
-                                    catalog = catalog,
-                                    lastSyncedLabel = lastSyncedLabel,
-                                    autoSyncEnabled = autoSyncEnabled,
-                                    isDarkTheme = isDarkTheme,
-                                    likedCount = likedSlugs.size,
-                                    savedCount = savedSlugs.size,
-                                    history = watchHistory,
-                                    categoryWeights = catWeights,
-                                    tagWeights = tagWeights,
-                                    onUpdateProfileName = { name ->
-                                        userStore.setProfileName(name)
-                                        profileName = userStore.getProfileName()
-                                    },
-                                    onToggleAutoSync = { enabled ->
-                                        autoSyncEnabled = enabled
-                                        userStore.setAutoSyncEnabled(enabled)
-                                    },
-                                    onToggleTheme = { enabled ->
-                                        isDarkTheme = enabled
-                                        userStore.setDarkMode(enabled)
-                                    },
-                                    onSyncNow = { syncLiveCatalog(silent = false) },
-                                    onResetLearning = {
-                                        userStore.clearLearningAndHistory()
-                                        watchHistory = emptyMap()
-                                        catWeights = emptyMap()
-                                        tagWeights = emptyMap()
-                                        liveBanner = "History and recommendations reset"
-                                    }
+                            if (playingItem != null && !playerController.isExpanded) {
+                                MiniPlayerBar(
+                                    controller = playerController,
+                                    onExpand = { playerController.expandFromMiniPlayer() },
+                                    onClose = { playerController.closePlayer() }
                                 )
                             }
+                            FloatingNavDock(
+                                selectedTab = selectedTab,
+                                onSelectTab = { selectedTab = it }
+                            )
                         }
                     }
                 }
