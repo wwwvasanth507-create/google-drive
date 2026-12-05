@@ -1,9 +1,9 @@
 {
-  "version": "2026.12.05.23",
+  "version": "2026.12.05.17",
   "streamBaseUrl": "",
-  "heroTitle": "Today Special",
+  "heroTitle": "ARINITHA",
   "heroSlugs": [
-    "solo-leveling"
+    "nee-yeppo-pulla"
   ],
   "items": [
     {
@@ -53,6 +53,53 @@
         }
       ],
       "banner": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/varisu-tamil.jpg"
+    },
+    {
+      "slug": "spark-goat",
+      "title": "Spark — The Greatest Of All Time",
+      "subtitle": "2024 • Music Cinema • Thalapathy Vijay • Yuvan Shankar Raja",
+      "description": "High-octane theatrical music showcase directed by Venkat Prabhu, tuned for rich studio audio clarity and instant smooth playback on any connection.",
+      "category": "Music Cinema",
+      "badge": "MUSIC PREMIERE",
+      "year": "2024",
+      "durationLabel": "3m 45s",
+      "quality": "MP4 Stream",
+      "sizeLabel": "14.7 MB",
+      "poster": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/spark-goat.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "Dance",
+        "Theatrical",
+        "2024"
+      ],
+      "chapters": [
+        {
+          "label": "Opening Groove",
+          "timeSeconds": 0,
+          "description": "Synth intro & title sequence",
+          "tint": "#1a73e8"
+        },
+        {
+          "label": "First Verse Drop",
+          "timeSeconds": 38,
+          "description": "Lead entry & beat switch",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Main Spark Chorus",
+          "timeSeconds": 88,
+          "description": "Signature hook & stage choreography",
+          "tint": "#ea4335"
+        },
+        {
+          "label": "Grand Finale",
+          "timeSeconds": 145,
+          "description": "Full-cast closing showcase",
+          "tint": "#34a853"
+        }
+      ],
+      "banner": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/spark-goat.jpg"
     },
     {
       "slug": "solo-leveling-s1-e01",
@@ -1582,186 +1629,6 @@
         "Kumki Songs",
         "Kumki Videos",
         "Kumki Trailers"
-      ],
-      "chapters": [
-        {
-          "label": "Opening",
-          "timeSeconds": 0,
-          "description": "Opening sequence",
-          "tint": "#2563eb"
-        },
-        {
-          "label": "Highlight",
-          "timeSeconds": 60,
-          "description": "Core showcase",
-          "tint": "#7c3aed"
-        }
-      ]
-    },
-    {
-      "slug": "yaaro-yaaro-4k-video-song-maattrraan-movie-tamil-suriya-kajal-ag",
-      "title": "Yaaro Yaaro 4K Video Song | Maattrraan Movie Tamil | Suriya | Kajal Agarwal | Harris Jayaraj",
-      "subtitle": "New Music Plex • Official Feature",
-      "description": "#YaaroYaaro #Maattrraan #Suriya #kajalagarwal #harrisjayaraj #love #tamilsong Song - Yaaro Yaaro Film - Maattrraan Singer - Karthik, Priya Hemesh Music - Harris Jayaraj Lyrics - Th...",
-      "category": "Music Cinema",
-      "badge": "HD VIDEO",
-      "year": "2026",
-      "durationLabel": "5m 18s",
-      "quality": "HD Stream",
-      "sizeLabel": "14.9 MB",
-      "poster": "https://i.ytimg.com/vi/6BJF8SunNT4/maxresdefault.jpg",
-      "banner": "https://i.ytimg.com/vi/6BJF8SunNT4/maxresdefault.jpg",
-      "directUrl": "",
-      "tags": [
-        "maattrraan naani koni video",
-        "maattrraan official movie hd videos",
-        "maattrraan official movie songs hd",
-        "latest video songs tamil",
-        "tamil movie songs"
-      ],
-      "chapters": [
-        {
-          "label": "Opening",
-          "timeSeconds": 0,
-          "description": "Opening sequence",
-          "tint": "#2563eb"
-        },
-        {
-          "label": "Highlight",
-          "timeSeconds": 60,
-          "description": "Core showcase",
-          "tint": "#7c3aed"
-        }
-      ]
-    },
-    {
-      "slug": "viduthalai-part-1-onnoda-nadandhaa-lyric-vetri-maaran-ilaiyaraaj",
-      "title": "Viduthalai Part 1 - Onnoda Nadandhaa Lyric | Vetri Maaran | Ilaiyaraaja | Soori | Vijay Sethupathi",
-      "subtitle": "Sony Music South • Official Feature",
-      "description": "#viduthalai #illayaraja #soori #Onnoda Nadandhaa Movie - Viduthalai part 1 Song - Onnoda Nadandhaa Song Composed, Produced and Arranged by Ilaiyaraaja Singer - Dhanush & Ananya bha...",
-      "category": "Music Cinema",
-      "badge": "HD VIDEO",
-      "year": "2026",
-      "durationLabel": "5m 23s",
-      "quality": "HD Stream",
-      "sizeLabel": "9.4 MB",
-      "poster": "https://i.ytimg.com/vi/-wG_wCQFjY4/maxresdefault.jpg",
-      "banner": "https://i.ytimg.com/vi/-wG_wCQFjY4/maxresdefault.jpg",
-      "directUrl": "",
-      "tags": [
-        "Sony Music South",
-        "Sony Music",
-        "Latest Song",
-        "Tamil song",
-        "Tamil Latest Song"
-      ],
-      "chapters": [
-        {
-          "label": "Opening",
-          "timeSeconds": 0,
-          "description": "Opening sequence",
-          "tint": "#2563eb"
-        },
-        {
-          "label": "Highlight",
-          "timeSeconds": 60,
-          "description": "Core showcase",
-          "tint": "#7c3aed"
-        }
-      ]
-    },
-    {
-      "slug": "7-aum-arivu-yamma-yamma-8k-4k-video-song-suriya-shruti-haasan-ha",
-      "title": "7 Aum Arivu - Yamma Yamma 8K/4K Video Song | Suriya, Shruti Haasan | Harris Jayaraj",
-      "subtitle": "Sony Music South • Official Feature",
-      "description": "Experience your favorite song live never before in stunning 8K Ultra HD. Song Name - Yamma Yamma Movie - 7 Aum Arivu Singer - S. P. Balasubrahmanyam & Shweta Mohan Music - Harris J...",
-      "category": "Music Cinema",
-      "badge": "HD VIDEO",
-      "year": "2026",
-      "durationLabel": "5m 19s",
-      "quality": "HD Stream",
-      "sizeLabel": "13.7 MB",
-      "poster": "https://i.ytimg.com/vi/dPjGiXat7Hg/maxresdefault.jpg",
-      "banner": "https://i.ytimg.com/vi/dPjGiXat7Hg/maxresdefault.jpg",
-      "directUrl": "",
-      "tags": [
-        "Sony Music South",
-        "Sony Music",
-        "Latest Song",
-        "Tamil song",
-        "Tamil Latest Song"
-      ],
-      "chapters": [
-        {
-          "label": "Opening",
-          "timeSeconds": 0,
-          "description": "Opening sequence",
-          "tint": "#2563eb"
-        },
-        {
-          "label": "Highlight",
-          "timeSeconds": 60,
-          "description": "Core showcase",
-          "tint": "#7c3aed"
-        }
-      ]
-    },
-    {
-      "slug": "psycho-unna-nenachu-video-udhayanidhi-stalin-aditi-rao-hydari-il",
-      "title": "Psycho - Unna Nenachu Video | Udhayanidhi Stalin, Aditi Rao Hydari | Ilayaraja",
-      "subtitle": "SonyMusicSouthVEVO • Official Feature",
-      "description": "Presenting the inimitable Maestro #Ilaiyaraaja melody for #Mysskin's thriller #Psycho! #UnnaNenachu in the scintillating vocals of #SidSriram written by Kabilan is a melody that wi...",
-      "category": "Music Cinema",
-      "badge": "HD VIDEO",
-      "year": "2026",
-      "durationLabel": "3m 55s",
-      "quality": "HD Stream",
-      "sizeLabel": "HD Stream",
-      "poster": "https://i.ytimg.com/vi/jFWsj_QT0G8/maxresdefault.jpg",
-      "banner": "https://i.ytimg.com/vi/jFWsj_QT0G8/maxresdefault.jpg",
-      "directUrl": "",
-      "tags": [
-        "Sony Music South",
-        "Sony Music",
-        "Latest Tamil Songs",
-        "Tamil Trailers",
-        "Tamil Song Videos"
-      ],
-      "chapters": [
-        {
-          "label": "Opening",
-          "timeSeconds": 0,
-          "description": "Opening sequence",
-          "tint": "#2563eb"
-        },
-        {
-          "label": "Highlight",
-          "timeSeconds": 60,
-          "description": "Core showcase",
-          "tint": "#7c3aed"
-        }
-      ]
-    },
-    {
-      "slug": "thangama-vairama-4k-video-song-annadurai-vijay-antony-diana-cham",
-      "title": "Thangama Vairama 4k Video Song | ANNADURAI | Vijay Antony | Diana Champika | Radikaa Sarathkumar",
-      "subtitle": "Neo Music India • Official Feature",
-      "description": "#Annadurai #VijayAntony #ArunBharathi Use Headphones for the best experience Movie : Annadurai Song Name : Thangama Vairama Music Director : Vijay Antony Singers : Karthik, Ananthu...",
-      "category": "Music Cinema",
-      "badge": "HD VIDEO",
-      "year": "2026",
-      "durationLabel": "5m 10s",
-      "quality": "HD Stream",
-      "sizeLabel": "11.2 MB",
-      "poster": "https://i.ytimg.com/vi/5_JIS7Dggdg/hqdefault.jpg",
-      "banner": "https://i.ytimg.com/vi/5_JIS7Dggdg/hqdefault.jpg",
-      "directUrl": "",
-      "tags": [
-        "vijay antony",
-        "vijay antony songs",
-        "vijay antony movies",
-        "vijay antony hits",
-        "vijay antony songs: tamil songs"
       ],
       "chapters": [
         {
