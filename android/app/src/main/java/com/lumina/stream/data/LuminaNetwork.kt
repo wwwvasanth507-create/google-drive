@@ -54,17 +54,38 @@ object LuminaNetwork {
 
             val cdnFallbackInterceptor = Interceptor { chain ->
                 val req = chain.request()
-                val res = chain.proceed(req)
                 val host = req.url.host
-                if (!res.isSuccessful && host == "cdn.jsdelivr.net") {
-                    val path = req.url.encodedPath
-                    val prefix = "/gh/wwwvasanth507-create/google-drive@main/"
-                    if (path.startsWith(prefix)) {
-                        res.close()
-                        val rel = path.removePrefix(prefix)
-                        val fallbackUrl = "https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main/$rel"
+                val path = req.url.encodedPath
+                val rawPrefix = "/wwwvasanth507-create/google-drive/main/"
+                val cdnPrefix = "/gh/wwwvasanth507-create/google-drive@main/"
+
+                val res = try {
+                    chain.proceed(req)
+                } catch (ioe: java.io.IOException) {
+                    if (host == "raw.githubusercontent.com" && path.startsWith(rawPrefix)) {
+                        val rel = path.removePrefix(rawPrefix)
+                        val fallbackUrl = "https://cdn.jsdelivr.net$cdnPrefix$rel"
                         return@Interceptor chain.proceed(req.newBuilder().url(fallbackUrl).build())
                     }
+                    if (host == "cdn.jsdelivr.net" && path.startsWith(cdnPrefix)) {
+                        val rel = path.removePrefix(cdnPrefix)
+                        val fallbackUrl = "https://raw.githubusercontent.com$rawPrefix$rel"
+                        return@Interceptor chain.proceed(req.newBuilder().url(fallbackUrl).build())
+                    }
+                    throw ioe
+                }
+
+                if (!res.isSuccessful && host == "cdn.jsdelivr.net" && path.startsWith(cdnPrefix)) {
+                    res.close()
+                    val rel = path.removePrefix(cdnPrefix)
+                    val fallbackUrl = "https://raw.githubusercontent.com$rawPrefix$rel"
+                    return@Interceptor chain.proceed(req.newBuilder().url(fallbackUrl).build())
+                }
+                if (!res.isSuccessful && host == "raw.githubusercontent.com" && path.startsWith(rawPrefix)) {
+                    res.close()
+                    val rel = path.removePrefix(rawPrefix)
+                    val fallbackUrl = "https://cdn.jsdelivr.net$cdnPrefix$rel"
+                    return@Interceptor chain.proceed(req.newBuilder().url(fallbackUrl).build())
                 }
                 res
             }

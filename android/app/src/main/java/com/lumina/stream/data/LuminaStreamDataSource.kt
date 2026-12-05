@@ -18,13 +18,11 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Resilient Media3 DataSource for Google Drive, Cloudflare R2, and YouTube streams:
- * 1. Bounded range chunking (4 MB YouTube / 8 MB Drive & R2) so seeking or aborted probes
- *    never trigger upstream 429 rate limits on large 1.6GB+ movies.
- * 2. Full Google Drive HTML confirmation bypass (form parser, attribute-order-agnostic,
- *    mirror fallback, session cookies, and resolved URL caching).
- * 3. Multi-step exponential backoff on HTTP 429 / 503 / 502 / 504 and socket recovery
- *    so streams keep buffering cleanly even on weak or interrupted connections.
+ * Resilient Media3 DataSource for Google Drive (HLS / raw UC), Cloudflare R2, and YouTube:
+ * - Preserves full un-chopped HTTP streaming for HLS manifests/segments and Cloudflare R2
+ *   (`Range: bytes=<pos>-`) to avoid tiny-chunk reconnect stalls and manifest truncation.
+ * - Uses adaptive bounded chunking (256 KB - 4 MB) only for progressive YouTube CDN URLs.
+ * - Performs full Google Drive virus-scan form + uuid bypass and fails fast on hard quota HTML.
  */
 @UnstableApi
 class LuminaStreamDataSource(
@@ -48,7 +46,8 @@ class LuminaStreamDataSource(
         private const val SLOW_NET_CHUNK_BYTES = 512L * 1024L
         private const val MEDIUM_NET_CHUNK_BYTES = 1_536L * 1024L
         private const val FAST_NET_CHUNK_BYTES = 4L * 1024L * 1024L
-        private const val MAX_BYPASS_RETRIES = 5
+        private const val MAX_BYPASS_RETRIES = 4
+        private const val MAX_EOF_RECONNECTS = 3
 
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+(?:\d+-\d+|\*)/(\d+)""", RegexOption.IGNORE_CASE)
@@ -70,7 +69,9 @@ class LuminaStreamDataSource(
     private var currentStream: InputStream? = null
 
     private var opened = false
-    private var isYouTubeCdn = false
+    private var isYouTubeProgressive = false
+    private var isPlaylistOrSegment = false
+    private var isDriveDownload = false
     private var isChunkedStream = false
     private var currentPos = 0L
     private var knownTotal: Long? = null
@@ -86,10 +87,23 @@ class LuminaStreamDataSource(
         transferInitializing(dataSpec)
 
         val uriStr = dataSpec.uri.toString()
+        val lowerUrl = uriStr.lowercase()
         val host = dataSpec.uri.host.orEmpty().lowercase()
-        isYouTubeCdn = host.contains("googlevideo.com")
-        // Bound range chunks dynamically so slow networks and rapid seeks stay ultra-snappy
-        isChunkedStream = true
+
+        isPlaylistOrSegment = lowerUrl.contains(".m3u8") ||
+            lowerUrl.contains(".mpd") ||
+            lowerUrl.contains("hls_variant") ||
+            lowerUrl.contains("hls_playlist") ||
+            host.contains("manifest.googlevideo.com") ||
+            lowerUrl.contains("/seg.ts") ||
+            (lowerUrl.contains("/videoplayback") && lowerUrl.contains("/begin/"))
+
+        isYouTubeProgressive = host.contains("googlevideo.com") && !isPlaylistOrSegment
+        isDriveDownload = (host == "drive.google.com" || host == "drive.usercontent.google.com") &&
+            !lowerUrl.contains("/videoplayback")
+
+        // Only YouTube progressive streams need bounded chunk splitting; R2/Drive/HLS stream continuously
+        isChunkedStream = isYouTubeProgressive && dataSpec.length == C.LENGTH_UNSET.toLong()
         chunksOpenedInStream = 0
         currentPos = dataSpec.position
 
@@ -97,7 +111,7 @@ class LuminaStreamDataSource(
         val cachedTotal = knownTotalSizes[uriStr]?.takeIf { it > 0L }
         knownTotal = queryClen ?: cachedTotal
 
-        if (isYouTubeCdn && knownTotal == null && currentPos > 0L) {
+        if (isYouTubeProgressive && knownTotal == null && currentPos > 0L) {
             probeTotalSize(dataSpec)
         }
 
@@ -135,6 +149,7 @@ class LuminaStreamDataSource(
 
         val spec = activeDataSpec ?: return C.RESULT_END_OF_INPUT
         var reconnectRetries = 0
+        var eofReconnects = 0
 
         while (true) {
             if (currentStream == null || (isChunkedStream && currentChunkRemaining == 0L)) {
@@ -173,10 +188,13 @@ class LuminaStreamDataSource(
 
             if (readCount == -1) {
                 val total = knownTotal
-                val hasMoreData =
-                    (bytesRemaining == C.LENGTH_UNSET.toLong() && isChunkedStream) ||
-                        (bytesRemaining > 0L && (total == null || currentPos < total))
+                val hasMoreData = when {
+                    bytesRemaining == 0L -> false
+                    isChunkedStream -> total == null || currentPos < total
+                    else -> total != null && currentPos < total && eofReconnects < MAX_EOF_RECONNECTS
+                }
                 if (hasMoreData) {
+                    eofReconnects++
                     closeCurrentConnection()
                     if (openChunk(spec, currentPos)) continue
                 }
@@ -230,9 +248,9 @@ class LuminaStreamDataSource(
             return false
         }
 
-        val rangeHeader = buildRangeHeader(startOffset, known)
+        val rangeHeader = buildRangeHeader(spec, startOffset, known)
         val initialUrl = spec.uri.toString()
-        val cachedUrl = resolvedRedirectUrls[initialUrl] ?: initialUrl
+        val cachedUrl = resolvedRedirectUrls[initialUrl] ?: normalizeInitialDriveUrl(initialUrl)
         val response = executeWithDriveBypass(spec, initialUrl, cachedUrl, rangeHeader)
 
         if (response.code == 416) {
@@ -246,7 +264,6 @@ class LuminaStreamDataSource(
             val msg = response.message
             val headers = response.headers.toMultimap()
             response.close()
-            // Clear cached resolved URL if expired or rejected
             resolvedRedirectUrls.remove(initialUrl)
             throw HttpDataSource.InvalidResponseCodeException(
                 code,
@@ -258,12 +275,13 @@ class LuminaStreamDataSource(
             )
         }
 
+        val contentRange = response.header("Content-Range")
+        val contentType = response.header("Content-Type").orEmpty()
         val finalNetUrl = response.request.url.toString()
-        if (finalNetUrl != initialUrl && !response.header("Content-Type").orEmpty().contains("text/html", true)) {
+        if (finalNetUrl != initialUrl && !contentType.contains("text/html", true)) {
             resolvedRedirectUrls[initialUrl] = finalNetUrl
         }
 
-        val contentRange = response.header("Content-Range")
         parseAndCacheTotal(initialUrl, contentRange)
 
         val body = response.body
@@ -277,6 +295,27 @@ class LuminaStreamDataSource(
             )
         }
 
+        val stream = body.byteStream()
+
+        // Guard against upstream servers ignoring Range and returning 200 OK from byte 0 on a seek
+        if (startOffset > 0L && response.code == 200 && contentRange.isNullOrBlank()) {
+            if (startOffset <= 256L * 1024L) {
+                var remainingSkip = startOffset
+                val discard = ByteArray(8192)
+                while (remainingSkip > 0L) {
+                    val skipped = stream.read(discard, 0, minOf(discard.size.toLong(), remainingSkip).toInt())
+                    if (skipped == -1) {
+                        response.close()
+                        return false
+                    }
+                    remainingSkip -= skipped
+                }
+            } else {
+                response.close()
+                throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+            }
+        }
+
         val parsedSpanLength = contentRange?.let { cr ->
             CONTENT_RANGE_REGEX.find(cr)?.let { m ->
                 val s = m.groupValues[1].toLongOrNull()
@@ -285,29 +324,57 @@ class LuminaStreamDataSource(
             }
         }
         val bodyLength = body.contentLength().takeIf { it >= 0L }
-        currentChunkRemaining = parsedSpanLength ?: bodyLength ?: C.LENGTH_UNSET.toLong()
+        val adjustedBodyLength = if (response.code == 200 && contentRange.isNullOrBlank() && bodyLength != null) {
+            maxOf(0L, bodyLength - startOffset)
+        } else {
+            bodyLength
+        }
+        currentChunkRemaining = parsedSpanLength ?: adjustedBodyLength ?: C.LENGTH_UNSET.toLong()
         chunksOpenedInStream++
         currentResponse = response
-        currentStream = body.byteStream()
+        currentStream = stream
         return true
     }
 
-    private fun buildRangeHeader(startOffset: Long, known: Long?): String {
+    private fun normalizeInitialDriveUrl(url: String): String {
+        if (url.contains("drive.usercontent.google.com/download", ignoreCase = true) &&
+            !url.contains("uuid=", ignoreCase = true)
+        ) {
+            val id = DRIVE_ID_QUERY_REGEX.find(url)?.groupValues?.getOrNull(1)
+            if (id != null) {
+                return "https://drive.google.com/uc?export=download&id=$id"
+            }
+        }
+        return url
+    }
+
+    private fun buildRangeHeader(spec: DataSpec, startOffset: Long, known: Long?): String? {
+        if (isPlaylistOrSegment && startOffset == 0L && spec.length == C.LENGTH_UNSET.toLong()) {
+            return null
+        }
+        if (spec.length != C.LENGTH_UNSET.toLong()) {
+            var endOffset = startOffset + spec.length - 1L
+            if (known != null && known > 0L) {
+                endOffset = minOf(endOffset, known - 1L)
+            }
+            return "bytes=$startOffset-${maxOf(startOffset, endOffset)}"
+        }
+        if (!isChunkedStream) {
+            return "bytes=$startOffset-"
+        }
         val measuredKbps = measuredKbpsProvider()
         val adaptiveSpan = when {
             chunksOpenedInStream == 0 -> {
-                // First burst after open/seek stays small (256-512 KB) so container seeks complete fast even at 10-50 KB/s
                 if (measuredKbps in 1..400) 256L * 1024L else SEEK_PROBE_CHUNK_BYTES
             }
             measuredKbps in 1..600 -> SLOW_NET_CHUNK_BYTES
             measuredKbps in 601..2500 -> MEDIUM_NET_CHUNK_BYTES
             else -> FAST_NET_CHUNK_BYTES
         }
-        val chunkLimit = if (isYouTubeCdn) minOf(adaptiveSpan, FAST_NET_CHUNK_BYTES) else adaptiveSpan
         val maxChunkSpan = if (bytesRemaining != C.LENGTH_UNSET.toLong() && bytesRemaining > 0L) {
-            minOf(bytesRemaining, chunkLimit)
+            minOf(bytesRemaining, adaptiveSpan)
         } else {
-            chunkLimit
+            adaptiveSpan
         }
         var endOffset = startOffset + maxChunkSpan - 1L
         if (known != null && known > 0L) {
@@ -320,26 +387,35 @@ class LuminaStreamDataSource(
         spec: DataSpec,
         initialKeyUrl: String,
         startUrl: String,
-        rangeHeader: String
+        rangeHeader: String?
     ): Response {
         var attemptUrl = startUrl
         var attempt = 0
-        val backoffDelays = longArrayOf(400L, 1000L, 2000L, 3500L, 5000L)
+        val backoffDelays = longArrayOf(400L, 1000L, 2000L, 3500L)
 
         while (true) {
-            val req = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url(attemptUrl)
                 .header("User-Agent", userAgentProvider())
                 .header("Accept", "*/*")
                 .header("Accept-Encoding", "identity")
-                .header("Range", rangeHeader)
-                .build()
+            for ((k, v) in spec.httpRequestHeaders) {
+                if (!k.equals("Range", true) &&
+                    !k.equals("User-Agent", true) &&
+                    !k.equals("Accept-Encoding", true)
+                ) {
+                    reqBuilder.header(k, v)
+                }
+            }
+            if (rangeHeader != null) {
+                reqBuilder.header("Range", rangeHeader)
+            }
 
             val res = try {
-                client.newCall(req).execute()
+                client.newCall(reqBuilder.build()).execute()
             } catch (ioe: IOException) {
                 if (attempt < MAX_BYPASS_RETRIES) {
-                    sleepQuietly(backoffDelays.getOrElse(attempt) { 3000L })
+                    sleepQuietly(backoffDelays.getOrElse(attempt) { 2500L })
                     attempt++
                     continue
                 }
@@ -351,7 +427,7 @@ class LuminaStreamDataSource(
             }
 
             val ct = res.header("Content-Type").orEmpty().lowercase()
-            if (ct.contains("text/html")) {
+            if (ct.contains("text/html") && (isDriveDownload || attemptUrl.contains("drive.", true))) {
                 val html = runCatching { res.body?.string() }.getOrNull().orEmpty()
                 res.close()
                 val confirmUrl = extractDriveConfirmUrl(attemptUrl, html)
@@ -361,23 +437,31 @@ class LuminaStreamDataSource(
                     attempt++
                     continue
                 }
-                val mirrorUrl = switchDriveMirrorUrl(attemptUrl)
-                if (mirrorUrl != null && attempt < MAX_BYPASS_RETRIES) {
-                    attemptUrl = mirrorUrl
-                    sleepQuietly(backoffDelays.getOrElse(attempt) { 1200L })
-                    attempt++
-                    continue
-                }
-                if (attempt < MAX_BYPASS_RETRIES) {
-                    attemptUrl = initialKeyUrl
+                val isHardQuota = html.contains("Quota exceeded", ignoreCase = true) ||
+                    html.contains("Too many users have viewed or downloaded", ignoreCase = true)
+                if (isHardQuota) {
                     resolvedRedirectUrls.remove(initialKeyUrl)
-                    sleepQuietly(backoffDelays.getOrElse(attempt) { 1800L })
+                    throw HttpDataSource.InvalidResponseCodeException(
+                        429,
+                        "Google Drive download quota exceeded",
+                        null,
+                        emptyMap(),
+                        spec,
+                        ByteArray(0)
+                    )
+                }
+                val ucFallback = DRIVE_ID_QUERY_REGEX.find(attemptUrl)?.groupValues?.getOrNull(1)?.let { id ->
+                    "https://drive.google.com/uc?export=download&id=$id"
+                }
+                if (ucFallback != null && attempt < 1) {
+                    attemptUrl = ucFallback
+                    resolvedRedirectUrls.remove(initialKeyUrl)
                     attempt++
                     continue
                 }
                 throw HttpDataSource.InvalidResponseCodeException(
                     429,
-                    "Upstream busy after retries",
+                    "Google Drive stream unavailable",
                     null,
                     emptyMap(),
                     spec,
@@ -388,13 +472,10 @@ class LuminaStreamDataSource(
             if (res.code == 429 || res.code == 503 || res.code == 502 || res.code == 504 || res.code == 500) {
                 val errCode = res.code
                 val errMsg = res.message
-                val retryAfterSec = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 8L)
+                val retryAfterSec = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 6L)
                 res.close()
                 if (attempt < MAX_BYPASS_RETRIES) {
-                    if (errCode == 429 && attempt == 1) {
-                        switchDriveMirrorUrl(attemptUrl)?.let { attemptUrl = it }
-                    }
-                    val waitMs = retryAfterSec?.let { it * 1000L } ?: backoffDelays.getOrElse(attempt) { 3000L }
+                    val waitMs = retryAfterSec?.let { it * 1000L } ?: backoffDelays.getOrElse(attempt) { 2500L }
                     sleepQuietly(waitMs)
                     attempt++
                     continue
@@ -410,17 +491,6 @@ class LuminaStreamDataSource(
             }
 
             return res
-        }
-    }
-
-    private fun switchDriveMirrorUrl(url: String): String? {
-        val id = DRIVE_ID_QUERY_REGEX.find(url)?.groupValues?.getOrNull(1) ?: return null
-        return if (url.contains("drive.usercontent.google.com", ignoreCase = true)) {
-            "https://drive.google.com/uc?export=download&confirm=t&id=$id"
-        } else if (url.contains("drive.google.com", ignoreCase = true)) {
-            "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
-        } else {
-            null
         }
     }
 

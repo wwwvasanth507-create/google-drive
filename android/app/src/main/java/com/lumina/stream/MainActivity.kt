@@ -131,10 +131,25 @@ class MainActivity : ComponentActivity() {
                 groupItemsIntoShows(catalog.items)
             }
 
+            val controllerHolder = remember { arrayOfNulls<LuminaPlayerController>(1) }
             val playerController = remember {
-                LuminaPlayerController(applicationContext) { slug, posMs ->
-                    watchHistory = userStore.updateWatchPosition(slug, posMs)
-                }
+                LuminaPlayerController(
+                    context = applicationContext,
+                    onProgressPersist = { slug, posMs ->
+                        watchHistory = userStore.updateWatchPosition(slug, posMs)
+                    },
+                    onRefreshStream = { item, resumeMs ->
+                        scope.launch {
+                            repository.resolveStandaloneStreamUrl(
+                                item = item,
+                                vault = catalog.vault,
+                                preferDataSaver = false
+                            ).onSuccess { refreshed ->
+                                controllerHolder[0]?.startStream(item, refreshed, resumeMs)
+                            }
+                        }
+                    }
+                ).also { controllerHolder[0] = it }
             }
             activeController = playerController
 

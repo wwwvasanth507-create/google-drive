@@ -30,12 +30,14 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.lumina.stream.R
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.LuminaStreamDataSource
@@ -59,7 +61,8 @@ enum class NetworkMode(val label: String) {
 @OptIn(UnstableApi::class)
 class LuminaPlayerController(
     private val context: Context,
-    private val onProgressPersist: (slug: String, positionMs: Long) -> Unit
+    private val onProgressPersist: (slug: String, positionMs: Long) -> Unit,
+    private val onRefreshStream: ((item: MediaItem, resumeMs: Long) -> Unit)? = null
 ) {
     var activeItem by mutableStateOf<MediaItem?>(null)
         private set
@@ -116,7 +119,11 @@ class LuminaPlayerController(
     private var lastTrafficSampleAtMs: Long = System.currentTimeMillis()
     private var pendingSeekGuardUntilMs: Long = 0L
     private var transientRetryCount: Int = 0
+    private var streamRefreshAttempted: Boolean = false
+    private var lastAppliedMaxBitrateBps: Int = -1
     private var bufferingSinceMs: Long = 0L
+    private var lastProgressCheckBufferedMs: Long = 0L
+    private val cachedPicturePaints = mutableMapOf<PictureMode, Paint?>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingRetryRunnable = Runnable {
         if (activeItem != null) {
@@ -177,19 +184,22 @@ class LuminaPlayerController(
     fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
 
-        // Instant start (250ms first frame, 600ms rebuffer) + 3-minute adaptive buffer ahead
+        // Fast first frame (500ms) + smooth rebuffer recovery (1.5s) + 3-minute adaptive buffer ahead
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 30_000,  // minBufferMs
                 180_000, // maxBufferMs
-                250,     // bufferForPlaybackMs (ultra-fast first frame)
-                600      // bufferForPlaybackAfterRebufferMs (snappy seek resume)
+                500,     // bufferForPlaybackMs (fast startup without frame starvation)
+                1_500    // bufferForPlaybackAfterRebufferMs (smooth resume on 10-50 KB/s)
             )
             .setBackBuffer(30_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        return ExoPlayer.Builder(context)
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+
+        return ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
@@ -201,13 +211,21 @@ class LuminaPlayerController(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         isBuffering = playbackState == Player.STATE_BUFFERING
-                        bufferingSinceMs = if (isBuffering) System.currentTimeMillis() else 0L
+                        if (isBuffering) {
+                            if (bufferingSinceMs == 0L) {
+                                bufferingSinceMs = System.currentTimeMillis()
+                                lastProgressCheckBufferedMs = exo.bufferedPosition.coerceAtLeast(0L)
+                            }
+                        } else {
+                            bufferingSinceMs = 0L
+                        }
                         isEnded = playbackState == Player.STATE_ENDED
                         if (playbackState == Player.STATE_READY) {
                             errorMessage = null
                             isEnded = false
                             hasFirstVideoFrame = true
                             transientRetryCount = 0
+                            streamRefreshAttempted = false
                             durationMs = exo.duration.coerceAtLeast(0L)
                             applySoundBoost(exo.audioSessionId, soundBoostLevel)
                         }
@@ -224,20 +242,36 @@ class LuminaPlayerController(
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (videoSize.height > 0) {
                             hasFirstVideoFrame = true
-                            activeQualityLabel = "${videoSize.height}p"
+                            activeQualityLabel = formatStandardQualityLabel(videoSize.width, videoSize.height)
                         }
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        val fallback = pendingFallbackStream
                         val currentItem = activeItem
+                        val httpCode = findHttpStatusCode(error)
+                        val resumeAt = exo.currentPosition.coerceAtLeast(currentPositionMs).coerceAtLeast(0L)
+
+                        if ((httpCode == 403 || httpCode == 410) &&
+                            !streamRefreshAttempted &&
+                            currentItem != null &&
+                            onRefreshStream != null
+                        ) {
+                            streamRefreshAttempted = true
+                            isBuffering = true
+                            errorMessage = null
+                            onRefreshStream.invoke(currentItem, resumeAt)
+                            return
+                        }
+
+                        val fallback = pendingFallbackStream
                         if (fallback != null && currentItem != null) {
                             pendingFallbackStream = null
-                            val resumeAt = exo.currentPosition.coerceAtLeast(0L)
                             startStream(currentItem, fallback, resumeAt)
                             return
                         }
-                        if (transientRetryCount < 3 && currentItem != null) {
+
+                        val isPermanentHttp = httpCode == 400 || httpCode == 401 || httpCode == 403 || httpCode == 404 || httpCode == 410
+                        if (!isPermanentHttp && transientRetryCount < 3 && currentItem != null) {
                             val delayMs = when (transientRetryCount) {
                                 0 -> 1_000L
                                 1 -> 2_200L
@@ -251,7 +285,6 @@ class LuminaPlayerController(
                             return
                         }
                         isBuffering = false
-                        val httpCode = findHttpStatusCode(error)
                         errorMessage = if (httpCode != null) {
                             "Connection paused (HTTP $httpCode). Waiting for signal or tap Retry."
                         } else {
@@ -343,7 +376,10 @@ class LuminaPlayerController(
         errorMessage = null
         hasFirstVideoFrame = false
         captionsEnabled = false
-        currentPositionMs = 0L
+        currentPositionMs = resumeMs.coerceAtLeast(0L)
+        if (resumeMs > 2000L) {
+            pendingSeekGuardUntilMs = System.currentTimeMillis() + 1_200L
+        }
         durationMs = 0L
         bufferedPositionMs = 0L
 
@@ -351,6 +387,9 @@ class LuminaPlayerController(
         topQualityLocked = false
         transientRetryCount = 0
         bufferingSinceMs = 0L
+        lastProgressCheckBufferedMs = 0L
+        lastTrafficSampleBytes = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+        lastTrafficSampleAtMs = System.currentTimeMillis()
         mainHandler.removeCallbacks(pendingRetryRunnable)
         activeQualityLabel = stream.qualityLabel.ifBlank { item.quality.ifBlank { "HD" } }
         if (stream.isYouTube) {
@@ -364,8 +403,9 @@ class LuminaPlayerController(
                 ResolvedStream(
                     videoUrl = it,
                     audioUrl = stream.fallbackAudioUrl,
+                    mimeType = stream.fallbackMimeType,
                     userAgent = stream.userAgent,
-                    qualityLabel = "360p",
+                    qualityLabel = if (stream.isYouTube) "360p" else "Fallback",
                     isYouTube = stream.isYouTube
                 )
             }
@@ -401,29 +441,43 @@ class LuminaPlayerController(
 
         if (!sameSource) {
             currentStreamKey = streamKey
+            val videoItem = ExoMediaItem.Builder()
+                .setUri(stream.videoUrl)
+                .apply {
+                    if (!stream.mimeType.isNullOrBlank()) {
+                        setMimeType(stream.mimeType)
+                    }
+                }
+                .build()
             if (!stream.audioUrl.isNullOrBlank()) {
-                val videoSource = mediaSourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl))
+                val videoSource = mediaSourceFactory.createMediaSource(videoItem)
                 val audioSource = mediaSourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.audioUrl))
                 exo.setMediaSource(MergingMediaSource(videoSource, audioSource))
             } else {
-                exo.setMediaSource(mediaSourceFactory.createMediaSource(ExoMediaItem.fromUri(stream.videoUrl)))
+                exo.setMediaSource(mediaSourceFactory.createMediaSource(videoItem))
             }
             if (resumeMs > 2000L) {
                 exo.seekTo(resumeMs)
-            } else {
+            }
+            isBuffering = true
+            bufferingSinceMs = System.currentTimeMillis()
+            lastAppliedMaxBitrateBps = -1
+            applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
+            exo.prepare()
+        } else {
+            if (resumeMs > 2000L) {
+                exo.seekTo(resumeMs)
+            } else if (resumeMs == 0L) {
                 exo.seekTo(0L)
             }
-            exo.prepare()
-        } else if (resumeMs == 0L) {
-            exo.seekTo(0L)
             if (exo.playbackState == Player.STATE_ENDED || exo.playbackState == Player.STATE_IDLE) {
                 exo.prepare()
             }
+            applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
         }
 
         exo.playWhenReady = true
         exo.setPlaybackSpeed(playbackSpeed)
-        applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
     }
 
     fun pollProgress() {
@@ -443,14 +497,20 @@ class LuminaPlayerController(
         }
         durationMs = exo.duration.coerceAtLeast(0L)
         bufferedPositionMs = exo.bufferedPosition.coerceAtLeast(0L)
-        if (isBuffering && bufferingSinceMs > 0L && (nowMs - bufferingSinceMs) > 6_000L) {
-            val fallback = pendingFallbackStream
-            val item = activeItem
-            if (fallback != null && item != null) {
-                pendingFallbackStream = null
-                bufferingSinceMs = 0L
-                startStream(item, fallback, currentPositionMs)
-                return
+        if (isBuffering && bufferingSinceMs > 0L) {
+            if (bufferedPositionMs > lastProgressCheckBufferedMs + 16_384L) {
+                // Buffer is actively filling even on 10-50 KB/s link: reset stall timer
+                lastProgressCheckBufferedMs = bufferedPositionMs
+                bufferingSinceMs = nowMs
+            } else if ((nowMs - bufferingSinceMs) > 20_000L) {
+                val fallback = pendingFallbackStream
+                val item = activeItem
+                if (fallback != null && item != null) {
+                    pendingFallbackStream = null
+                    bufferingSinceMs = 0L
+                    startStream(item, fallback, currentPositionMs)
+                    return
+                }
             }
         }
         if (exo.isPlaying && currentPositionMs > 1500L) {
@@ -477,7 +537,8 @@ class LuminaPlayerController(
                 ((measuredThroughputKbps * 0.45) + (instKbps * 0.55)).toInt()
             }
             val nextWeak = measuredThroughputKbps in 1..600 || networkLabel == "Offline"
-            if (nextWeak != isWeakNetwork) {
+            val nextTargetCap = computeAdaptiveMaxBitrateBps(networkMode, measuredThroughputKbps)
+            if (nextWeak != isWeakNetwork || nextTargetCap != lastAppliedMaxBitrateBps) {
                 isWeakNetwork = nextWeak
                 player?.let { applyNetworkTrackSelection(it, networkMode, captionsEnabled) }
             }
@@ -523,10 +584,18 @@ class LuminaPlayerController(
     }
 
     fun retry() {
+        val prevError = errorMessage
         errorMessage = null
         if (isWebHdMode) {
             isBuffering = true
             webEngine?.reloadCurrent()
+            return
+        }
+        val item = activeItem
+        if (item != null && prevError?.contains("HTTP") == true && onRefreshStream != null) {
+            isBuffering = true
+            streamRefreshAttempted = false
+            onRefreshStream.invoke(item, currentPositionMs.coerceAtLeast(0L))
             return
         }
         val exo = player ?: return
@@ -655,6 +724,10 @@ class LuminaPlayerController(
     }
 
     fun applyVisualEffects(playerView: PlayerView) {
+        val stateTag = "${pictureMode.name}:$zoomFill"
+        if (playerView.getTag(R.id.lumina_player_view) == stateTag) return
+        playerView.setTag(R.id.lumina_player_view, stateTag)
+
         playerView.resizeMode = if (zoomFill) {
             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
         } else {
@@ -662,7 +735,7 @@ class LuminaPlayerController(
         }
 
         val surfaceView = playerView.videoSurfaceView ?: return
-        val paint = buildPicturePaint(pictureMode)
+        val paint = cachedPicturePaints.getOrPut(pictureMode) { buildPicturePaint(pictureMode) }
         if (paint == null) {
             surfaceView.setLayerType(View.LAYER_TYPE_NONE, null)
         } else {
@@ -712,15 +785,45 @@ class LuminaPlayerController(
         )
     }
 
+    private fun formatStandardQualityLabel(width: Int, height: Int): String = when {
+        height >= 2100 || width >= 3800 -> "4K"
+        height >= 1400 || width >= 2500 -> "1440p"
+        height >= 1000 || width >= 1900 -> "1080p"
+        height >= 700 || width >= 1260 -> "720p"
+        height >= 460 || width >= 840 -> "480p"
+        height >= 340 || width >= 620 -> "360p"
+        else -> "${height}p"
+    }
+
+    private fun computeAdaptiveMaxBitrateBps(mode: NetworkMode, kbps: Int): Int {
+        if (mode == NetworkMode.TURBO) return Int.MAX_VALUE
+        if (mode == NetworkMode.DATA_SAVER) {
+            return when {
+                kbps in 1..450 -> 550_000
+                kbps in 451..900 -> 1_000_000
+                else -> 1_300_000
+            }
+        }
+        return when {
+            kbps <= 0 -> 1_200_000 // Safe brisk 360p startup before live throughput is sampled
+            kbps <= 450 -> 550_000 // 10-55 KB/s: force lowest smooth ABR tier (240p/144p)
+            kbps <= 1100 -> 1_150_000 // 55-135 KB/s: 360p/480p
+            kbps <= 2500 -> 2_800_000 // 135-310 KB/s: 720p
+            else -> Int.MAX_VALUE // Fast network: unlock 1080p/4K
+        }
+    }
+
     private fun applyNetworkTrackSelection(exo: ExoPlayer, mode: NetworkMode, captionsOn: Boolean) {
+        val targetCap = computeAdaptiveMaxBitrateBps(mode, measuredThroughputKbps)
+        lastAppliedMaxBitrateBps = targetCap
         val builder = exo.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
             .setSelectUndeterminedTextLanguage(false)
             .setForceHighestSupportedBitrate(false)
 
-        if (mode == NetworkMode.DATA_SAVER || (mode == NetworkMode.AUTO && isWeakNetwork)) {
-            builder.setMaxVideoBitrate(1_500_000)
+        if (targetCap < Int.MAX_VALUE) {
+            builder.setMaxVideoBitrate(targetCap)
         } else {
             builder.clearVideoSizeConstraints()
             builder.setMaxVideoBitrate(Int.MAX_VALUE)

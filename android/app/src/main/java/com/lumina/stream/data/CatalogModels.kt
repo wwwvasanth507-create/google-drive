@@ -51,15 +51,18 @@ data class VaultSource(
     val r2Url: String,
     val youtubeId: String,
     val sourceId: String,
-    val mimeType: String
+    val mimeType: String,
+    val r2Key: String = ""
 )
 
 data class ResolvedStream(
     val videoUrl: String,
     val audioUrl: String? = null,
+    val mimeType: String? = null,
     val userAgent: String = CatalogRepository.PLAYER_USER_AGENT,
     val fallbackVideoUrl: String? = null,
     val fallbackAudioUrl: String? = null,
+    val fallbackMimeType: String? = null,
     val qualityLabel: String = "",
     val isYouTube: Boolean = false,
     val youtubeId: String? = null,

@@ -1,13 +1,13 @@
 package com.lumina.stream.data
 
 import android.content.Context
+import androidx.media3.common.MimeTypes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
-import java.net.URLEncoder
 
 class CatalogRepository(private val context: Context) {
 
@@ -45,6 +45,20 @@ class CatalogRepository(private val context: Context) {
         return parseCatalogDatabase(loadAssetText("catalog.json"), loadAssetText("vault.json"))
     }
 
+    private fun sanitizeDirectUrl(raw: String): String {
+        return raw.trim().replace(" ", "%20")
+    }
+
+    private fun inferAdaptiveMimeType(url: String, declaredMime: String? = null): String? {
+        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+        val decl = declaredMime?.lowercase().orEmpty()
+        return when {
+            cleanPath.endsWith(".m3u8") || decl.contains("mpegurl") -> MimeTypes.APPLICATION_M3U8
+            cleanPath.endsWith(".mpd") || decl.contains("dash+xml") -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
+    }
+
     suspend fun resolveStandaloneStreamUrl(
         item: MediaItem,
         vault: Map<String, VaultSource>,
@@ -68,23 +82,47 @@ class CatalogRepository(private val context: Context) {
                         preferWebHdEngine = yt.preferWebHdEngine
                     )
                 }
-                val driveMatch = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(direct)
-                if (direct.contains("drive.google.com", ignoreCase = true) && driveMatch != null) {
-                    val encodedId = URLEncoder.encode(driveMatch.groupValues[1], "UTF-8")
+                val driveId = if (direct.contains("drive.google.com", ignoreCase = true) ||
+                    direct.contains("drive.usercontent.google.com", ignoreCase = true)
+                ) {
+                    GoogleDriveExtractor.extractDriveId(direct)
+                } else {
+                    null
+                }
+                if (driveId != null) {
+                    val drv = GoogleDriveExtractor.resolveDriveStream(driveId, preferDataSaver)
                     return@runCatching ResolvedStream(
-                        videoUrl = "https://drive.usercontent.google.com/download?id=$encodedId&export=download&confirm=t",
+                        videoUrl = drv.primaryUrl,
                         audioUrl = null,
-                        userAgent = PLAYER_USER_AGENT
+                        mimeType = drv.primaryMimeType,
+                        userAgent = PLAYER_USER_AGENT,
+                        fallbackVideoUrl = drv.fallbackUrl,
+                        fallbackMimeType = drv.fallbackMimeType,
+                        qualityLabel = drv.qualityLabel
                     )
                 }
-                return@runCatching ResolvedStream(direct)
+                val cleanDirect = sanitizeDirectUrl(direct)
+                return@runCatching ResolvedStream(
+                    videoUrl = cleanDirect,
+                    mimeType = inferAdaptiveMimeType(cleanDirect),
+                    userAgent = PLAYER_USER_AGENT
+                )
             }
 
             val entry = vault[item.slug]
                 ?: throw IllegalStateException("Media source unavailable")
 
-            if (entry.r2Url.isNotBlank()) {
-                return@runCatching ResolvedStream(entry.r2Url.trim())
+            val r2Candidate = entry.r2Url.trim().ifBlank {
+                entry.r2Key.trim().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }.orEmpty()
+            }
+            if (r2Candidate.isNotBlank()) {
+                val cleanR2 = sanitizeDirectUrl(r2Candidate)
+                return@runCatching ResolvedStream(
+                    videoUrl = cleanR2,
+                    mimeType = inferAdaptiveMimeType(cleanR2, entry.mimeType),
+                    userAgent = PLAYER_USER_AGENT,
+                    qualityLabel = item.quality.ifBlank { "HD" }
+                )
             }
 
             if (entry.youtubeId.isNotBlank()) {
@@ -107,12 +145,15 @@ class CatalogRepository(private val context: Context) {
                 throw IllegalStateException("Media source not configured")
             }
 
-            // Pass direct download URL straight to OkHttpDataSource with zero blocking pre-probe!
-            val encoded = URLEncoder.encode(entry.sourceId, "UTF-8")
+            val drv = GoogleDriveExtractor.resolveDriveStream(entry.sourceId, preferDataSaver)
             ResolvedStream(
-                videoUrl = "https://drive.usercontent.google.com/download?id=$encoded&export=download&confirm=t",
+                videoUrl = drv.primaryUrl,
                 audioUrl = null,
-                userAgent = PLAYER_USER_AGENT
+                mimeType = drv.primaryMimeType,
+                userAgent = PLAYER_USER_AGENT,
+                fallbackVideoUrl = drv.fallbackUrl,
+                fallbackMimeType = drv.fallbackMimeType,
+                qualityLabel = drv.qualityLabel
             )
         }
     }
@@ -240,7 +281,8 @@ class CatalogRepository(private val context: Context) {
                         r2Url = v.optString("r2Url", ""),
                         youtubeId = v.optString("youtubeId", ""),
                         sourceId = v.optString("sourceId", ""),
-                        mimeType = v.optString("mimeType", "video/mp4")
+                        mimeType = v.optString("mimeType", "video/mp4"),
+                        r2Key = v.optString("r2Key", "")
                     )
                 )
             }
