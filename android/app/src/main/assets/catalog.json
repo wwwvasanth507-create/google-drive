@@ -1,10 +1,10 @@
 {
-  "version": "2026.12.05.10",
+  "version": "2026.12.05.11",
   "streamBaseUrl": "",
   "heroTitle": "This Week Special",
   "heroSlugs": [
-    "solo-leveling",
-    "varisu-tamil"
+    "varisu-tamil",
+    "solo-leveling"
   ],
   "items": [
     {
@@ -1416,6 +1416,42 @@
         "Latest Song",
         "Tamil song",
         "Tamil Latest Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "kannamma-video-song-kaala-tamil-rajinikanth-pa-ranjith-santhosh-",
+      "title": "Kannamma - Video Song | Kaala (Tamil) | Rajinikanth | Pa Ranjith | Santhosh Narayanan",
+      "subtitle": "Tamil",
+      "description": "Presenting the Official Video Song of \"Kannamma..\" from #KAALA Listen To The Music of Kaala (Tamil) iTunes/Apple Music - Amazon Music - Gaana - Saavn - Wynk Music - Raaga - Hungama...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "3m 39s",
+      "quality": "HD Stream",
+      "sizeLabel": "9.3 MB",
+      "poster": "/posters/kannamma-video-song-kaala-tamil-rajinikanth-pa-ranjith-santhosh-.jpg",
+      "banner": "/posters/kannamma-video-song-kaala-tamil-rajinikanth-pa-ranjith-santhosh-.jpg",
+      "directUrl": "",
+      "tags": [
+        "Kaala",
+        "Kaala Teaser",
+        "Kaala Tamil Teaser",
+        "Kaala Tamil Movie Teaser",
+        "Kaala Tamil Movie"
       ],
       "chapters": [
         {
