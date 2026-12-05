@@ -57,6 +57,7 @@ export function DesktopView({
   onProgressUpdate,
 }: DesktopViewProps) {
   const resumeTime = watchProgress[activeItem.slug]?.currentTime || 0;
+  const categories = ['All', ...Array.from(new Set(items.map((item) => item.category)))];
 
   return (
     <div className="pc-shell">
@@ -71,30 +72,17 @@ export function DesktopView({
         </div>
 
         <nav className="pc-nav" aria-label="Desktop navigation">
-          <button
-            type="button"
-            className={`pc-nav-item ${activeCategory === 'All' ? 'is-active' : ''}`}
-            onClick={() => onCategoryChange('All')}
-          >
-            <Home size={18} />
-            <span>All Titles</span>
-          </button>
-          <button
-            type="button"
-            className={`pc-nav-item ${activeCategory === 'Movies' ? 'is-active' : ''}`}
-            onClick={() => onCategoryChange('Movies')}
-          >
-            <Film size={18} />
-            <span>Tamil Movies</span>
-          </button>
-          <button
-            type="button"
-            className={`pc-nav-item ${activeCategory === 'Music Cinema' ? 'is-active' : ''}`}
-            onClick={() => onCategoryChange('Music Cinema')}
-          >
-            <Music2 size={18} />
-            <span>Music Cinema</span>
-          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              className={`pc-nav-item ${activeCategory === cat ? 'is-active' : ''}`}
+              onClick={() => onCategoryChange(cat)}
+            >
+              {cat === 'All' ? <Home size={18} /> : cat === 'Music Cinema' ? <Music2 size={18} /> : <Film size={18} />}
+              <span>{cat === 'All' ? 'All Titles' : cat}</span>
+            </button>
+          ))}
         </nav>
 
         <div className="pc-sidebar-spacer" />

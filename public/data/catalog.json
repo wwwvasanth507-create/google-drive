@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.05",
+  "version": "2026.12.05.2",
   "streamBaseUrl": "",
   "items": [
     {
@@ -16,7 +16,12 @@
       "formatNote": "MKV HEVC • Best in Chrome / Edge / Android App",
       "poster": "/posters/varisu-tamil.jpg",
       "directUrl": "",
-      "tags": ["Tamil", "Family Drama", "Action", "1080p"],
+      "tags": [
+        "Tamil",
+        "Family Drama",
+        "Action",
+        "1080p"
+      ],
       "chapters": [
         {
           "label": "Opening & Family Intro",
@@ -57,7 +62,12 @@
       "sizeLabel": "14.7 MB",
       "poster": "/posters/spark-goat.jpg",
       "directUrl": "",
-      "tags": ["Music Video", "Dance", "Theatrical", "2024"],
+      "tags": [
+        "Music Video",
+        "Dance",
+        "Theatrical",
+        "2024"
+      ],
       "chapters": [
         {
           "label": "Opening Groove",
@@ -82,6 +92,1056 @@
           "timeSeconds": 145,
           "description": "Full-cast closing showcase",
           "tint": "#34a853"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e01",
+      "title": "Solo Leveling S1 Ep 01",
+      "subtitle": "Tamil Dub • Season 1 Episode 01 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 01 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 01",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.6 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e01.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e02",
+      "title": "Solo Leveling S1 Ep 02",
+      "subtitle": "Tamil Dub • Season 1 Episode 02 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 02 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 02",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.8 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e02.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e03",
+      "title": "Solo Leveling S1 Ep 03",
+      "subtitle": "Tamil Dub • Season 1 Episode 03 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 03 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 03",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.6 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e03.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e04",
+      "title": "Solo Leveling S1 Ep 04",
+      "subtitle": "Tamil Dub • Season 1 Episode 04 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 04 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 04",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.6 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e04.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e05",
+      "title": "Solo Leveling S1 Ep 05",
+      "subtitle": "Tamil Dub • Season 1 Episode 05 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 05 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 05",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.6 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e05.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e06",
+      "title": "Solo Leveling S1 Ep 06",
+      "subtitle": "Tamil Dub • Season 1 Episode 06 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 06 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 06",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.7 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e06.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e07",
+      "title": "Solo Leveling S1 Ep 07",
+      "subtitle": "Tamil Dub • Season 1 Episode 07 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 07 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 07",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.7 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e07.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e08",
+      "title": "Solo Leveling S1 Ep 08",
+      "subtitle": "Tamil Dub • Season 1 Episode 08 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 08 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 08",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.8 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e08.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e09",
+      "title": "Solo Leveling S1 Ep 09",
+      "subtitle": "Tamil Dub • Season 1 Episode 09 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 09 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 09",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.7 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e09.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e10",
+      "title": "Solo Leveling S1 Ep 10",
+      "subtitle": "Tamil Dub • Season 1 Episode 10 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 10 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 10",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.3 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e10.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e11",
+      "title": "Solo Leveling S1 Ep 11",
+      "subtitle": "Tamil Dub • Season 1 Episode 11 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 11 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 11",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.7 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e11.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s1-e12",
+      "title": "Solo Leveling S1 Ep 12",
+      "subtitle": "Tamil Dub • Season 1 Episode 12 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 1 Episode 12 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S1",
+      "badge": "S1 • EP 12",
+      "year": "2024",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "106.8 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s1-e12.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 1",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e01",
+      "title": "Solo Leveling S2 Ep 01",
+      "subtitle": "Tamil Dub • Season 2 Episode 01 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 01 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 01",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "115.4 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e01.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e02",
+      "title": "Solo Leveling S2 Ep 02",
+      "subtitle": "Tamil Dub • Season 2 Episode 02 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 02 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 02",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "85.7 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e02.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e03",
+      "title": "Solo Leveling S2 Ep 03",
+      "subtitle": "Tamil Dub • Season 2 Episode 03 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 03 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 03",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "75.5 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e03.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e04",
+      "title": "Solo Leveling S2 Ep 04",
+      "subtitle": "Tamil Dub • Season 2 Episode 04 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 04 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 04",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "111.2 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e04.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e05",
+      "title": "Solo Leveling S2 Ep 05",
+      "subtitle": "Tamil Dub • Season 2 Episode 05 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 05 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 05",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "121.5 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e05.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e06",
+      "title": "Solo Leveling S2 Ep 06",
+      "subtitle": "Tamil Dub • Season 2 Episode 06 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 06 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 06",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "130.9 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e06.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e07",
+      "title": "Solo Leveling S2 Ep 07",
+      "subtitle": "Tamil Dub • Season 2 Episode 07 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 07 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 07",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "121.8 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e07.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e08",
+      "title": "Solo Leveling S2 Ep 08",
+      "subtitle": "Tamil Dub • Season 2 Episode 08 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 08 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 08",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "113.9 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e08.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e09",
+      "title": "Solo Leveling S2 Ep 09",
+      "subtitle": "Tamil Dub • Season 2 Episode 09 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 09 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 09",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "114.1 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e09.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e10",
+      "title": "Solo Leveling S2 Ep 10",
+      "subtitle": "Tamil Dub • Season 2 Episode 10 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 10 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 10",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "150.3 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e10.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e11",
+      "title": "Solo Leveling S2 Ep 11",
+      "subtitle": "Tamil Dub • Season 2 Episode 11 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 11 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 11",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "128.1 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e11.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e12",
+      "title": "Solo Leveling S2 Ep 12",
+      "subtitle": "Tamil Dub • Season 2 Episode 12 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 12 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 12",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "89.7 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e12.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
+        }
+      ]
+    },
+    {
+      "slug": "solo-leveling-s2-e13",
+      "title": "Solo Leveling S2 Ep 13",
+      "subtitle": "Tamil Dub • Season 2 Episode 13 • Action Fantasy Anime",
+      "description": "Solo Leveling Season 2 Episode 13 in Tamil audio. Sung Jinwoo rises from the weakest hunter to the Shadow Monarch.",
+      "category": "Solo Leveling S2",
+      "badge": "S2 • EP 13",
+      "year": "2025",
+      "durationLabel": "24m",
+      "quality": "HD MKV",
+      "sizeLabel": "113.2 MB",
+      "formatNote": "MKV • Best in Chrome / Edge / Android App",
+      "poster": "/posters/solo-leveling-s2-e13.jpg",
+      "directUrl": "",
+      "tags": [
+        "Solo Leveling",
+        "Anime",
+        "Tamil",
+        "Season 2",
+        "Action"
+      ],
+      "chapters": [
+        {
+          "label": "Opening & Recap",
+          "timeSeconds": 0,
+          "description": "Episode opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Battle / Story",
+          "timeSeconds": 480,
+          "description": "Core action & story progression",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Climax & Ending",
+          "timeSeconds": 1020,
+          "description": "Episode climax & preview",
+          "tint": "#f43f5e"
         }
       ]
     }

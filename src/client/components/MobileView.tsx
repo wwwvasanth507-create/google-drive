@@ -43,6 +43,7 @@ function formatClock(seconds: number): string {
 }
 
 export function MobileView({
+  items,
   filteredItems,
   activeItem,
   activeCategory,
@@ -60,6 +61,7 @@ export function MobileView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'home' | 'scenes' | 'library'>('home');
   const resumeTime = watchProgress[activeItem.slug]?.currentTime || 0;
+  const categories = ['All', ...Array.from(new Set(items.map((item) => item.category)))];
 
   function jumpTab(tab: 'home' | 'scenes' | 'library', sectionId: string) {
     setActiveTab(tab);
@@ -153,7 +155,7 @@ export function MobileView({
 
       {/* Horizontal Category Filter Pills */}
       <div className="mob-cat-rail">
-        {['All', 'Movies', 'Music Cinema'].map((cat) => (
+        {categories.map((cat) => (
           <button
             key={cat}
             type="button"
