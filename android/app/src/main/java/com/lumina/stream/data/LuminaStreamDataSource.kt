@@ -44,10 +44,13 @@ class LuminaStreamDataSource(
     companion object {
         private const val SEEK_PROBE_CHUNK_BYTES = 512L * 1024L
         private const val SLOW_NET_CHUNK_BYTES = 512L * 1024L
-        private const val MEDIUM_NET_CHUNK_BYTES = 1_536L * 1024L
-        private const val FAST_NET_CHUNK_BYTES = 4L * 1024L * 1024L
+        private const val MEDIUM_NET_CHUNK_BYTES = 2L * 1024L * 1024L
+        private const val FAST_NET_CHUNK_BYTES = 6L * 1024L * 1024L
         private const val MAX_BYPASS_RETRIES = 4
         private const val MAX_EOF_RECONNECTS = 3
+        private const val REDIRECT_CACHE_TTL_MS = 12L * 60L * 1000L
+
+        private data class CachedRedirect(val url: String, val expiresAtMs: Long)
 
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
         private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+(?:\d+-\d+|\*)/(\d+)""", RegexOption.IGNORE_CASE)
@@ -60,7 +63,30 @@ class LuminaStreamDataSource(
         private val DRIVE_ID_QUERY_REGEX = Regex("""[?&]id=([a-zA-Z0-9_-]{10,120})""")
 
         private val knownTotalSizes = ConcurrentHashMap<String, Long>()
-        private val resolvedRedirectUrls = ConcurrentHashMap<String, String>()
+        private val resolvedRedirectUrls = ConcurrentHashMap<String, CachedRedirect>()
+
+        fun clearCachedUrlState() {
+            knownTotalSizes.clear()
+            resolvedRedirectUrls.clear()
+        }
+
+        private fun getValidCachedRedirect(key: String): String? {
+            val entry = resolvedRedirectUrls[key] ?: return null
+            if (System.currentTimeMillis() > entry.expiresAtMs) {
+                resolvedRedirectUrls.remove(key)
+                return null
+            }
+            return entry.url
+        }
+
+        private fun putCachedRedirect(key: String, url: String) {
+            if (resolvedRedirectUrls.size > 120) {
+                val now = System.currentTimeMillis()
+                resolvedRedirectUrls.entries.removeIf { it.value.expiresAtMs < now }
+                if (resolvedRedirectUrls.size > 120) resolvedRedirectUrls.clear()
+            }
+            resolvedRedirectUrls[key] = CachedRedirect(url, System.currentTimeMillis() + REDIRECT_CACHE_TTL_MS)
+        }
     }
 
     private var activeDataSpec: DataSpec? = null
@@ -224,7 +250,7 @@ class LuminaStreamDataSource(
     }
 
     private fun probeTotalSize(spec: DataSpec) {
-        val targetUrl = resolvedRedirectUrls[spec.uri.toString()] ?: spec.uri.toString()
+        val targetUrl = getValidCachedRedirect(spec.uri.toString()) ?: spec.uri.toString()
         val req = Request.Builder()
             .url(targetUrl)
             .header("User-Agent", userAgentProvider())
@@ -250,7 +276,7 @@ class LuminaStreamDataSource(
 
         val rangeHeader = buildRangeHeader(spec, startOffset, known)
         val initialUrl = spec.uri.toString()
-        val cachedUrl = resolvedRedirectUrls[initialUrl] ?: normalizeInitialDriveUrl(initialUrl)
+        val cachedUrl = getValidCachedRedirect(initialUrl) ?: normalizeInitialDriveUrl(initialUrl)
         val response = executeWithDriveBypass(spec, initialUrl, cachedUrl, rangeHeader)
 
         if (response.code == 416) {
@@ -279,7 +305,7 @@ class LuminaStreamDataSource(
         val contentType = response.header("Content-Type").orEmpty()
         val finalNetUrl = response.request.url.toString()
         if (finalNetUrl != initialUrl && !contentType.contains("text/html", true)) {
-            resolvedRedirectUrls[initialUrl] = finalNetUrl
+            putCachedRedirect(initialUrl, finalNetUrl)
         }
 
         parseAndCacheTotal(initialUrl, contentRange)
@@ -433,7 +459,7 @@ class LuminaStreamDataSource(
                 val confirmUrl = extractDriveConfirmUrl(attemptUrl, html)
                 if (confirmUrl != null && attempt < MAX_BYPASS_RETRIES) {
                     attemptUrl = confirmUrl
-                    resolvedRedirectUrls[initialKeyUrl] = confirmUrl
+                    putCachedRedirect(initialKeyUrl, confirmUrl)
                     attempt++
                     continue
                 }

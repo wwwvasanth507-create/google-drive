@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.Coil
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.CatalogShow
+import com.lumina.stream.data.LuminaCacheManager
 import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
@@ -99,6 +101,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        LuminaNetwork.initSeparatedHttpCache(applicationContext)
+        LuminaCacheManager.trimOversizedTempFiles(applicationContext)
         Coil.setImageLoader(LuminaNetwork.getImageLoader(applicationContext))
         val repository = CatalogRepository(applicationContext)
         val userStore = UserPreferencesStore(applicationContext)
@@ -160,7 +164,14 @@ class MainActivity : ComponentActivity() {
             var liveHistoryStack by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
             var stackIndex by remember { mutableIntStateOf(-1) }
 
-            LaunchedEffect(playerController.activeItem, playerController.isPlaying) {
+            LaunchedEffect(playerController.activeItem, playerController.isPlaying, playerController.isBuffering) {
+                val keepAwake = playerController.activeItem != null &&
+                    (playerController.isPlaying || playerController.isBuffering)
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val canAutoPip = playerController.activeItem != null && playerController.isPlaying
                     runCatching { setPictureInPictureParams(buildPipParams(canAutoPip)) }
@@ -666,6 +677,14 @@ class MainActivity : ComponentActivity() {
                                     userStore.setDarkMode(enabled)
                                 },
                                 onSyncNow = { syncLiveCatalog(silent = false) },
+                                cacheSizeLabel = remember(selectedTab, liveBanner) {
+                                    LuminaCacheManager.getTotalCacheMbLabel(applicationContext)
+                                },
+                                onClearCache = {
+                                    playerController.closePlayer()
+                                    LuminaCacheManager.clearAllSeparatedCaches(applicationContext)
+                                    liveBanner = "Media, poster & player caches cleared"
+                                },
                                 onResetLearning = {
                                     userStore.clearLearningAndHistory()
                                     watchHistory = emptyMap()

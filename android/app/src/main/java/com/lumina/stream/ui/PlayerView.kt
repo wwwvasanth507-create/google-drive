@@ -127,17 +127,23 @@ fun LuminaVideoSurface(
     modifier: Modifier = Modifier
 ) {
     if (controller.isWebHdMode) {
+        val keepScreenOn = controller.isPlaying || controller.isBuffering
         Box(modifier = modifier.background(Color.Black)) {
             AndroidView(
                 factory = { ctx ->
                     NonInteractiveVideoHost(ctx).apply {
+                        this.keepScreenOn = keepScreenOn
                         controller.attachWebHdHost(this)
                     }
                 },
                 update = { container ->
+                    if (container.keepScreenOn != keepScreenOn) {
+                        container.keepScreenOn = keepScreenOn
+                    }
                     controller.attachWebHdHost(container)
                 },
                 onRelease = { container ->
+                    container.keepScreenOn = false
                     controller.detachWebHdHost(container)
                 },
                 modifier = Modifier.fillMaxSize()
@@ -152,9 +158,11 @@ fun LuminaVideoSurface(
         }
     } else {
         val exo = controller.getOrCreatePlayer()
+        val keepScreenOn = controller.isPlaying || controller.isBuffering
         AndroidView(
             factory = { ctx ->
                 NonInteractiveVideoHost(ctx).apply {
+                    this.keepScreenOn = keepScreenOn
                     val pv = (LayoutInflater.from(ctx)
                         .inflate(R.layout.lumina_player_surface, this, false) as PlayerView).apply {
                         player = exo
@@ -167,9 +175,15 @@ fun LuminaVideoSurface(
                 }
             },
             update = { host ->
+                if (host.keepScreenOn != keepScreenOn) {
+                    host.keepScreenOn = keepScreenOn
+                }
                 val pv = host.getChildAt(0) as? PlayerView ?: return@AndroidView
                 if (pv.player !== exo) pv.player = exo
                 controller.applyVisualEffects(pv)
+            },
+            onRelease = { host ->
+                host.keepScreenOn = false
             },
             modifier = modifier
         )

@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -17,6 +19,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import com.lumina.stream.data.LuminaCacheManager
 
 /**
  * Intercepts all touch events at the ViewGroup boundary so WebView never steals
@@ -29,10 +32,9 @@ class NonInteractiveVideoHost(context: Context) : FrameLayout(context) {
 
 /**
  * On-device Chromium SABR/MSE HD Engine for YouTube videos.
- * Locks the embedded player to top available 720p/1080p/1440p/4K tiers,
- * strips all YouTube UI/branding/share/more-videos overlays, keeps captions OFF
- * unless manually toggled, and seamlessly re-parents across Portrait,
- * Fullscreen, MiniPlayer, and System PiP.
+ * - Uses native hardware-composited rendering (no redundant FBO layer that stalls after ~60s).
+ * - Seamless ABR via non-disruptive setPlaybackQualityRange transitions (zero quality-switch lag).
+ * - Self-heals Chromium render-process crashes or frozen frames without needing app storage clears.
  */
 class LuminaWebYouTubeEngine(
     private val context: Context,
@@ -45,18 +47,24 @@ class LuminaWebYouTubeEngine(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
+    private var attachedHost: FrameLayout? = null
     private var activeVideoId: String? = null
     private var currentFilterCss: String = "none"
     private var currentZoomFill: Boolean = false
     private var currentSpeed: Float = 1f
     private var currentCaptions: Boolean = false
+    private var currentNetworkModeName: String = "AUTO"
     private var receivedVideoFrame: Boolean = false
     private var fallbackTriggered: Boolean = false
     private var endedReportedForLoad: Boolean = false
     private var styleConfirmedReady: Boolean = false
-    private var measuredKbpsHint: Int = 1_500
+    private var userPaused: Boolean = false
+    private var measuredKbpsHint: Int = 2_400
 
-    private val seekMaskTimeoutRunnable = Runnable { }
+    private var lastKnownPosMs: Long = 0L
+    private var lastProgressAdvanceAtMs: Long = 0L
+    private var pendingResumeSec: Double = 0.0
+    private var healAttemptsForLoad: Int = 0
 
     private inner class Bridge {
         @JavascriptInterface
@@ -75,18 +83,37 @@ class LuminaWebYouTubeEngine(
         ) {
             mainHandler.post {
                 if (activeVideoId == null) return@post
+                val nowMs = System.currentTimeMillis()
                 if (styleReady) styleConfirmedReady = true
+                if (posMs > lastKnownPosMs + 50L || (playing && posMs > 0L && kotlin.math.abs(posMs - lastKnownPosMs) > 250L)) {
+                    lastKnownPosMs = posMs
+                    lastProgressAdvanceAtMs = nowMs
+                } else if (lastProgressAdvanceAtMs == 0L) {
+                    lastProgressAdvanceAtMs = nowMs
+                }
+
                 if (!receivedVideoFrame && styleReady && (videoHeight > 0 || durMs > 0L) && (playing || posMs > 0L)) {
                     receivedVideoFrame = true
                     onFirstFrameReady()
+                } else if (receivedVideoFrame && playing && videoHeight == 0 && !userPaused && !ended &&
+                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 12_000L
+                ) {
+                    recoverFrozenPlayback()
+                    return@post
+                } else if (receivedVideoFrame && !userPaused && !ended && !buffering &&
+                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 16_000L
+                ) {
+                    recoverFrozenPlayback()
+                    return@post
                 }
+
                 val resolvedRes = when {
-                    videoHeight >= 2160 -> "2160p 4K"
-                    videoHeight >= 1440 -> "1440p QHD"
-                    videoHeight >= 1080 -> "1080p HD"
-                    videoHeight >= 720 -> "720p HD"
+                    videoHeight >= 2160 || videoWidth >= 3800 -> "2160p 4K"
+                    videoHeight >= 1440 || videoWidth >= 2500 -> "1440p QHD"
+                    videoHeight >= 1000 || videoWidth >= 1900 -> "1080p HD"
+                    videoHeight >= 700 || videoWidth >= 1260 -> "720p HD"
                     videoHeight > 0 -> "${videoHeight}p"
-                    qualityStr == "hd2160" -> "2160p 4K"
+                    qualityStr == "highres" || qualityStr == "hd2880" || qualityStr == "hd2160" -> "2160p 4K"
                     qualityStr == "hd1440" -> "1440p QHD"
                     qualityStr == "hd1080" -> "1080p HD"
                     qualityStr == "hd720" -> "720p HD"
@@ -119,13 +146,67 @@ class LuminaWebYouTubeEngine(
         }
     }
 
+    private fun recoverFrozenPlayback() {
+        val vid = activeVideoId ?: return
+        val resumeSec = (lastKnownPosMs / 1000.0).coerceAtLeast(0.0)
+        if (healAttemptsForLoad >= 2) {
+            if (!fallbackTriggered) {
+                fallbackTriggered = true
+                onFallbackRequested("Web player stalled")
+            }
+            return
+        }
+        healAttemptsForLoad++
+        lastProgressAdvanceAtMs = System.currentTimeMillis()
+        if (healAttemptsForLoad >= 2) {
+            // Rebuild WebView cleanly and clear only corrupt WebView temp state
+            recreateWebViewAndReload(vid, resumeSec)
+        } else {
+            loadVideo(
+                videoId = vid,
+                filterCss = currentFilterCss,
+                zoomFill = currentZoomFill,
+                speed = currentSpeed,
+                captionsEnabled = currentCaptions,
+                resumeMs = (resumeSec * 1000.0).toLong()
+            )
+        }
+    }
+
+    private fun recreateWebViewAndReload(vid: String, resumeSec: Double) {
+        val host = attachedHost
+        webView?.let { old ->
+            runCatching { old.stopLoading() }
+            runCatching { old.loadUrl("about:blank") }
+            runCatching { (old.parent as? ViewGroup)?.removeView(old) }
+            runCatching { old.destroy() }
+        }
+        webView = null
+        LuminaCacheManager.clearWebPlayerCacheOnly(context)
+        val fresh = ensureWebView()
+        if (host != null) {
+            attachToHost(host)
+        }
+        loadVideo(
+            videoId = vid,
+            filterCss = currentFilterCss,
+            zoomFill = currentZoomFill,
+            speed = currentSpeed,
+            captionsEnabled = currentCaptions,
+            resumeMs = (resumeSec * 1000.0).toLong()
+        )
+        fresh.onResume()
+        fresh.resumeTimers()
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun ensureWebView(): WebView {
         webView?.let { return it }
 
         return WebView(context.applicationContext).apply {
             setBackgroundColor(Color.BLACK)
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // Keep default LAYER_TYPE_NONE so Chromium GPU video compositor does not evict an offscreen FBO after ~60s
+            setLayerType(View.LAYER_TYPE_NONE, null)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -190,14 +271,32 @@ class LuminaWebYouTubeEngine(
                     error: WebResourceError?
                 ) {
                     super.onReceivedError(view, request, error)
-                    // Keep waiting gracefully on offline/DNS dips; NetworkCallback triggers auto-resume when signal returns
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    val vid = activeVideoId
+                    val resumeSec = (lastKnownPosMs / 1000.0).coerceAtLeast(0.0)
+                    mainHandler.post {
+                        if (vid != null) {
+                            recreateWebViewAndReload(vid, resumeSec)
+                        } else {
+                            destroy()
+                        }
+                    }
+                    return true
                 }
             }
         }.also { webView = it }
     }
 
     fun attachToHost(container: FrameLayout) {
+        attachedHost = container
         val wv = ensureWebView()
+        wv.onResume()
+        wv.resumeTimers()
         val oldParent = wv.parent as? ViewGroup
         if (oldParent === container) return
         oldParent?.removeView(wv)
@@ -209,12 +308,18 @@ class LuminaWebYouTubeEngine(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        if (activeVideoId != null && !userPaused) {
+            evalJs("window.__luminaResumeIfNeeded && window.__luminaResumeIfNeeded();")
+        }
     }
 
     fun detachHost(container: FrameLayout) {
         val wv = webView ?: return
         if (wv.parent === container) {
             container.removeView(wv)
+        }
+        if (attachedHost === container) {
+            attachedHost = null
         }
     }
 
@@ -223,8 +328,10 @@ class LuminaWebYouTubeEngine(
         filterCss: String,
         zoomFill: Boolean,
         speed: Float,
-        captionsEnabled: Boolean
+        captionsEnabled: Boolean,
+        resumeMs: Long = 0L
     ) {
+        val isNewVideo = activeVideoId != videoId
         activeVideoId = videoId
         currentFilterCss = filterCss
         currentZoomFill = zoomFill
@@ -234,37 +341,61 @@ class LuminaWebYouTubeEngine(
         styleConfirmedReady = false
         fallbackTriggered = false
         endedReportedForLoad = false
+        userPaused = false
+        lastKnownPosMs = resumeMs.coerceAtLeast(0L)
+        lastProgressAdvanceAtMs = System.currentTimeMillis()
+        pendingResumeSec = (resumeMs.coerceAtLeast(0L) / 1000.0)
+        if (isNewVideo) {
+            healAttemptsForLoad = 0
+        }
 
         val wv = ensureWebView()
         wv.onResume()
+        wv.resumeTimers()
+
         val initialVq = when {
-            measuredKbpsHint in 1..400 -> "small"
-            measuredKbpsHint in 401..1500 -> "medium"
+            currentNetworkModeName == "TURBO" -> "hd1080"
+            currentNetworkModeName == "DATA_SAVER" -> "medium"
+            measuredKbpsHint in 1..450 -> "small"
+            measuredKbpsHint in 451..1500 -> "medium"
             measuredKbpsHint in 1501..3500 -> "hd720"
             else -> "hd1080"
         }
+        val startParam = if (pendingResumeSec >= 2.0) "&start=${pendingResumeSec.toInt()}" else ""
         val url =
-            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=$initialVq"
+            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=$initialVq$startParam"
         val headers = mapOf("Referer" to "https://com.lumina.stream/")
         wv.loadUrl(url, headers)
     }
 
     fun reloadCurrent() {
         val vid = activeVideoId ?: return
-        loadVideo(vid, currentFilterCss, currentZoomFill, currentSpeed, currentCaptions)
+        loadVideo(
+            videoId = vid,
+            filterCss = currentFilterCss,
+            zoomFill = currentZoomFill,
+            speed = currentSpeed,
+            captionsEnabled = currentCaptions,
+            resumeMs = lastKnownPosMs
+        )
     }
 
     fun play() {
+        userPaused = false
         evalJs("window.__luminaPlay && window.__luminaPlay();")
     }
 
     fun pause() {
+        userPaused = true
         evalJs("window.__luminaPause && window.__luminaPause();")
     }
 
     fun seekToMs(ms: Long) {
         val sec = (ms.coerceAtLeast(0L) / 1000.0)
+        userPaused = false
         endedReportedForLoad = false
+        lastKnownPosMs = ms.coerceAtLeast(0L)
+        lastProgressAdvanceAtMs = System.currentTimeMillis()
         evalJs("window.__luminaSeek && window.__luminaSeek($sec);")
     }
 
@@ -290,10 +421,21 @@ class LuminaWebYouTubeEngine(
         evalJs("window.__luminaSetThroughput && window.__luminaSetThroughput($kbps);")
     }
 
+    fun setNetworkMode(mode: NetworkMode) {
+        currentNetworkModeName = mode.name
+        evalJs("window.__luminaSetNetworkMode && window.__luminaSetNetworkMode('${mode.name}');")
+    }
+
     fun stop() {
         activeVideoId = null
-        mainHandler.removeCallbacks(seekMaskTimeoutRunnable)
+        userPaused = true
+        lastProgressAdvanceAtMs = 0L
         webView?.let { wv ->
+            // Release WebView <video> MediaCodec decoder immediately before blanking
+            wv.evaluateJavascript(
+                "try{if(window.__luminaTickTimer){clearInterval(window.__luminaTickTimer);window.__luminaTickTimer=null;}window.__luminaLoopInstalled=false;var mp=document.getElementById('movie_player');if(mp&&mp.stopVideo)mp.stopVideo();var v=document.querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}}catch(e){}",
+                null
+            )
             wv.stopLoading()
             wv.loadUrl("about:blank")
         }
@@ -301,9 +443,10 @@ class LuminaWebYouTubeEngine(
 
     fun destroy() {
         stop()
+        attachedHost = null
         webView?.let { wv ->
-            (wv.parent as? ViewGroup)?.removeView(wv)
-            wv.destroy()
+            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+            runCatching { wv.destroy() }
         }
         webView = null
     }
@@ -335,8 +478,10 @@ class LuminaWebYouTubeEngine(
         val css = buildCssText(currentFilterCss, currentZoomFill, currentCaptions)
             .replace("'", "\\'")
         val initialQualityVal = when {
-            measuredKbpsHint in 1..400 -> 240
-            measuredKbpsHint in 401..1500 -> 360
+            currentNetworkModeName == "TURBO" -> 1080
+            currentNetworkModeName == "DATA_SAVER" -> 360
+            measuredKbpsHint in 1..450 -> 240
+            measuredKbpsHint in 451..1500 -> 360
             measuredKbpsHint in 1501..3500 -> 720
             else -> 1080
         }
@@ -370,8 +515,10 @@ class LuminaWebYouTubeEngine(
             (function() {
               try {
                 var now = Date.now();
-                var initQ = ($measuredKbpsHint > 0 && $measuredKbpsHint <= 400) ? 240
-                          : (($measuredKbpsHint <= 1500) ? 360 : (($measuredKbpsHint <= 3500) ? 720 : 1080));
+                var initQ = ('$currentNetworkModeName' === 'TURBO') ? 1080
+                          : (('$currentNetworkModeName' === 'DATA_SAVER') ? 360
+                          : (($measuredKbpsHint > 0 && $measuredKbpsHint <= 450) ? 240
+                          : (($measuredKbpsHint <= 1500) ? 360 : (($measuredKbpsHint <= 3500) ? 720 : 1080))));
                 var qPref = JSON.stringify({
                   data: JSON.stringify({ quality: initQ, previousQuality: 360 }),
                   expiration: now + 2592000000,
@@ -388,9 +535,16 @@ class LuminaWebYouTubeEngine(
               window.__luminaActiveZoom = activeZoom;
               window.__luminaActiveCaptions = activeCaptions;
               window.__luminaThroughputKbps = $measuredKbpsHint;
+              window.__luminaNetworkMode = '$currentNetworkModeName';
+              window.__luminaUserPaused = $userPaused;
 
               window.__luminaSetThroughput = function(kbps) {
                 window.__luminaThroughputKbps = Number(kbps) || 0;
+              };
+
+              window.__luminaSetNetworkMode = function(mode) {
+                window.__luminaNetworkMode = mode || 'AUTO';
+                window.__luminaForceRangeCheck = true;
               };
 
               function buildDynamicCss() {
@@ -437,6 +591,7 @@ class LuminaWebYouTubeEngine(
               };
 
               window.__luminaPlay = function() {
+                window.__luminaUserPaused = false;
                 ensureStyle();
                 var mp = document.getElementById('movie_player');
                 var v = document.querySelector('video');
@@ -447,6 +602,7 @@ class LuminaWebYouTubeEngine(
               };
 
               window.__luminaPause = function() {
+                window.__luminaUserPaused = true;
                 ensureStyle();
                 var mp = document.getElementById('movie_player');
                 var v = document.querySelector('video');
@@ -454,7 +610,18 @@ class LuminaWebYouTubeEngine(
                 if (v && !v.paused) v.pause();
               };
 
+              window.__luminaResumeIfNeeded = function() {
+                if (window.__luminaUserPaused) return;
+                var mp = document.getElementById('movie_player');
+                var v = document.querySelector('video');
+                if (v && v.paused && !v.ended) {
+                  if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+                  v.play().catch(function(){});
+                }
+              };
+
               window.__luminaSeek = function(sec) {
+                window.__luminaUserPaused = false;
                 ensureStyle();
                 var mp = document.getElementById('movie_player');
                 if (mp && typeof mp.seekTo === 'function') {
@@ -501,7 +668,10 @@ class LuminaWebYouTubeEngine(
               var captionsAppliedOnce = false;
               var stallTicks = 0;
               var smoothTicks = 0;
-              var currentTierIndex = 2; // Start safely at medium (360p/480p) so slow networks never choke at byte 0
+              var currentTierIndex = ($measuredKbpsHint > 3500 || '$currentNetworkModeName' === 'TURBO') ? 4
+                                   : (($measuredKbpsHint > 1500) ? 3
+                                   : (($measuredKbpsHint > 0 && $measuredKbpsHint <= 450) ? 0 : 2));
+              var lastAppliedRangeKey = '';
 
               function superviseAdaptiveQuality(mp, bufferedAheadSec, isBufferingNow, isPlayingNow) {
                 if (!mp || typeof mp.getAvailableQualityLevels !== 'function') return '';
@@ -519,17 +689,18 @@ class LuminaWebYouTubeEngine(
                 });
 
                 var kbps = Number(window.__luminaThroughputKbps) || 0;
-                // Compute max tier allowed by real measured TrafficStats KB/s:
-                // 0: 144p/240p (<= 450 kbps / 10-55 KB/s)
-                // 1: 240p/360p (451..1100 kbps / 55-135 KB/s)
-                // 2: 360p/480p (1101..2500 kbps / 135-310 KB/s)
-                // 3: 720p HD   (2501..5500 kbps / 310-680 KB/s)
-                // 4: 1080p/4K  (> 5500 kbps / > 680 KB/s)
+                var mode = window.__luminaNetworkMode || 'AUTO';
                 var netCapTier = 4;
-                if (kbps > 0 && kbps <= 450) netCapTier = 0;
-                else if (kbps <= 1100) netCapTier = 1;
-                else if (kbps <= 2500) netCapTier = 2;
-                else if (kbps <= 5500) netCapTier = 3;
+                if (mode === 'DATA_SAVER') {
+                  netCapTier = (kbps > 0 && kbps <= 450) ? 0 : 1;
+                } else if (mode === 'TURBO') {
+                  netCapTier = 4;
+                } else {
+                  if (kbps > 0 && kbps <= 450) netCapTier = 0;
+                  else if (kbps > 450 && kbps <= 1100) netCapTier = 1;
+                  else if (kbps > 1100 && kbps <= 2500) netCapTier = 2;
+                  else if (kbps > 2500 && kbps <= 5000) netCapTier = 3;
+                }
 
                 if (isBufferingNow) {
                   stallTicks++;
@@ -543,17 +714,22 @@ class LuminaWebYouTubeEngine(
                 if (netCapTier < desiredTier) {
                   desiredTier = netCapTier;
                 }
-                if (stallTicks >= 6 && desiredTier > 0) {
+                if (stallTicks >= 8 && desiredTier > 0) {
                   desiredTier = Math.max(0, desiredTier - 1);
                   stallTicks = 0;
                   smoothTicks = 0;
-                } else if (smoothTicks >= 20 && bufferedAheadSec >= 5 && desiredTier < netCapTier) {
+                } else if (smoothTicks >= 10 && bufferedAheadSec >= 2.5 && desiredTier < netCapTier) {
                   desiredTier = Math.min(netCapTier, desiredTier + 1);
                   smoothTicks = 0;
                 }
 
                 var nowTs = Date.now();
-                if (desiredTier !== currentTierIndex || nowTs - lastQualityPush > 4000) {
+                var tierChanged = desiredTier !== currentTierIndex;
+                var modeForced = Boolean(window.__luminaForceRangeCheck);
+                if (modeForced) window.__luminaForceRangeCheck = false;
+
+                // Seamless ABR: ONLY update playback quality range when tier or mode actually changes (never flush MSE every 4s!)
+                if ((tierChanged && (nowTs - lastQualityPush > 6000 || lastQualityPush === 0)) || modeForced) {
                   currentTierIndex = desiredTier;
                   lastQualityPush = nowTs;
                   var pickClosest = function(prefList, fallbackVal) {
@@ -580,11 +756,11 @@ class LuminaWebYouTubeEngine(
                     minQ = pickClosest(['hd720', 'large'], realLevels[0]);
                     maxQ = realLevels[0];
                   }
-                  if (typeof mp.setPlaybackQualityRange === 'function') {
+                  var rangeKey = minQ + '..' + maxQ;
+                  if (rangeKey !== lastAppliedRangeKey && typeof mp.setPlaybackQualityRange === 'function') {
+                    lastAppliedRangeKey = rangeKey;
+                    // Use setPlaybackQualityRange ONLY (zero MSE buffer flush -> zero black frame or lag!)
                     mp.setPlaybackQualityRange(minQ, maxQ);
-                  }
-                  if (typeof mp.setPlaybackQuality === 'function') {
-                    mp.setPlaybackQuality(maxQ);
                   }
                 }
                 var currQ = typeof mp.getPlaybackQuality === 'function' ? mp.getPlaybackQuality() : '';
@@ -630,12 +806,18 @@ class LuminaWebYouTubeEngine(
                       window.__luminaSetCaptions(window.__luminaActiveCaptions);
                       if (${currentSpeed} !== 1.0) window.__luminaSetSpeed(${currentSpeed});
                     }
-                    if (!hasStartedPlayback && autoKickCount < 40) {
-                      autoKickCount++;
-                      if (typeof mp.unMute === 'function') mp.unMute();
-                      if (typeof mp.setVolume === 'function') mp.setVolume(100);
-                      if (typeof mp.playVideo === 'function') mp.playVideo();
-                      if (v && v.paused) v.play().catch(function(){});
+                    if (!window.__luminaUserPaused && !adShowing) {
+                      if (!hasStartedPlayback && autoKickCount < 45) {
+                        autoKickCount++;
+                        if (typeof mp.unMute === 'function') mp.unMute();
+                        if (typeof mp.setVolume === 'function') mp.setVolume(100);
+                        if (typeof mp.playVideo === 'function') mp.playVideo();
+                        if (v && v.paused) v.play().catch(function(){});
+                      } else if (hasStartedPlayback && v && v.paused && !v.ended && v.readyState >= 2) {
+                        // Recover if WebView re-parenting or background timer momentarily paused playback
+                        if (typeof mp.playVideo === 'function') mp.playVideo();
+                        v.play().catch(function(){});
+                      }
                     }
                   }
 

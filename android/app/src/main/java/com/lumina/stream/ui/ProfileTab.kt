@@ -93,6 +93,8 @@ fun ProfileTab(
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    cacheSizeLabel: String = "",
+    onClearCache: () -> Unit = {},
     onResetLearning: () -> Unit
 ) {
     var showEditName by remember { mutableStateOf(false) }
@@ -533,6 +535,20 @@ fun ProfileTab(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = onClearCache,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (cacheSizeLabel.isNotBlank()) "Clear Media & Player Cache ($cacheSizeLabel)"
+                            else "Clear Media & Player Cache"
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     OutlinedButton(
                         onClick = onResetLearning,

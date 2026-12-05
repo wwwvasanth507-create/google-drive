@@ -34,11 +34,14 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lumina.stream.R
 import com.lumina.stream.data.CatalogRepository
+import com.lumina.stream.data.LuminaCacheManager
 import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.LuminaStreamDataSource
 import com.lumina.stream.data.MediaItem
@@ -107,6 +110,7 @@ class LuminaPlayerController(
         private set
 
     private var player: ExoPlayer? = null
+    private var trackSelector: DefaultTrackSelector? = null
     private var webEngine: LuminaWebYouTubeEngine? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentStreamKey: String? = null
@@ -173,33 +177,53 @@ class LuminaPlayerController(
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
 
-    private val streamDataSourceFactory = LuminaStreamDataSource.Factory(
-        client = LuminaNetwork.getClient(),
+    private val upstreamDataSourceFactory = LuminaStreamDataSource.Factory(
+        client = LuminaNetwork.getStreamClient(),
         userAgentProvider = { activeUserAgent },
         measuredKbpsProvider = { measuredThroughputKbps }
     )
 
-    private val mediaSourceFactory = DefaultMediaSourceFactory(streamDataSourceFactory, extractorsFactory)
+    private val cachedMediaDataSourceFactory = LuminaCacheManager.createSmartMediaDataSourceFactory(
+        context = context,
+        upstreamFactory = upstreamDataSourceFactory
+    )
+
+    private val mediaSourceFactory = DefaultMediaSourceFactory(cachedMediaDataSourceFactory, extractorsFactory)
 
     fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
 
-        // Fast first frame (500ms) + smooth rebuffer recovery (1.5s) + 3-minute adaptive buffer ahead
+        // Aggressive 4-minute network read-ahead buffer (96 MB allowance) with fast start/resume
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                30_000,  // minBufferMs
-                180_000, // maxBufferMs
-                500,     // bufferForPlaybackMs (fast startup without frame starvation)
-                1_500    // bufferForPlaybackAfterRebufferMs (smooth resume on 10-50 KB/s)
+                45_000,  // minBufferMs
+                240_000, // maxBufferMs
+                400,     // bufferForPlaybackMs
+                1_200    // bufferForPlaybackAfterRebufferMs
             )
-            .setBackBuffer(30_000, true)
+            .setTargetBufferBytes(96 * 1024 * 1024)
+            .setBackBuffer(45_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+
+        val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+            .setInitialBitrateEstimate(4_000_000L)
+            .build()
+
+        val selector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setAllowVideoNonSeamlessAdaptiveness(true)
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .build()
+        }.also { trackSelector = it }
 
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
 
         return ExoPlayer.Builder(context, renderersFactory)
+            .setBandwidthMeter(bandwidthMeter)
+            .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
@@ -237,6 +261,7 @@ class LuminaPlayerController(
 
                     override fun onTracksChanged(tracks: Tracks) {
                         hasCaptionTrack = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+                        applyNetworkTrackSelection(exo, networkMode, captionsEnabled)
                     }
 
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -250,6 +275,9 @@ class LuminaPlayerController(
                         val currentItem = activeItem
                         val httpCode = findHttpStatusCode(error)
                         val resumeAt = exo.currentPosition.coerceAtLeast(currentPositionMs).coerceAtLeast(0L)
+                        if (httpCode == 403 || httpCode == 410 || httpCode == 429) {
+                            LuminaStreamDataSource.clearCachedUrlState()
+                        }
 
                         if ((httpCode == 403 || httpCode == 410) &&
                             !streamRefreshAttempted &&
@@ -411,23 +439,31 @@ class LuminaPlayerController(
             }
 
         if (stream.preferWebHdEngine && !stream.youtubeId.isNullOrBlank()) {
+            // Release ExoPlayer immediately so hardware MediaCodec decoder slots are never exhausted across switches
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
             player?.apply {
                 pause()
                 stop()
                 clearMediaItems()
+                release()
             }
+            player = null
+            trackSelector = null
             isWebHdMode = true
             isBuffering = true
             isPlaying = false
             captionsEnabled = false
             currentStreamKey = "${item.slug}:webhd:${stream.youtubeId}"
+            getOrCreateWebEngine().setNetworkMode(networkMode)
             getOrCreateWebEngine().setThroughputKbps(measuredThroughputKbps)
             getOrCreateWebEngine().loadVideo(
                 videoId = stream.youtubeId,
                 filterCss = pictureModeCssFilter(pictureMode),
                 zoomFill = zoomFill,
                 speed = playbackSpeed,
-                captionsEnabled = false
+                captionsEnabled = false,
+                resumeMs = resumeMs
             )
             return
         }
@@ -689,7 +725,9 @@ class LuminaPlayerController(
     fun cycleNetworkMode() {
         val values = NetworkMode.entries
         networkMode = values[(values.indexOf(networkMode) + 1) % values.size]
-        refreshNetworkStatus()
+        webEngine?.setNetworkMode(networkMode)
+        val caps = connectivityManager?.getNetworkCapabilities(connectivityManager.activeNetwork)
+        updateBandwidthHint(caps)
         player?.let { applyNetworkTrackSelection(it, networkMode, captionsEnabled) }
     }
 
@@ -805,8 +843,8 @@ class LuminaPlayerController(
             }
         }
         return when {
-            kbps <= 0 -> 1_200_000 // Safe brisk 360p startup before live throughput is sampled
-            kbps <= 450 -> 550_000 // 10-55 KB/s: force lowest smooth ABR tier (240p/144p)
+            kbps <= 0 -> 2_800_000 // Pull fast HD by default when signal allows; drops cleanly if slow measured
+            kbps <= 450 -> 550_000 // 10-55 KB/s: lowest smooth ABR tier
             kbps <= 1100 -> 1_150_000 // 55-135 KB/s: 360p/480p
             kbps <= 2500 -> 2_800_000 // 135-310 KB/s: 720p
             else -> Int.MAX_VALUE // Fast network: unlock 1080p/4K
@@ -814,21 +852,63 @@ class LuminaPlayerController(
     }
 
     private fun applyNetworkTrackSelection(exo: ExoPlayer, mode: NetworkMode, captionsOn: Boolean) {
-        val targetCap = computeAdaptiveMaxBitrateBps(mode, measuredThroughputKbps)
-        lastAppliedMaxBitrateBps = targetCap
-        val builder = exo.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
-            .setSelectUndeterminedTextLanguage(false)
-            .setForceHighestSupportedBitrate(false)
-
-        if (targetCap < Int.MAX_VALUE) {
-            builder.setMaxVideoBitrate(targetCap)
-        } else {
-            builder.clearVideoSizeConstraints()
-            builder.setMaxVideoBitrate(Int.MAX_VALUE)
+        var videoFormatCount = 0
+        var minVideoBitrate = Int.MAX_VALUE
+        val tracks = exo.currentTracks
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_VIDEO) {
+                for (i in 0 until group.length) {
+                    videoFormatCount++
+                    val br = group.getTrackFormat(i).bitrate
+                    if (br > 0 && br < minVideoBitrate) {
+                        minVideoBitrate = br
+                    }
+                }
+            }
         }
-        exo.trackSelectionParameters = builder.build()
+
+        // Single-track progressive R2/Drive MP4/MKV streams have no lower variant to switch to:
+        // never apply a maxVideoBitrate cap that disables or stalls the single video track.
+        val desiredCap = if (videoFormatCount <= 1) {
+            Int.MAX_VALUE
+        } else {
+            val rawCap = computeAdaptiveMaxBitrateBps(mode, measuredThroughputKbps)
+            if (rawCap < Int.MAX_VALUE && minVideoBitrate < Int.MAX_VALUE) {
+                maxOf(rawCap, minVideoBitrate)
+            } else {
+                rawCap
+            }
+        }
+
+        lastAppliedMaxBitrateBps = desiredCap
+        val ts = trackSelector
+        if (ts != null) {
+            val nextParams = ts.buildUponParameters()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
+                .setSelectUndeterminedTextLanguage(false)
+                .setForceHighestSupportedBitrate(false)
+                .setAllowVideoNonSeamlessAdaptiveness(true)
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .clearVideoSizeConstraints()
+                .setMaxVideoBitrate(desiredCap)
+                .build()
+            if (nextParams != ts.parameters) {
+                ts.parameters = nextParams
+            }
+        } else {
+            val nextParams = exo.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !captionsOn)
+                .setSelectUndeterminedTextLanguage(false)
+                .setForceHighestSupportedBitrate(false)
+                .clearVideoSizeConstraints()
+                .setMaxVideoBitrate(desiredCap)
+                .build()
+            if (nextParams != exo.trackSelectionParameters) {
+                exo.trackSelectionParameters = nextParams
+            }
+        }
     }
 
     private fun applySoundBoost(sessionId: Int, level: Int) {
