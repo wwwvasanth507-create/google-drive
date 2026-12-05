@@ -63,7 +63,9 @@ class CatalogRepository(private val context: Context) {
                         fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
                         fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
                         qualityLabel = yt.primaryQualityLabel,
-                        isYouTube = true
+                        isYouTube = true,
+                        youtubeId = yt.videoId.ifBlank { YouTubeExtractor.extractVideoId(direct) },
+                        preferWebHdEngine = yt.preferWebHdEngine
                     )
                 }
                 val driveMatch = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(direct)
@@ -95,7 +97,9 @@ class CatalogRepository(private val context: Context) {
                     fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
                     fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
                     qualityLabel = yt.primaryQualityLabel,
-                    isYouTube = true
+                    isYouTube = true,
+                    youtubeId = yt.videoId.ifBlank { YouTubeExtractor.extractVideoId(entry.youtubeId) },
+                    preferWebHdEngine = yt.preferWebHdEngine
                 )
             }
 
@@ -150,6 +154,16 @@ class CatalogRepository(private val context: Context) {
     private fun parseCatalogDatabase(catalogRaw: String, vaultRaw: String): CatalogDatabase {
         val root = JSONObject(catalogRaw)
         val version = root.optString("version", "1.0")
+        val heroTitle = root.optString("heroTitle", "This Week Special").ifBlank { "This Week Special" }
+        val heroSlugsArr = root.optJSONArray("heroSlugs")
+        val heroSlugs = buildList {
+            if (heroSlugsArr != null) {
+                for (h in 0 until heroSlugsArr.length()) {
+                    val slug = heroSlugsArr.optString(h, "").trim()
+                    if (slug.isNotBlank()) add(slug)
+                }
+            }
+        }
         val itemsArr = root.optJSONArray("items")
         val items = mutableListOf<MediaItem>()
 
@@ -205,6 +219,8 @@ class CatalogRepository(private val context: Context) {
                         seriesTitle = obj.optString("seriesTitle", "").ifBlank { null },
                         season = if (obj.has("season")) obj.optInt("season") else null,
                         episode = if (obj.has("episode")) obj.optInt("episode") else null,
+                        featured = obj.optBoolean("featured", false),
+                        heroBadge = obj.optString("heroBadge", "").ifBlank { null },
                         tags = tags,
                         chapters = chapters
                     )
@@ -232,6 +248,8 @@ class CatalogRepository(private val context: Context) {
 
         return CatalogDatabase(
             version = version,
+            heroTitle = heroTitle,
+            heroSlugs = heroSlugs,
             items = items,
             vault = vault
         )

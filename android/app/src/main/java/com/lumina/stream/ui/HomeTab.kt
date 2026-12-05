@@ -77,6 +77,8 @@ import kotlin.random.Random
 @Composable
 fun HomeTab(
     shows: List<CatalogShow>,
+    heroTitle: String = "This Week Special",
+    heroSlugs: List<String> = emptyList(),
     recommendations: List<RecommendedItem>,
     likedSlugs: Set<String>,
     savedSlugs: Set<String>,
@@ -106,8 +108,23 @@ fun HomeTab(
         else shuffledShows.filter { it.category == selectedCategory }
     }
 
-    val heroList = remember(shuffledShows) {
-        shuffledShows.take(5)
+    val heroList = remember(shows, heroSlugs) {
+        if (heroSlugs.isNotEmpty()) {
+            val matched = mutableListOf<CatalogShow>()
+            heroSlugs.forEach { target ->
+                val found = shows.find { show ->
+                    show.id.equals(target, ignoreCase = true) ||
+                        show.episodes.any { it.slug.equals(target, ignoreCase = true) }
+                }
+                if (found != null && matched.none { it.id == found.id }) {
+                    matched.add(found)
+                }
+            }
+            if (matched.isNotEmpty()) matched else shows.take(3)
+        } else {
+            val featured = shows.filter { it.primaryItem.featured }
+            if (featured.isNotEmpty()) featured else shows.take(3)
+        }
     }
     val heroPagerState = rememberPagerState(pageCount = { heroList.size.coerceAtLeast(1) })
 
@@ -200,10 +217,38 @@ fun HomeTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 104.dp)
         ) {
-            // Auto-Scrolling Hero Carousel (ONLY Name above Watch + Clean Dot Indicators)
+            // Custom Live-Configurable Top Hero Carousel (e.g. "This Week Special" / "Top")
             if (heroList.isNotEmpty()) {
                 item {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(LuminaGradients.Sunset)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "★ $heroTitle",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        if (heroList.size > 1) {
+                            Text(
+                                text = "${heroPagerState.currentPage + 1} / ${heroList.size}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                     HorizontalPager(
                         state = heroPagerState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -407,8 +452,8 @@ fun HomeTab(
                                 show = show,
                                 isLiked = show.episodes.any { likedSlugs.contains(it.slug) },
                                 isSaved = show.episodes.any { savedSlugs.contains(it.slug) },
-                                badgeText = "▶ Resume",
-                                progressFraction = 0.45f,
+                                badgeText = "▶ Watched",
+                                progressFraction = 0f,
                                 accentBrush = LuminaGradients.Sunset,
                                 modifier = Modifier.width(150.dp),
                                 onPlay = { onPlayShow(show) },

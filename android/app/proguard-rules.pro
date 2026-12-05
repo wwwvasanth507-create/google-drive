@@ -16,5 +16,8 @@
 -keep class android.media.audiofx.LoudnessEnhancer { *; }
 -keep class org.json.** { *; }
 
-# Keep MainActivity entry point
+# Keep MainActivity entry point & WebView JS bridge callbacks
 -keep class com.lumina.stream.MainActivity { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

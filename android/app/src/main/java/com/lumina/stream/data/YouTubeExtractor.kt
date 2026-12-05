@@ -12,7 +12,9 @@ data class ExtractedYouTubeStreams(
     val fallbackVideoUrl: String? = null,
     val primaryQualityLabel: String = "HD",
     val fallbackQualityLabel: String = "HD",
-    val userAgent: String
+    val userAgent: String,
+    val videoId: String = "",
+    val preferWebHdEngine: Boolean = false
 )
 
 object YouTubeExtractor {
@@ -89,7 +91,7 @@ object YouTubeExtractor {
                 val res = queryInnerTubeClient(videoId, ua, clientJson)
                 val heightNum = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
                 if (heightNum >= 720) {
-                    return res
+                    return res.copy(videoId = videoId, preferWebHdEngine = false)
                 }
                 if (fallbackResult == null) {
                     fallbackResult = res
@@ -98,7 +100,28 @@ object YouTubeExtractor {
                 lastError = t
             }
         }
-        return fallbackResult ?: throw (lastError ?: IllegalStateException("Stream unavailable"))
+        // Raw InnerTube adaptive streams could only reach 360p (403/PoToken gate on >20MB tail):
+        // engage the Chromium SABR-HD Engine for true 1080p/1440p/4K playback, keeping muxed as fallback!
+        if (fallbackResult != null) {
+            return fallbackResult.copy(
+                videoId = videoId,
+                preferWebHdEngine = true,
+                muxedFallbackUrl = fallbackResult.muxedFallbackUrl ?: fallbackResult.videoUrl,
+                fallbackVideoUrl = fallbackResult.videoUrl,
+                primaryQualityLabel = "1080p HD"
+            )
+        }
+        return ExtractedYouTubeStreams(
+            videoUrl = "",
+            audioUrl = null,
+            muxedFallbackUrl = null,
+            fallbackVideoUrl = null,
+            primaryQualityLabel = "1080p HD",
+            fallbackQualityLabel = "360p",
+            userAgent = VR_UA,
+            videoId = videoId,
+            preferWebHdEngine = true
+        )
     }
 
     private data class AdaptiveCandidate(

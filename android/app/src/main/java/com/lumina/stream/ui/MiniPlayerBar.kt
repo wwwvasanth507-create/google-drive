@@ -1,6 +1,5 @@
 package com.lumina.stream.ui
 
-import android.view.LayoutInflater
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +22,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -41,9 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.ui.PlayerView
-import com.lumina.stream.R
 import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.launch
@@ -52,12 +50,15 @@ import kotlin.math.roundToInt
 @Composable
 fun MiniPlayerBar(
     controller: LuminaPlayerController,
+    hasPrevious: Boolean = false,
+    hasNext: Boolean = false,
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
     onExpand: () -> Unit,
     onEnterPip: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val item = controller.activeItem ?: return
-    val exo = controller.getOrCreatePlayer()
     val scope = rememberCoroutineScope()
     val dragX = remember { Animatable(0f) }
     val dragY = remember { Animatable(0f) }
@@ -112,19 +113,8 @@ fun MiniPlayerBar(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black)
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            (LayoutInflater.from(ctx)
-                                .inflate(R.layout.lumina_player_surface, null) as PlayerView).apply {
-                                player = exo
-                                useController = false
-                                controller.applyVisualEffects(this)
-                            }
-                        },
-                        update = { pv ->
-                            if (pv.player !== exo) pv.player = exo
-                            controller.applyVisualEffects(pv)
-                        },
+                    LuminaVideoSurface(
+                        controller = controller,
                         modifier = Modifier.matchParentSize()
                     )
                 }
@@ -141,37 +131,59 @@ fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (controller.isPlaying) "PiP • Tap or drag up" else "Paused • Tap to resume",
+                        text = if (controller.isPlaying) "${controller.activeQualityLabel} • Tap or drag up" else "Paused • Tap to resume",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1
                     )
                 }
 
-                IconButton(onClick = onEnterPip) {
-                    Icon(
-                        imageVector = Icons.Rounded.PictureInPictureAlt,
-                        contentDescription = "System PiP",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (hasPrevious) {
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
-                IconButton(onClick = { controller.togglePlayPause() }) {
+                IconButton(onClick = { controller.togglePlayPause() }, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
 
-                IconButton(onClick = onClose) {
+                if (hasNext) {
+                    IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Up Next",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                IconButton(onClick = onEnterPip, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                        contentDescription = "System PiP",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close Mini Player",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

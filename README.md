@@ -194,7 +194,27 @@ That's all users need — existing Android APKs and the live Cloudflare website 
 
 ---
 
-## 5. Manual JSON Reference (Optional)
+## 5. Customize Top Banner Live ("This Week Special" / "Top") — Zero Rebuild
+
+In `public/data/catalog.json`, set your custom top banner title and list **only** the show IDs or video slugs you want featured in the Top Carousel:
+
+```json
+{
+  "version": "2026.12.05.9",
+  "heroTitle": "This Week Special",
+  "heroSlugs": [
+    "solo-leveling",
+    "varisu-tamil",
+    "enna-vilai-azhage-4k-video-song-kadhalar-dhinam-songs-kunal-sona"
+  ]
+}
+```
+
+Or open `npm run studio` → use **Live Top Banner Manager** to change `"heroTitle"` (e.g., `"This Week Special"`, `"Top"`, `"Trending"`) and pick featured items with one click, then push `public/data/catalog.json`.
+
+---
+
+## 6. Manual JSON Reference (Optional)
 
 If you prefer editing JSON directly:
 
@@ -233,4 +253,4 @@ cd android
 
 ## Playback Notes
 - **Google Drive / R2**: Streams natively at full original quality (up to `1080p` / `HEVC`) on Android ExoPlayer and Chromium-based browsers. Make sure Drive files are shared as **Anyone with the link**.
-- **YouTube Links**: Direct keyless streaming plays the highest complete progressive stream allowed by YouTube without login/attestation (`360p` muxed MP4). For guaranteed full-length `1080p` / `4K` with zero YouTube branding, upload the video to Google Drive or Cloudflare R2.
+- **YouTube Links (Dual HD Engine)**: Android tries direct adaptive streams (`1080p`/`4K`) via ExoPlayer `MergingMediaSource` first; when YouTube gates adaptive segments via HTTP 403/PoToken, LUMINA automatically engages its **Chromium SABR-HD Engine** (`LuminaWebYouTubeEngine`) locking top available `720p` / `1080p` / `1440p` / `4K` tiers in both Normal & Fullscreen View while preserving Picture Modes, PiP, SeekBar, and Previous / Up-Next without replays.

@@ -529,6 +529,25 @@ const STUDIO_HTML = `<!doctype html>
     <p id="status" class="sub" style="margin-top:10px"></p>
   </div>
 
+  <div class="card">
+    <h3 style="margin-top:0">Live Top Banner Manager ("This Week Special" / "Top") — Zero App Rebuild</h3>
+    <p class="sub" style="margin-bottom:10px">Choose a custom title and tick ONLY the shows/videos you want in the top carousel. Push <code>public/data/catalog.json</code> to update installed Android apps live.</p>
+    <div class="row">
+      <div>
+        <label>Top Banner Title (e.g. This Week Special, Top, Trending)</label>
+        <input id="heroTitleInput" placeholder="This Week Special" />
+      </div>
+      <div>
+        <label>Selected Shows (Hold Ctrl/Cmd to select multiple in Top Carousel)</label>
+        <select id="heroSlugsSelect" multiple size="5" style="min-height:110px"></select>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="ok" onclick="saveHeroNow()">Save Top Banner Live Config</button>
+    </div>
+    <p id="heroStatus" class="sub" style="margin-top:8px"></p>
+  </div>
+
   <div id="resultWrap" class="hidden">
     <div class="card">
       <h3>Poster Thumbnail Preview</h3>
@@ -614,6 +633,42 @@ async function applyNow() {
 function copyBox(id) {
   navigator.clipboard.writeText(document.getElementById(id).textContent);
 }
+
+async function loadHeroConfig() {
+  try {
+    const res = await fetch('/api/hero');
+    if (!res.ok) return;
+    const data = await res.json();
+    document.getElementById('heroTitleInput').value = data.heroTitle || 'This Week Special';
+    const sel = document.getElementById('heroSlugsSelect');
+    sel.innerHTML = '';
+    const selectedSet = new Set(data.heroSlugs || []);
+    for (const s of data.shows || []) {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = s.title + ' (' + s.category + ')';
+      opt.selected = selectedSet.has(s.id);
+      sel.appendChild(opt);
+    }
+  } catch {}
+}
+
+async function saveHeroNow() {
+  const heroStatus = document.getElementById('heroStatus');
+  const heroTitle = document.getElementById('heroTitleInput').value.trim() || 'This Week Special';
+  const sel = document.getElementById('heroSlugsSelect');
+  const heroSlugs = Array.from(sel.selectedOptions).map((o) => o.value);
+  const res = await fetch('/api/hero', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ heroTitle, heroSlugs }),
+  });
+  const data = await res.json();
+  heroStatus.textContent = res.ok
+    ? 'Top Banner saved ("' + data.heroTitle + '", ' + data.heroSlugs.length + ' featured items, v' + data.version + ')! Push catalog.json to go live.'
+    : 'Error: ' + data.error;
+}
+loadHeroConfig();
 </script>
 </body>
 </html>`;
@@ -624,6 +679,53 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(STUDIO_HTML);
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/hero') {
+      const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+      const showsMap = new Map();
+      for (const item of catalog.items || []) {
+        const key = item.seriesId || item.slug;
+        if (!showsMap.has(key)) {
+          showsMap.set(key, {
+            id: key,
+            title: item.seriesTitle || item.title,
+            category: item.category,
+          });
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          heroTitle: catalog.heroTitle || 'This Week Special',
+          heroSlugs: catalog.heroSlugs || [],
+          shows: Array.from(showsMap.values()),
+        })
+      );
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/hero') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+      catalog.heroTitle = String(body.heroTitle || 'This Week Special').trim() || 'This Week Special';
+      catalog.heroSlugs = Array.isArray(body.heroSlugs)
+        ? body.heroSlugs.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+      catalog.version = bumpCatalogVersion(catalog.version);
+      fs.writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2) + '\n', 'utf8');
+      if (fs.existsSync(ANDROID_ASSETS_DIR)) {
+        fs.copyFileSync(CATALOG_PATH, path.join(ANDROID_ASSETS_DIR, 'catalog.json'));
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          heroTitle: catalog.heroTitle,
+          heroSlugs: catalog.heroSlugs,
+          version: catalog.version,
+        })
+      );
       return;
     }
     if (req.method === 'POST' && (u.pathname === '/api/extract' || u.pathname === '/api/apply')) {

@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import android.view.LayoutInflater
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -32,11 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.ui.PlayerView
 import coil.Coil
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.CatalogShow
@@ -48,9 +45,9 @@ import com.lumina.stream.data.UserPreferencesStore
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.player.LuminaPlayerController
-import com.lumina.stream.player.NetworkMode
 import com.lumina.stream.ui.HomeTab
 import com.lumina.stream.ui.LibraryTab
+import com.lumina.stream.ui.LuminaVideoSurface
 import com.lumina.stream.ui.MiniPlayerBar
 import com.lumina.stream.ui.ProfileTab
 import com.lumina.stream.ui.SearchTab
@@ -140,6 +137,9 @@ class MainActivity : ComponentActivity() {
 
             var activeQueueLabel by remember { mutableStateOf<String?>(null) }
             var activeQueueItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+            var sessionPlayedSlugs by remember { mutableStateOf<Set<String>>(emptySet()) }
+            var playbackStack by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+            var stackIndex by remember { mutableIntStateOf(-1) }
 
             LaunchedEffect(playerController.activeItem, playerController.isPlaying) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -180,8 +180,7 @@ class MainActivity : ComponentActivity() {
                     if (!silent) isBusy = true
                     repository.fetchLiveCatalog()
                         .onSuccess { liveDb ->
-                            val changed = liveDb.version != catalog.version ||
-                                liveDb.items.map { it.slug } != catalog.items.map { it.slug }
+                            val changed = liveDb != catalog
                             catalog = liveDb
                             lastSyncedLabel = SimpleDateFormat("hh:mm a", Locale.getDefault())
                                 .format(Date())
@@ -202,11 +201,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun openAndPlayEpisode(item: MediaItem, clearQueue: Boolean = true) {
-                if (clearQueue) {
-                    activeQueueLabel = null
-                    activeQueueItems = emptyList()
-                }
+            fun startPlaybackDirect(item: MediaItem) {
+                sessionPlayedSlugs = sessionPlayedSlugs + item.slug
                 scope.launch {
                     isBusy = true
                     watchHistory = userStore.recordWatchStart(item)
@@ -227,6 +223,41 @@ class MainActivity : ComponentActivity() {
                             liveBanner = "Could not start stream right now. Please retry."
                         }
                     isBusy = false
+                }
+            }
+
+            fun openAndPlayEpisode(item: MediaItem, clearQueue: Boolean = true) {
+                if (clearQueue) {
+                    activeQueueLabel = null
+                    activeQueueItems = emptyList()
+                }
+                playbackStack = listOf(item)
+                stackIndex = 0
+                startPlaybackDirect(item)
+            }
+
+            fun stepForwardTo(nextItem: MediaItem) {
+                val baseStack = if (stackIndex >= 0 && stackIndex < playbackStack.size) {
+                    playbackStack.take(stackIndex + 1)
+                } else {
+                    playbackStack
+                }
+                playbackStack = baseStack + nextItem
+                stackIndex = playbackStack.lastIndex
+                startPlaybackDirect(nextItem)
+            }
+
+            fun stepBackPrevious(playingItem: MediaItem) {
+                if (stackIndex > 0 && stackIndex - 1 < playbackStack.size) {
+                    stackIndex -= 1
+                    startPlaybackDirect(playbackStack[stackIndex])
+                    return
+                }
+                val seriesPrev = findAdjacentEpisode(catalog.items, playingItem, -1)
+                if (seriesPrev != null) {
+                    playbackStack = listOf(seriesPrev) + playbackStack
+                    stackIndex = 0
+                    startPlaybackDirect(seriesPrev)
                 }
             }
 
@@ -312,83 +343,125 @@ class MainActivity : ComponentActivity() {
 
             LuminaTheme(darkTheme = isDarkTheme) {
                 val playingItem = playerController.activeItem
+                val activeShow = remember(shows, playingItem?.slug) {
+                    playingItem?.let { p -> shows.find { s -> s.episodes.any { it.slug == p.slug } } }
+                }
+                val prevEp = remember(playingItem?.slug, stackIndex, playbackStack, catalog.items) {
+                    playingItem?.let { p ->
+                        if (stackIndex > 0 && stackIndex - 1 < playbackStack.size) {
+                            playbackStack[stackIndex - 1]
+                        } else {
+                            findAdjacentEpisode(catalog.items, p, -1)
+                        }
+                    }
+                }
+                val seriesNextEp = remember(playingItem?.slug, catalog.items, sessionPlayedSlugs) {
+                    playingItem?.let { p ->
+                        val seriesKey = p.seriesId ?: return@let null
+                        val eps = catalog.items
+                            .filter { it.seriesId == seriesKey }
+                            .sortedWith(compareBy<MediaItem> { it.season ?: 0 }.thenBy { it.episode ?: 0 })
+                        val idx = eps.indexOfFirst { it.slug == p.slug }
+                        if (idx >= 0) {
+                            eps.drop(idx + 1).firstOrNull { !sessionPlayedSlugs.contains(it.slug) }
+                        } else {
+                            null
+                        }
+                    }
+                }
+                val nextRecs = remember(
+                    shows,
+                    playingItem?.slug,
+                    likedSlugs,
+                    savedSlugs,
+                    watchHistory,
+                    catWeights,
+                    tagWeights,
+                    activeQueueItems,
+                    sessionPlayedSlugs
+                ) {
+                    val p = playingItem ?: return@remember emptyList()
+                    if (activeQueueItems.size > 1) {
+                        val currIdx = activeQueueItems.indexOfFirst { it.slug == p.slug }
+                        val ordered = if (currIdx >= 0) {
+                            activeQueueItems.drop(currIdx + 1)
+                        } else {
+                            activeQueueItems
+                        }
+                        ordered
+                            .filter { it.slug != p.slug && !sessionPlayedSlugs.contains(it.slug) }
+                            .take(10)
+                            .mapNotNull { qItem ->
+                                shows.find { s -> s.episodes.any { it.slug == qItem.slug } }?.let { qShow ->
+                                    RecommendedItem(show = qShow, score = 100.0, reason = activeQueueLabel ?: "Queue")
+                                }
+                            }
+                    } else {
+                        RecommendationEngine.recommendNextInCategory(
+                            shows = shows,
+                            activeItem = p,
+                            likedSlugs = likedSlugs,
+                            savedSlugs = savedSlugs,
+                            history = watchHistory,
+                            categoryWeights = catWeights,
+                            tagWeights = tagWeights,
+                            excludedSlugs = sessionPlayedSlugs,
+                            limit = 10
+                        )
+                    }
+                }
+                val autoNextItem = remember(
+                    playingItem?.slug,
+                    activeQueueItems,
+                    seriesNextEp,
+                    nextRecs,
+                    sessionPlayedSlugs
+                ) {
+                    val p = playingItem ?: return@remember null
+                    if (activeQueueItems.isNotEmpty()) {
+                        val currIdx = activeQueueItems.indexOfFirst { it.slug == p.slug }
+                        val candidates = if (currIdx >= 0) activeQueueItems.drop(currIdx + 1) else activeQueueItems
+                        candidates.firstOrNull { it.slug != p.slug && !sessionPlayedSlugs.contains(it.slug) }
+                    } else if (seriesNextEp != null) {
+                        seriesNextEp
+                    } else {
+                        nextRecs.firstOrNull()?.show?.let { recShow ->
+                            recShow.episodes.firstOrNull { !sessionPlayedSlugs.contains(it.slug) }
+                                ?: recShow.primaryItem
+                        }
+                    }
+                }
+
+                LaunchedEffect(
+                    playerController.isEnded,
+                    playerController.isExpanded,
+                    isInPipMode,
+                    autoPlayNext,
+                    autoNextItem?.slug
+                ) {
+                    if (
+                        playerController.isEnded &&
+                        (!playerController.isExpanded || isInPipMode) &&
+                        autoPlayNext &&
+                        autoNextItem != null
+                    ) {
+                        delay(2000L)
+                        stepForwardTo(autoNextItem)
+                    }
+                }
 
                 if (isInPipMode && playingItem != null) {
-                    val exo = playerController.getOrCreatePlayer()
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black)
                     ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                (LayoutInflater.from(ctx)
-                                    .inflate(R.layout.lumina_player_surface, null) as PlayerView).apply {
-                                    player = exo
-                                    useController = false
-                                    playerController.applyVisualEffects(this)
-                                }
-                            },
-                            update = { pv ->
-                                if (pv.player !== exo) pv.player = exo
-                                playerController.applyVisualEffects(pv)
-                            },
+                        LuminaVideoSurface(
+                            controller = playerController,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 } else if (playingItem != null && playerController.isExpanded) {
-                    val activeShow = shows.find { s -> s.episodes.any { it.slug == playingItem.slug } }
-                    val prevEp = findAdjacentEpisode(catalog.items, playingItem, -1)
-                    val seriesNextEp = findAdjacentEpisode(catalog.items, playingItem, 1)
-                    val nextRecs = remember(
-                        shows,
-                        playingItem.slug,
-                        likedSlugs,
-                        savedSlugs,
-                        watchHistory,
-                        catWeights,
-                        tagWeights,
-                        activeQueueItems
-                    ) {
-                        if (activeQueueItems.size > 1) {
-                            val currIdx = activeQueueItems.indexOfFirst { it.slug == playingItem.slug }
-                            val ordered = if (currIdx >= 0) {
-                                activeQueueItems.drop(currIdx + 1) + activeQueueItems.take(currIdx)
-                            } else {
-                                activeQueueItems
-                            }
-                            ordered.take(10).mapNotNull { qItem ->
-                                shows.find { s -> s.episodes.any { it.slug == qItem.slug } }?.let { qShow ->
-                                    RecommendedItem(show = qShow, score = 100.0, reason = activeQueueLabel ?: "Queue")
-                                }
-                            }
-                        } else {
-                            RecommendationEngine.recommendNextInCategory(
-                                shows = shows,
-                                activeItem = playingItem,
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                history = watchHistory,
-                                categoryWeights = catWeights,
-                                tagWeights = tagWeights,
-                                limit = 10
-                            )
-                        }
-                    }
-
-                    val autoNextItem = remember(playingItem.slug, activeQueueItems, seriesNextEp, nextRecs) {
-                        if (activeQueueItems.isNotEmpty()) {
-                            val idx = activeQueueItems.indexOfFirst { it.slug == playingItem.slug }
-                            if (idx >= 0 && activeQueueItems.size > 1) {
-                                activeQueueItems[(idx + 1) % activeQueueItems.size]
-                            } else {
-                                null
-                            }
-                        } else {
-                            seriesNextEp ?: nextRecs.firstOrNull()?.show?.primaryItem
-                        }
-                    }
-
                     StreamPlayerScreen(
                         item = playingItem,
                         seriesShow = activeShow,
@@ -405,21 +478,17 @@ class MainActivity : ComponentActivity() {
                             userStore.setAutoPlayNextEnabled(next)
                         },
                         onSelectEpisode = { ep ->
-                            openAndPlayEpisode(ep, clearQueue = activeQueueItems.isEmpty())
+                            stepForwardTo(ep)
+                        },
+                        onPreviousClick = { stepBackPrevious(playingItem) },
+                        onNextClick = {
+                            autoNextItem?.let { stepForwardTo(it) }
                         },
                         onPlayShow = { chosenShow ->
-                            if (activeQueueItems.isNotEmpty()) {
-                                val matchingEp = activeQueueItems.find { q ->
-                                    chosenShow.episodes.any { it.slug == q.slug }
-                                }
-                                if (matchingEp != null) {
-                                    openAndPlayEpisode(matchingEp, clearQueue = false)
-                                } else {
-                                    openShow(chosenShow)
-                                }
-                            } else {
-                                openShow(chosenShow)
-                            }
+                            val target = chosenShow.episodes.firstOrNull {
+                                !sessionPlayedSlugs.contains(it.slug)
+                            } ?: chosenShow.primaryItem
+                            stepForwardTo(target)
                         },
                         onToggleLike = { handleToggleLike(playingItem) },
                         onToggleSave = { handleToggleSave(playingItem) },
@@ -434,6 +503,8 @@ class MainActivity : ComponentActivity() {
                         when (selectedTab) {
                             0 -> HomeTab(
                                 shows = shows,
+                                heroTitle = catalog.heroTitle,
+                                heroSlugs = catalog.heroSlugs,
                                 recommendations = recommendations,
                                 likedSlugs = likedSlugs,
                                 savedSlugs = savedSlugs,
@@ -526,6 +597,14 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 MiniPlayerBar(
                                     controller = playerController,
+                                    hasPrevious = prevEp != null,
+                                    hasNext = autoNextItem != null,
+                                    onPrevious = {
+                                        playingItem?.let { stepBackPrevious(it) }
+                                    },
+                                    onNext = {
+                                        autoNextItem?.let { stepForwardTo(it) }
+                                    },
                                     onExpand = { playerController.expandFromMiniPlayer() },
                                     onEnterPip = { enterSystemPipIfPlaying() },
                                     onClose = {

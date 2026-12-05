@@ -17,6 +17,8 @@ import { CinemaPlayer } from './CinemaPlayer';
 
 interface MobileViewProps {
   shows: CatalogShow[];
+  heroTitle: string;
+  featuredShows: CatalogShow[];
   filteredShows: CatalogShow[];
   recommendedNext: UpNextRecommendation[];
   upNextTitle: string;
@@ -36,7 +38,7 @@ interface MobileViewProps {
   onCategoryChange: (cat: string) => void;
   onSearchChange: (q: string) => void;
   onToggleTheme: () => void;
-  onStartPlayback: (slug: string, startAt?: number) => void;
+  onStartPlayback: (slug: string, startAt?: number, mode?: 'root' | 'next' | 'prev') => void;
   onPlayShow: (show: CatalogShow) => void;
   onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
 }
@@ -53,6 +55,8 @@ function formatClock(seconds: number): string {
 
 export function MobileView({
   shows,
+  heroTitle,
+  featuredShows,
   filteredShows,
   recommendedNext,
   upNextTitle,
@@ -151,7 +155,9 @@ export function MobileView({
           requestedStartAt={requestedStartAt}
           isMobileLayout={true}
           onToggleAutoPlayNext={onToggleAutoPlayNext}
-          onSelectEpisode={(ep) => onStartPlayback(ep.slug, 0)}
+          onSelectEpisode={(ep) =>
+            onStartPlayback(ep.slug, 0, ep.slug === prevEpisode?.slug ? 'prev' : 'next')
+          }
           onProgressUpdate={onProgressUpdate}
         />
 
@@ -233,13 +239,41 @@ export function MobileView({
                 key={show.id}
                 type="button"
                 className="pc-upnext-item"
-                onClick={() => onPlayShow(show)}
+                onClick={() => onStartPlayback(show.primaryItem.slug, 0, 'next')}
               >
                 <img src={show.poster} alt={show.title} />
                 <div className="pc-upnext-meta">
                   <strong>{show.title}</strong>
                   <span>{reason} • {show.subtitle}</span>
                 </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Curated Custom Top Highlight Rail (e.g. This Week Special / Top) */}
+      {featuredShows.length > 0 && (
+        <section className="mob-section">
+          <div className="mob-section-head">
+            <h2>{heroTitle}</h2>
+            <span>{featuredShows.length}</span>
+          </div>
+          <div className="lm-poster-grid-mobile">
+            {featuredShows.map((show) => (
+              <button
+                key={`mob_hero_${show.id}`}
+                type="button"
+                className="lm-poster-card"
+                onClick={() => onPlayShow(show)}
+                aria-label={show.title}
+              >
+                <img src={show.poster} alt={show.title} loading="lazy" />
+                <div className="lm-poster-scrim" />
+                <span className="lm-poster-badge">{show.primaryItem.heroBadge || heroTitle}</span>
+                <span className="lm-poster-play">
+                  <Play size={20} fill="currentColor" />
+                </span>
               </button>
             ))}
           </div>

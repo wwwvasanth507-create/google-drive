@@ -17,6 +17,8 @@ import { CinemaPlayer } from './CinemaPlayer';
 
 interface DesktopViewProps {
   shows: CatalogShow[];
+  heroTitle: string;
+  featuredShows: CatalogShow[];
   filteredShows: CatalogShow[];
   recommendedNext: UpNextRecommendation[];
   upNextTitle: string;
@@ -36,7 +38,7 @@ interface DesktopViewProps {
   onCategoryChange: (cat: string) => void;
   onSearchChange: (q: string) => void;
   onToggleTheme: () => void;
-  onStartPlayback: (slug: string, startAt?: number) => void;
+  onStartPlayback: (slug: string, startAt?: number, mode?: 'root' | 'next' | 'prev') => void;
   onPlayShow: (show: CatalogShow) => void;
   onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
 }
@@ -53,6 +55,8 @@ function formatClock(seconds: number): string {
 
 export function DesktopView({
   shows,
+  heroTitle,
+  featuredShows,
   filteredShows,
   recommendedNext,
   upNextTitle,
@@ -165,7 +169,9 @@ export function DesktopView({
               requestedStartAt={requestedStartAt}
               isMobileLayout={false}
               onToggleAutoPlayNext={onToggleAutoPlayNext}
-              onSelectEpisode={(ep) => onStartPlayback(ep.slug, 0)}
+              onSelectEpisode={(ep) =>
+                onStartPlayback(ep.slug, 0, ep.slug === prevEpisode?.slug ? 'prev' : 'next')
+              }
               onProgressUpdate={onProgressUpdate}
             />
 
@@ -290,7 +296,7 @@ export function DesktopView({
                       key={show.id}
                       type="button"
                       className="pc-upnext-item"
-                      onClick={() => onPlayShow(show)}
+                      onClick={() => onStartPlayback(show.primaryItem.slug, 0, 'next')}
                     >
                       <img src={show.poster} alt={show.title} />
                       <div className="pc-upnext-meta">
@@ -308,6 +314,39 @@ export function DesktopView({
             </div>
           </aside>
         </section>
+
+        {/* Curated Custom Top Banner Rail (e.g. This Week Special / Top) */}
+        {featuredShows.length > 0 && (
+          <section className="pc-catalog-section" style={{ paddingBottom: 0 }}>
+            <div className="pc-section-title-row">
+              <h2>{heroTitle}</h2>
+              <span>{featuredShows.length}</span>
+            </div>
+            <div className="lm-poster-grid">
+              {featuredShows.map((show) => {
+                const isActive = show.episodes.some((e) => e.slug === activeItem.slug);
+                return (
+                  <button
+                    key={`hero_${show.id}`}
+                    type="button"
+                    className={`lm-poster-card ${isActive ? 'is-active' : ''}`}
+                    onClick={() => onPlayShow(show)}
+                    aria-label={show.title}
+                  >
+                    <img src={show.poster} alt={show.title} loading="lazy" />
+                    <div className="lm-poster-scrim" />
+                    <span className="lm-poster-badge">
+                      {show.primaryItem.heroBadge || heroTitle}
+                    </span>
+                    <span className="lm-poster-play">
+                      <Play size={22} fill="currentColor" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* JioHotstar-style Pure Poster Grid (NO text clutter below cards!) */}
         <section id="catalog-row" className="pc-catalog-section">

@@ -24,6 +24,8 @@ export interface MediaItem {
   seriesTitle?: string;
   season?: number;
   episode?: number;
+  featured?: boolean;
+  heroBadge?: string;
   tags: string[];
   chapters: MediaChapter[];
 }
@@ -45,6 +47,8 @@ export interface CatalogShow {
 export interface CatalogDatabase {
   version: string;
   streamBaseUrl?: string;
+  heroTitle?: string;
+  heroSlugs?: string[];
   items: MediaItem[];
 }
 

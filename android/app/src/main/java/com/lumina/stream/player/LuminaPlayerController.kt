@@ -8,6 +8,7 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.View
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,8 +92,11 @@ class LuminaPlayerController(
         private set
     var activeQualityLabel by mutableStateOf("HD")
         private set
+    var isWebHdMode by mutableStateOf(false)
+        private set
 
     private var player: ExoPlayer? = null
+    private var webEngine: LuminaWebYouTubeEngine? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentStreamKey: String? = null
     private var activeUserAgent: String = CatalogRepository.PLAYER_USER_AGENT
@@ -188,14 +192,67 @@ class LuminaPlayerController(
         return null
     }
 
+    fun attachWebHdHost(container: FrameLayout) {
+        getOrCreateWebEngine().attachToHost(container)
+    }
+
+    fun detachWebHdHost(container: FrameLayout) {
+        webEngine?.detachHost(container)
+    }
+
+    private fun getOrCreateWebEngine(): LuminaWebYouTubeEngine {
+        webEngine?.let { return it }
+        return LuminaWebYouTubeEngine(
+            context = context,
+            onProgress = { posMs, durMs, bufMs ->
+                currentPositionMs = posMs
+                if (durMs > 0L) durationMs = durMs
+                bufferedPositionMs = bufMs
+            },
+            onState = { playing, buffering, ended ->
+                isPlaying = playing
+                isBuffering = buffering
+                if (ended) isEnded = true
+                if (playing) errorMessage = null
+            },
+            onQualityChanged = { label ->
+                if (label.isNotBlank()) activeQualityLabel = label
+            },
+            onCaptionsDetected = { available ->
+                hasCaptionTrack = available
+            },
+            onFallbackRequested = { reason ->
+                val fallback = pendingFallbackStream
+                val currentItem = activeItem
+                if (fallback != null && currentItem != null) {
+                    pendingFallbackStream = null
+                    isWebHdMode = false
+                    startStream(currentItem, fallback, currentPositionMs)
+                } else {
+                    isBuffering = false
+                    errorMessage = "HD stream unavailable ($reason). Tap Retry."
+                }
+            }
+        ).also { webEngine = it }
+    }
+
+    private fun pictureModeCssFilter(mode: PictureMode): String = when (mode) {
+        PictureMode.NATURAL -> "none"
+        PictureMode.CRISP_HD -> "contrast(1.10) brightness(1.03) saturate(1.15)"
+        PictureMode.VIVID -> "contrast(1.16) brightness(1.04) saturate(1.30)"
+        PictureMode.HDR_BOOST -> "contrast(1.18) brightness(1.05) saturate(1.24)"
+        PictureMode.EYE_COMFORT -> "sepia(0.18) brightness(0.96) contrast(1.02)"
+    }
+
     fun startStream(item: MediaItem, stream: ResolvedStream, resumeMs: Long) {
         refreshNetworkStatus()
-        val streamKey = "${item.slug}:${stream.videoUrl}"
-        val sameSource = activeItem?.slug == item.slug && currentStreamKey == streamKey && player != null
         activeItem = item
         isExpanded = true
         isEnded = false
         errorMessage = null
+        currentPositionMs = 0L
+        durationMs = 0L
+        bufferedPositionMs = 0L
 
         activeUserAgent = stream.userAgent
         topQualityLocked = stream.isYouTube || stream.qualityLabel.isNotBlank()
@@ -212,10 +269,36 @@ class LuminaPlayerController(
                     videoUrl = it,
                     audioUrl = stream.fallbackAudioUrl,
                     userAgent = stream.userAgent,
-                    qualityLabel = stream.qualityLabel
+                    qualityLabel = "360p",
+                    isYouTube = stream.isYouTube
                 )
             }
 
+        if (stream.preferWebHdEngine && !stream.youtubeId.isNullOrBlank()) {
+            player?.apply {
+                pause()
+                stop()
+                clearMediaItems()
+            }
+            isWebHdMode = true
+            isBuffering = true
+            isPlaying = false
+            currentStreamKey = "${item.slug}:webhd:${stream.youtubeId}"
+            getOrCreateWebEngine().loadVideo(
+                videoId = stream.youtubeId,
+                filterCss = pictureModeCssFilter(pictureMode),
+                zoomFill = zoomFill,
+                speed = playbackSpeed,
+                captionsEnabled = captionsEnabled
+            )
+            return
+        }
+
+        isWebHdMode = false
+        webEngine?.stop()
+
+        val streamKey = "${item.slug}:${stream.videoUrl}"
+        val sameSource = currentStreamKey == streamKey && player != null
         val exo = getOrCreatePlayer()
 
         if (!sameSource) {
@@ -247,36 +330,56 @@ class LuminaPlayerController(
     }
 
     fun pollProgress() {
+        val slug = activeItem?.slug ?: return
+        if (isWebHdMode) {
+            if (isPlaying && currentPositionMs > 1500L) {
+                onProgressPersist(slug, currentPositionMs)
+            }
+            return
+        }
         val exo = player ?: return
         currentPositionMs = exo.currentPosition.coerceAtLeast(0L)
         durationMs = exo.duration.coerceAtLeast(0L)
         bufferedPositionMs = exo.bufferedPosition.coerceAtLeast(0L)
-        val slug = activeItem?.slug ?: return
         if (exo.isPlaying && currentPositionMs > 1500L) {
             onProgressPersist(slug, currentPositionMs)
         }
     }
 
     fun togglePlayPause() {
+        if (isWebHdMode) {
+            if (isPlaying) webEngine?.pause() else webEngine?.play()
+            return
+        }
         val exo = player ?: return
         if (exo.isPlaying) exo.pause() else exo.play()
     }
 
     fun seekTo(positionMs: Long) {
-        val exo = player ?: return
         isEnded = false
         val clamped = positionMs.coerceIn(0L, durationMs.coerceAtLeast(positionMs))
-        exo.seekTo(clamped)
         currentPositionMs = clamped
+        if (isWebHdMode) {
+            webEngine?.seekToMs(clamped)
+            return
+        }
+        val exo = player ?: return
+        exo.seekTo(clamped)
     }
 
     fun seekBy(deltaMs: Long) {
-        seekTo((player?.currentPosition ?: currentPositionMs) + deltaMs)
+        val base = if (isWebHdMode) currentPositionMs else (player?.currentPosition ?: currentPositionMs)
+        seekTo(base + deltaMs)
     }
 
     fun retry() {
-        val exo = player ?: return
         errorMessage = null
+        if (isWebHdMode) {
+            isBuffering = true
+            webEngine?.reloadCurrent()
+            return
+        }
+        val exo = player ?: return
         val saved = exo.currentPosition
         exo.prepare()
         if (saved > 0L) exo.seekTo(saved)
@@ -292,6 +395,15 @@ class LuminaPlayerController(
     }
 
     fun pauseOnLeaveApp() {
+        if (isWebHdMode) {
+            if (isPlaying) webEngine?.pause()
+            activeItem?.slug?.let { slug ->
+                if (currentPositionMs > 1500L) {
+                    onProgressPersist(slug, currentPositionMs)
+                }
+            }
+            return
+        }
         val exo = player ?: return
         if (exo.isPlaying) exo.pause()
         activeItem?.slug?.let { slug ->
@@ -303,14 +415,16 @@ class LuminaPlayerController(
 
     fun closePlayer() {
         activeItem?.slug?.let { slug ->
-            player?.currentPosition?.let { pos ->
-                if (pos > 1500L) onProgressPersist(slug, pos)
-            }
+            val pos = if (isWebHdMode) currentPositionMs else (player?.currentPosition ?: 0L)
+            if (pos > 1500L) onProgressPersist(slug, pos)
         }
+        webEngine?.stop()
+        isWebHdMode = false
         activeItem = null
         currentStreamKey = null
         isExpanded = false
         isPlaying = false
+        isEnded = false
         player?.stop()
         player?.clearMediaItems()
     }
@@ -318,6 +432,9 @@ class LuminaPlayerController(
     fun cyclePictureMode() {
         val values = PictureMode.entries
         pictureMode = values[(values.indexOf(pictureMode) + 1) % values.size]
+        if (isWebHdMode) {
+            webEngine?.applyVisual(pictureModeCssFilter(pictureMode), zoomFill)
+        }
     }
 
     fun cycleSoundBoost() {
@@ -328,16 +445,25 @@ class LuminaPlayerController(
     fun cycleSpeed() {
         val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
         playbackSpeed = speeds[(speeds.indexOf(playbackSpeed) + 1) % speeds.size]
+        if (isWebHdMode) {
+            webEngine?.setSpeed(playbackSpeed)
+        }
         player?.setPlaybackSpeed(playbackSpeed)
     }
 
     fun toggleCaptions() {
         captionsEnabled = !captionsEnabled
+        if (isWebHdMode) {
+            webEngine?.setCaptions(captionsEnabled)
+        }
         player?.let { applyNetworkTrackSelection(it, networkMode, captionsEnabled) }
     }
 
     fun toggleZoomFill() {
         zoomFill = !zoomFill
+        if (isWebHdMode) {
+            webEngine?.applyVisual(pictureModeCssFilter(pictureMode), zoomFill)
+        }
     }
 
     fun cycleNetworkMode() {
@@ -452,6 +578,8 @@ class LuminaPlayerController(
     }
 
     fun release() {
+        webEngine?.destroy()
+        webEngine = null
         loudnessEnhancer?.release()
         loudnessEnhancer = null
         player?.release()

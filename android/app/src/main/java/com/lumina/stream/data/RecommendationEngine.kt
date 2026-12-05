@@ -88,8 +88,9 @@ object RecommendationEngine {
     }
 
     /**
-     * Strictly recommends up to [limit] shows from the SAME category bucket
+     * Strictly recommends up to [limit] UNPLAYED shows from the SAME category bucket
      * based on the user's local learned watch history, tag similarity, likes, and saves.
+     * Any slug in [excludedSlugs] is strictly excluded so already-played videos never replay.
      */
     fun recommendNextInCategory(
         shows: List<CatalogShow>,
@@ -99,16 +100,22 @@ object RecommendationEngine {
         history: Map<String, WatchHistoryEntry>,
         categoryWeights: Map<String, Double>,
         tagWeights: Map<String, Double>,
+        excludedSlugs: Set<String> = emptySet(),
         limit: Int = 10
     ): List<RecommendedItem> {
         val targetBucket = categoryBucket(activeItem.category)
         val activeTagsLower = activeItem.tags.map { it.trim().lowercase() }.toSet()
+        val blocked = excludedSlugs + activeItem.slug
 
         return shows
             .asSequence()
             .filter { show ->
-                categoryBucket(show.category) == targetBucket &&
-                    show.episodes.none { it.slug == activeItem.slug }
+                if (categoryBucket(show.category) != targetBucket) return@filter false
+                if (show.isSeries) {
+                    show.episodes.any { !blocked.contains(it.slug) }
+                } else {
+                    !blocked.contains(show.primaryItem.slug)
+                }
             }
             .map { show ->
                 val rep = show.primaryItem
@@ -132,10 +139,14 @@ object RecommendationEngine {
 
                 val watchCount = show.episodes.sumOf { history[it.slug]?.watchCount ?: 0 }
                 val lastWatchedAt = show.episodes.maxOfOrNull { history[it.slug]?.lastWatchedAt ?: 0L } ?: 0L
-                score += watchCount * 1.1
+                if (watchCount == 0) {
+                    score += 5.0
+                } else {
+                    score -= watchCount * 2.5
+                }
                 if (lastWatchedAt > 0L) {
                     val ageMinutes = ((System.currentTimeMillis() - lastWatchedAt) / 60_000L).coerceAtLeast(0L)
-                    if (ageMinutes < 15L) score -= 1.2
+                    if (ageMinutes < 30L) score -= 4.0
                 }
 
                 val reason = when {

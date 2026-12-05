@@ -26,6 +26,8 @@ data class MediaItem(
     val seriesTitle: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
+    val featured: Boolean = false,
+    val heroBadge: String? = null,
     val tags: List<String>,
     val chapters: List<MediaChapter>
 )
@@ -59,11 +61,15 @@ data class ResolvedStream(
     val fallbackVideoUrl: String? = null,
     val fallbackAudioUrl: String? = null,
     val qualityLabel: String = "",
-    val isYouTube: Boolean = false
+    val isYouTube: Boolean = false,
+    val youtubeId: String? = null,
+    val preferWebHdEngine: Boolean = false
 )
 
 data class CatalogDatabase(
     val version: String,
+    val heroTitle: String = "This Week Special",
+    val heroSlugs: List<String> = emptyList(),
     val items: List<MediaItem>,
     val vault: Map<String, VaultSource>
 )

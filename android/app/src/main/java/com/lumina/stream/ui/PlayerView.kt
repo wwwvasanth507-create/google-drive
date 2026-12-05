@@ -3,6 +3,7 @@ package com.lumina.stream.ui
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.LayoutInflater
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -119,6 +120,46 @@ import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.delay
 
+@Composable
+fun LuminaVideoSurface(
+    controller: LuminaPlayerController,
+    modifier: Modifier = Modifier
+) {
+    if (controller.isWebHdMode) {
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    controller.attachWebHdHost(this)
+                }
+            },
+            update = { container ->
+                controller.attachWebHdHost(container)
+            },
+            onRelease = { container ->
+                controller.detachWebHdHost(container)
+            },
+            modifier = modifier
+        )
+    } else {
+        val exo = controller.getOrCreatePlayer()
+        AndroidView(
+            factory = { ctx ->
+                (LayoutInflater.from(ctx)
+                    .inflate(R.layout.lumina_player_surface, null) as PlayerView).apply {
+                    player = exo
+                    useController = false
+                    controller.applyVisualEffects(this)
+                }
+            },
+            update = { pv ->
+                if (pv.player !== exo) pv.player = exo
+                controller.applyVisualEffects(pv)
+            },
+            modifier = modifier
+        )
+    }
+}
+
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StreamPlayerScreen(
@@ -133,6 +174,8 @@ fun StreamPlayerScreen(
     savedSlugs: Set<String>,
     onToggleAutoPlayNext: () -> Unit,
     onSelectEpisode: (MediaItem) -> Unit,
+    onPreviousClick: (() -> Unit)? = null,
+    onNextClick: (() -> Unit)? = null,
     onPlayShow: (CatalogShow) -> Unit = {},
     onToggleLike: () -> Unit,
     onToggleSave: () -> Unit,
@@ -144,7 +187,6 @@ fun StreamPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    val exo = controller.getOrCreatePlayer()
     val isLiked = likedSlugs.contains(item.slug)
     val isSaved = savedSlugs.contains(item.slug)
 
@@ -168,7 +210,7 @@ fun StreamPlayerScreen(
                 delay(1000L)
             }
             countdownSeconds = null
-            onSelectEpisode(nextEpisode)
+            if (onNextClick != null) onNextClick() else onSelectEpisode(nextEpisode)
         } else {
             if (isFullscreen && controller.isEnded && recommendedNext.isNotEmpty()) {
                 showFullscreenUpNext = true
@@ -251,19 +293,8 @@ fun StreamPlayerScreen(
                     }
                 }
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    (LayoutInflater.from(ctx)
-                        .inflate(R.layout.lumina_player_surface, null) as PlayerView).apply {
-                        player = exo
-                        useController = false
-                        controller.applyVisualEffects(this)
-                    }
-                },
-                update = { pv ->
-                    if (pv.player !== exo) pv.player = exo
-                    controller.applyVisualEffects(pv)
-                },
+            LuminaVideoSurface(
+                controller = controller,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -324,7 +355,9 @@ fun StreamPlayerScreen(
                             text = "Play Now",
                             icon = Icons.Rounded.PlayArrow,
                             brush = LuminaGradients.Prism,
-                            onClick = { onSelectEpisode(nextEpisode) }
+                            onClick = {
+                                if (onNextClick != null) onNextClick() else onSelectEpisode(nextEpisode)
+                            }
                         )
                         OutlinedButton(
                             onClick = { countdownCancelled = true },
@@ -464,7 +497,10 @@ fun StreamPlayerScreen(
                     ) {
                         if (prevEpisode != null) {
                             IconButton(
-                                onClick = { onSelectEpisode(prevEpisode) },
+                                onClick = {
+                                    if (onPreviousClick != null) onPreviousClick()
+                                    else onSelectEpisode(prevEpisode)
+                                },
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
@@ -472,7 +508,7 @@ fun StreamPlayerScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.SkipPrevious,
-                                    contentDescription = "Previous Episode",
+                                    contentDescription = "Previous",
                                     tint = Color.White
                                 )
                             }
@@ -529,7 +565,10 @@ fun StreamPlayerScreen(
 
                         if (nextEpisode != null) {
                             IconButton(
-                                onClick = { onSelectEpisode(nextEpisode) },
+                                onClick = {
+                                    if (onNextClick != null) onNextClick()
+                                    else onSelectEpisode(nextEpisode)
+                                },
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
@@ -537,7 +576,7 @@ fun StreamPlayerScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.SkipNext,
-                                    contentDescription = "Next Episode",
+                                    contentDescription = "Up Next",
                                     tint = Color.White
                                 )
                             }
@@ -601,8 +640,13 @@ fun StreamPlayerScreen(
                                     }
                                 }
 
+                                val isHdPlus = controller.activeQualityLabel.contains("1080") ||
+                                    controller.activeQualityLabel.contains("1440") ||
+                                    controller.activeQualityLabel.contains("2160") ||
+                                    controller.activeQualityLabel.contains("720") ||
+                                    controller.activeQualityLabel.contains("4K")
                                 Surface(
-                                    color = Color(0x442563EB),
+                                    color = if (isHdPlus) Color(0xBB16A34A) else Color(0x442563EB),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier.padding(end = 6.dp)
                                 ) {
@@ -610,6 +654,7 @@ fun StreamPlayerScreen(
                                         text = controller.activeQualityLabel,
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                     )
                                 }
@@ -886,6 +931,97 @@ fun StreamPlayerScreen(
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(18.dp))
         )
+
+        // Previous & Up Next Transport Controls (No-Replay Queue Navigation)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = prevEpisode != null) {
+                        prevEpisode?.let {
+                            if (onPreviousClick != null) onPreviousClick() else onSelectEpisode(it)
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous",
+                        tint = if (prevEpisode != null) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "PREVIOUS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = prevEpisode?.title ?: "Start of session",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = nextEpisode != null) {
+                        nextEpisode?.let {
+                            if (onNextClick != null) onNextClick() else onSelectEpisode(it)
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "UP NEXT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = nextEpisode?.title ?: "All unplayed done",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Up Next",
+                        tint = if (nextEpisode != null) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
 
         // Enhancement Strip: Auto-Next, Picture HD, Captions, Audio Boost, Network, Speed
         LazyRow(

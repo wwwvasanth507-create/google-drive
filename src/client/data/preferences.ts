@@ -106,18 +106,23 @@ export function getRecommendedUpNext(
   shows: CatalogShow[],
   activeItem: MediaItem,
   taste: TasteProfile,
-  limit = 10
+  limit = 10,
+  excludedSlugs: Set<string> = new Set()
 ): UpNextRecommendation[] {
   const targetBucket = categoryBucket(activeItem.category);
   const activeTagsLower = new Set((activeItem.tags || []).map((t) => t.trim().toLowerCase()));
   const now = Date.now();
+  const blocked = new Set(excludedSlugs);
+  blocked.add(activeItem.slug);
 
   return shows
-    .filter(
-      (show) =>
-        categoryBucket(show.category) === targetBucket &&
-        !show.episodes.some((ep) => ep.slug === activeItem.slug)
-    )
+    .filter((show) => {
+      if (categoryBucket(show.category) !== targetBucket) return false;
+      if (show.isSeries) {
+        return show.episodes.some((ep) => !blocked.has(ep.slug));
+      }
+      return !blocked.has(show.primaryItem.slug);
+    })
     .map((show) => {
       const rep = show.primaryItem;
       let score = (taste.categoryWeights[show.category] || 0) * 0.5;
@@ -137,14 +142,14 @@ export function getRecommendedUpNext(
         (acc, ep) => acc + (taste.watchCounts[ep.slug] || 0),
         0
       );
-      score += totalWatches * 1.1;
+      score += totalWatches === 0 ? 5.0 : -totalWatches * 2.5;
 
       const lastPlayed = show.episodes.reduce(
         (acc, ep) => Math.max(acc, taste.lastWatchedAt[ep.slug] || 0),
         0
       );
-      if (lastPlayed > 0 && now - lastPlayed < 15 * 60 * 1000) {
-        score -= 1.2;
+      if (lastPlayed > 0 && now - lastPlayed < 30 * 60 * 1000) {
+        score -= 4.0;
       }
 
       const reason =

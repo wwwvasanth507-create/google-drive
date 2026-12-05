@@ -54,10 +54,15 @@ function shuffleWithSeed<T>(list: T[], seed: number): T[] {
 
 export function App() {
   const [items, setItems] = useState<MediaItem[]>([INITIAL_FALLBACK_ITEM]);
+  const [heroTitle, setHeroTitle] = useState<string>('This Week Special');
+  const [heroSlugs, setHeroSlugs] = useState<string[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('watch') || 'varisu-tamil';
   });
+  const [playedSlugs, setPlayedSlugs] = useState<string[]>([]);
+  const [playbackStack, setPlaybackStack] = useState<string[]>([]);
+  const [stackIndex, setStackIndex] = useState<number>(-1);
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
@@ -94,6 +99,8 @@ export function App() {
       .then((db: CatalogDatabase | null) => {
         if (!cancelled && db && Array.isArray(db.items) && db.items.length > 0) {
           setItems(db.items);
+          setHeroTitle(db.heroTitle || 'This Week Special');
+          setHeroSlugs(Array.isArray(db.heroSlugs) ? db.heroSlugs : []);
           setActiveSlug((curr) => {
             if (new URLSearchParams(window.location.search).has('watch')) {
               return db.items.some((item) => item.slug === curr) ? curr : db.items[0].slug;
@@ -144,46 +151,98 @@ export function App() {
     [shows, activeItem]
   );
 
-  const prevEpisode = useMemo(
-    () => findAdjacentEpisode(items, activeItem, -1),
-    [items, activeItem]
-  );
+  const playedSet = useMemo(() => new Set(playedSlugs), [playedSlugs]);
 
-  const nextEpisode = useMemo(
-    () => findAdjacentEpisode(items, activeItem, 1),
-    [items, activeItem]
-  );
+  const featuredShows = useMemo(() => {
+    if (heroSlugs.length > 0) {
+      const result: CatalogShow[] = [];
+      for (const idOrSlug of heroSlugs) {
+        const match = shows.find(
+          (s) => s.id === idOrSlug || s.episodes.some((e) => e.slug === idOrSlug)
+        );
+        if (match && !result.some((r) => r.id === match.id)) {
+          result.push(match);
+        }
+      }
+      if (result.length > 0) return result;
+    }
+    const marked = shows.filter((s) => s.primaryItem.featured);
+    return marked.length > 0 ? marked : shows.slice(0, 3);
+  }, [shows, heroSlugs]);
+
+  const prevEpisode = useMemo(() => {
+    if (stackIndex > 0) {
+      const prevSlug = playbackStack[stackIndex - 1];
+      const found = items.find((i) => i.slug === prevSlug);
+      if (found) return found;
+    }
+    return findAdjacentEpisode(items, activeItem, -1);
+  }, [items, activeItem, playbackStack, stackIndex]);
+
+  const nextEpisode = useMemo(() => {
+    if (activeShow?.isSeries) {
+      const eps = items
+        .filter((i) => i.seriesId === activeItem.seriesId)
+        .sort((a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0));
+      const idx = eps.findIndex((e) => e.slug === activeItem.slug);
+      if (idx >= 0) {
+        const unplayedEp = eps.slice(idx + 1).find((e) => !playedSet.has(e.slug));
+        if (unplayedEp) return unplayedEp;
+      }
+    }
+    return null;
+  }, [items, activeItem, activeShow, playedSet]);
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
   const handleStartPlayback = useCallback(
-    (slug: string, startAt = 0) => {
+    (slug: string, startAt = 0, mode: 'root' | 'next' | 'prev' = 'root') => {
       const target = items.find((i) => i.slug === slug);
       if (target) {
         setTaste(recordPlaySignal(target));
+      }
+      setPlayedSlugs((prev) => (prev.includes(slug) ? prev : [...prev, slug]));
+      if (mode === 'prev') {
+        if (stackIndex > 0 && playbackStack[stackIndex - 1] === slug) {
+          setStackIndex((i) => i - 1);
+        } else {
+          setPlaybackStack((prev) => [slug, ...prev]);
+          setStackIndex(0);
+        }
+      } else if (mode === 'next') {
+        setPlaybackStack((prev) => {
+          const nextStack = [...prev.slice(0, Math.max(0, stackIndex + 1)), slug];
+          setStackIndex(nextStack.length - 1);
+          return nextStack;
+        });
+      } else {
+        setPlaybackStack([slug]);
+        setStackIndex(0);
       }
       setActiveSlug(slug);
       setRequestedStartAt(startAt);
       setPlayRequestNonce((n) => n + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [items]
+    [items, playbackStack, stackIndex]
   );
 
   const recommendedNext = useMemo<UpNextRecommendation[]>(
-    () => getRecommendedUpNext(shows, activeItem, taste, 10),
-    [shows, activeItem, taste]
+    () => getRecommendedUpNext(shows, activeItem, taste, 10, playedSet),
+    [shows, activeItem, taste, playedSet]
   );
   const upNextTitle = useMemo(
     () => nextHeadingForCategory(activeItem.category),
     [activeItem.category]
   );
-  const effectiveNextItem = useMemo(
-    () => nextEpisode || recommendedNext[0]?.show.primaryItem || null,
-    [nextEpisode, recommendedNext]
-  );
+  const effectiveNextItem = useMemo(() => {
+    if (nextEpisode) return nextEpisode;
+    const firstShow = recommendedNext[0]?.show;
+    if (!firstShow) return null;
+    return firstShow.episodes.find((ep) => !playedSet.has(ep.slug)) || firstShow.primaryItem;
+  }, [nextEpisode, recommendedNext, playedSet]);
 
   const handlePlayShow = useCallback(
     (show: CatalogShow) => {
@@ -211,6 +270,8 @@ export function App() {
 
   const sharedProps = {
     shows,
+    heroTitle,
+    featuredShows,
     filteredShows,
     recommendedNext,
     upNextTitle,
