@@ -548,6 +548,44 @@ const STUDIO_HTML = `<!doctype html>
     <p id="heroStatus" class="sub" style="margin-top:8px"></p>
   </div>
 
+  <div class="card">
+    <h3 style="margin-top:0">Manage Existing Media: Update Thumbnail by Name & Remove Songs / Videos</h3>
+    <p class="sub" style="margin-bottom:10px">Type a song, movie, or anime name to update its R2/Drive thumbnail URL OR delete it cleanly from both <code>catalog.json</code> and <code>vault.json</code>.</p>
+
+    <div class="row">
+      <div>
+        <label>Filter by Name / Category</label>
+        <input id="mgrSearch" placeholder="Type name (e.g. Carol, Varisu, Kannamma, Solo Leveling)..." oninput="renderManagerList()" />
+      </div>
+      <div>
+        <label>Select Song / Video / Series</label>
+        <select id="mgrSelect" onchange="onMgrSelectChange()"></select>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; margin-top:12px;">
+      <img id="mgrCurrentThumb" class="thumb hidden" style="max-width:190px; margin-top:0;" alt="Current thumbnail" />
+      <div style="flex:1; min-width:240px;">
+        <div id="mgrItemMeta" class="where" style="margin-bottom:8px;">Select an item above.</div>
+        <label style="margin-top:0;">New Thumbnail / Poster URL (Cloudflare R2 / Google Drive / Direct URL)</label>
+        <input id="mgrNewThumb" placeholder="https://pub-....r2.dev/posters/name.jpg or https://drive.google.com/..." />
+        <label style="display:flex; align-items:center; gap:8px; font-weight:500; margin-top:8px;">
+          <input id="mgrApplySeries" type="checkbox" checked style="width:auto;" />
+          <span>If part of a Series (e.g. Solo Leveling), update thumbnail for all episodes in that series</span>
+        </label>
+        <div class="btns" style="margin-top:10px;">
+          <button class="ok" onclick="updateThumbByName()">Save Thumbnail for Selected</button>
+          <button class="sec hidden" id="mgrYtThumbBtn" onclick="fetchYtThumbForSelected()">Auto-Fetch YouTube HD Thumbnail</button>
+          <button style="background:#dc2626;" onclick="removeSelectedMedia()">Delete Selected from Catalog & Vault</button>
+        </div>
+      </div>
+    </div>
+    <p id="mgrStatus" class="sub" style="margin-top:10px"></p>
+
+    <label style="margin-top:14px;">Quick Catalog List (Click Delete to Remove Any Song / Video / Episode)</label>
+    <div id="mgrQuickList" style="max-height:260px; overflow:auto; border:1px solid #243154; border-radius:12px; padding:8px; background:#0b1020;"></div>
+  </div>
+
   <div id="resultWrap" class="hidden">
     <div class="card">
       <h3>Poster Thumbnail Preview</h3>
@@ -575,8 +613,8 @@ const STUDIO_HTML = `<!doctype html>
 
     <div class="card">
       <h3>Step 3: Push Live (No App Rebuild Needed!)</h3>
-      <pre id="gitBox">git add public/data/catalog.json public/posters src/worker/vault.json android/app/src/main/assets
-git commit -m "Add new cinema media"
+      <pre id="gitBox">git add public/data/catalog.json src/worker/vault.json android/app/src/main/assets
+git commit -m "Update cinema catalog"
 git push origin main</pre>
     </div>
   </div>
@@ -628,6 +666,10 @@ async function applyNow() {
   status.textContent = res.ok
     ? 'Saved to repo files (version ' + data.version + ', total items ' + data.totalItems + ')! Now run git push origin main.'
     : 'Error: ' + data.error;
+  if (res.ok) {
+    loadHeroConfig();
+    loadCatalogManager();
+  }
 }
 
 function copyBox(id) {
@@ -668,7 +710,184 @@ async function saveHeroNow() {
     ? 'Top Banner saved ("' + data.heroTitle + '", ' + data.heroSlugs.length + ' featured items, v' + data.version + ')! Push catalog.json to go live.'
     : 'Error: ' + data.error;
 }
+
+let catalogMgrItems = [];
+
+async function loadCatalogManager() {
+  try {
+    const res = await fetch('/api/catalog-items');
+    if (!res.ok) return;
+    const data = await res.json();
+    catalogMgrItems = data.items || [];
+    renderManagerList();
+  } catch {}
+}
+
+function getFilteredMgrItems() {
+  const q = (document.getElementById('mgrSearch').value || '').trim().toLowerCase();
+  if (!q) return catalogMgrItems;
+  return catalogMgrItems.filter((it) =>
+    (it.title || '').toLowerCase().includes(q) ||
+    (it.seriesTitle || '').toLowerCase().includes(q) ||
+    (it.category || '').toLowerCase().includes(q) ||
+    (it.slug || '').toLowerCase().includes(q)
+  );
+}
+
+function renderManagerList() {
+  const filtered = getFilteredMgrItems();
+  const sel = document.getElementById('mgrSelect');
+  const prevVal = sel.value;
+  sel.innerHTML = '';
+  for (const it of filtered) {
+    const opt = document.createElement('option');
+    opt.value = it.slug;
+    opt.textContent = it.title + ' [' + it.category + ']';
+    sel.appendChild(opt);
+  }
+  if (filtered.some((x) => x.slug === prevVal)) {
+    sel.value = prevVal;
+  }
+  onMgrSelectChange();
+
+  const quick = document.getElementById('mgrQuickList');
+  quick.innerHTML = '';
+  if (filtered.length === 0) {
+    quick.innerHTML = '<div style="padding:10px;color:#94a3b8;font-size:13px;">No matching items found.</div>';
+    return;
+  }
+  for (const it of filtered) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:6px 8px;border-bottom:1px solid #1e293b;';
+    const img = document.createElement('img');
+    img.src = it.poster || '';
+    img.style.cssText = 'width:64px;height:36px;object-fit:cover;border-radius:6px;background:#000;flex-shrink:0;';
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0;';
+    const t = document.createElement('div');
+    t.textContent = it.title;
+    t.style.cssText = 'font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    const sub = document.createElement('div');
+    sub.textContent = it.category + ' • ' + it.slug;
+    sub.style.cssText = 'font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    info.appendChild(t);
+    info.appendChild(sub);
+
+    const pickBtn = document.createElement('button');
+    pickBtn.textContent = 'Edit Thumb';
+    pickBtn.className = 'sec';
+    pickBtn.style.cssText = 'padding:6px 10px;font-size:12px;';
+    pickBtn.onclick = () => {
+      document.getElementById('mgrSelect').value = it.slug;
+      onMgrSelectChange();
+    };
+
+    const delBtn = document.createElement('button');
+    delBtn.textContent = 'Remove';
+    delBtn.style.cssText = 'background:#dc2626;padding:6px 10px;font-size:12px;';
+    delBtn.onclick = () => removeItemsBySlugs([it.slug], it.title);
+
+    row.appendChild(img);
+    row.appendChild(info);
+    row.appendChild(pickBtn);
+    row.appendChild(delBtn);
+    quick.appendChild(row);
+  }
+}
+
+function onMgrSelectChange() {
+  const slug = document.getElementById('mgrSelect').value;
+  const item = catalogMgrItems.find((x) => x.slug === slug);
+  const img = document.getElementById('mgrCurrentThumb');
+  const meta = document.getElementById('mgrItemMeta');
+  const ytBtn = document.getElementById('mgrYtThumbBtn');
+  if (!item) {
+    img.classList.add('hidden');
+    meta.textContent = 'No item selected.';
+    ytBtn.classList.add('hidden');
+    return;
+  }
+  if (item.poster) {
+    img.src = item.poster;
+    img.classList.remove('hidden');
+  } else {
+    img.classList.add('hidden');
+  }
+  meta.textContent = item.title + ' (' + item.category + ', slug: ' + item.slug + (item.seriesId ? ', series: ' + item.seriesId : '') + ')';
+  document.getElementById('mgrNewThumb').value = item.poster || '';
+  ytBtn.classList.toggle('hidden', !item.youtubeId);
+}
+
+async function fetchYtThumbForSelected() {
+  const slug = document.getElementById('mgrSelect').value;
+  const item = catalogMgrItems.find((x) => x.slug === slug);
+  if (!item || !item.youtubeId) return;
+  const st = document.getElementById('mgrStatus');
+  st.textContent = 'Fetching YouTube HD thumbnail for ' + item.title + '...';
+  const res = await fetch('/api/yt-thumb?id=' + encodeURIComponent(item.youtubeId));
+  const data = await res.json();
+  if (res.ok && data.thumbnailUrl) {
+    document.getElementById('mgrNewThumb').value = data.thumbnailUrl;
+    document.getElementById('mgrCurrentThumb').src = data.thumbnailUrl;
+    document.getElementById('mgrCurrentThumb').classList.remove('hidden');
+    st.textContent = 'Fetched HD thumbnail URL. Click "Save Thumbnail for Selected" to apply.';
+  } else {
+    st.textContent = 'Could not fetch YouTube thumbnail.';
+  }
+}
+
+async function updateThumbByName() {
+  const slug = document.getElementById('mgrSelect').value;
+  const posterUrl = document.getElementById('mgrNewThumb').value.trim();
+  const applySeries = document.getElementById('mgrApplySeries').checked;
+  const st = document.getElementById('mgrStatus');
+  if (!slug) { st.textContent = 'Please select a song/video first.'; return; }
+  if (!posterUrl) { st.textContent = 'Please paste a thumbnail URL (R2 / Google Drive / CDN).'; return; }
+  const res = await fetch('/api/update-thumbnail', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug, posterUrl, applySeries }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    st.textContent = 'Updated thumbnail for ' + data.updatedCount + ' item(s) -> ' + data.poster + ' (catalog v' + data.version + '). Now push to GitHub!';
+    loadCatalogManager();
+    loadHeroConfig();
+  } else {
+    st.textContent = 'Error: ' + data.error;
+  }
+}
+
+async function removeSelectedMedia() {
+  const slug = document.getElementById('mgrSelect').value;
+  const item = catalogMgrItems.find((x) => x.slug === slug);
+  if (!item) return;
+  await removeItemsBySlugs([slug], item.title);
+}
+
+async function removeItemsBySlugs(slugs, label) {
+  if (!slugs.length) return;
+  if (!confirm('Remove "' + label + '" from catalog.json & vault.json? Users will stop seeing it after git push.')) {
+    return;
+  }
+  const st = document.getElementById('mgrStatus');
+  const res = await fetch('/api/remove-media', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slugs }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    st.textContent = 'Removed "' + label + '" (' + data.removedCount + ' item removed, remaining ' + data.remainingItems + ', v' + data.version + '). Run git push origin main to update users live!';
+    loadCatalogManager();
+    loadHeroConfig();
+  } else {
+    st.textContent = 'Error: ' + data.error;
+  }
+}
+
 loadHeroConfig();
+loadCatalogManager();
 </script>
 </body>
 </html>`;
@@ -723,6 +942,109 @@ const server = http.createServer(async (req, res) => {
         JSON.stringify({
           heroTitle: catalog.heroTitle,
           heroSlugs: catalog.heroSlugs,
+          version: catalog.version,
+        })
+      );
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/catalog-items') {
+      const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+      const vault = JSON.parse(fs.readFileSync(VAULT_PATH, 'utf8'));
+      const items = (catalog.items || []).map((it) => ({
+        slug: it.slug,
+        title: it.title,
+        seriesId: it.seriesId || '',
+        seriesTitle: it.seriesTitle || '',
+        category: it.category || '',
+        poster: it.poster || '',
+        banner: it.banner || '',
+        youtubeId: vault[it.slug]?.youtubeId || '',
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ version: catalog.version, items }));
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/yt-thumb') {
+      const videoId = extractYouTubeId(u.searchParams.get('id') || '');
+      if (!videoId) throw new Error('Invalid YouTube ID');
+      let thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+      try {
+        const maxThumb = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+        const head = await fetch(maxThumb, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
+        if (head.ok) thumbnailUrl = maxThumb;
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ thumbnailUrl }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/update-thumbnail') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const slug = String(body.slug || '').trim();
+      const applySeries = Boolean(body.applySeries);
+      const poster = normalizeExternalPosterUrl(body.posterUrl || '');
+      if (!slug || !poster) throw new Error('Missing slug or poster URL');
+
+      const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+      const targetItem = (catalog.items || []).find((x) => x.slug === slug);
+      if (!targetItem) throw new Error('Item not found: ' + slug);
+
+      let updatedCount = 0;
+      for (const item of catalog.items || []) {
+        const matches =
+          item.slug === slug ||
+          (applySeries && targetItem.seriesId && item.seriesId === targetItem.seriesId);
+        if (matches) {
+          item.poster = poster;
+          item.banner = poster;
+          updatedCount++;
+        }
+      }
+      catalog.version = bumpCatalogVersion(catalog.version);
+      const outJson = JSON.stringify(catalog, null, 2) + '\n';
+      fs.writeFileSync(CATALOG_PATH, outJson, 'utf8');
+      if (fs.existsSync(ANDROID_ASSETS_DIR)) {
+        fs.writeFileSync(path.join(ANDROID_ASSETS_DIR, 'catalog.json'), outJson, 'utf8');
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ updatedCount, poster, version: catalog.version }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/remove-media') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const slugSet = new Set((body.slugs || []).map((s) => String(s).trim()).filter(Boolean));
+      if (slugSet.size === 0) throw new Error('No slugs specified for removal');
+
+      const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+      const vault = JSON.parse(fs.readFileSync(VAULT_PATH, 'utf8'));
+      const before = (catalog.items || []).length;
+      catalog.items = (catalog.items || []).filter((it) => !slugSet.has(it.slug));
+      const removedCount = before - catalog.items.length;
+
+      if (Array.isArray(catalog.heroSlugs)) {
+        catalog.heroSlugs = catalog.heroSlugs.filter((h) => !slugSet.has(h));
+      }
+      for (const s of slugSet) {
+        delete vault[s];
+      }
+      catalog.version = bumpCatalogVersion(catalog.version);
+
+      const outCatalog = JSON.stringify(catalog, null, 2) + '\n';
+      const outVault = JSON.stringify(vault, null, 2) + '\n';
+      fs.writeFileSync(CATALOG_PATH, outCatalog, 'utf8');
+      fs.writeFileSync(VAULT_PATH, outVault, 'utf8');
+      if (fs.existsSync(ANDROID_ASSETS_DIR)) {
+        fs.writeFileSync(path.join(ANDROID_ASSETS_DIR, 'catalog.json'), outCatalog, 'utf8');
+        fs.writeFileSync(path.join(ANDROID_ASSETS_DIR, 'vault.json'), outVault, 'utf8');
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          removedCount,
+          remainingItems: catalog.items.length,
           version: catalog.version,
         })
       );
