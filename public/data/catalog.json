@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.05.4",
+  "version": "2026.12.05.5",
   "streamBaseUrl": "",
   "items": [
     {
@@ -1271,6 +1271,47 @@
       "season": 2,
       "episode": 13,
       "banner": "/posters/solo-leveling-s2-banner.jpg"
+    },
+    {
+      "slug": "carol-of-the-bells",
+      "title": "Carol of the Bells",
+      "subtitle": "Lindsey Stirling • Official Music Video",
+      "description": "Lindsey Stirling performs Carol of the Bells in high-definition audio and video.",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2024",
+      "durationLabel": "3m 11s",
+      "quality": "1080p HD",
+      "sizeLabel": "86.5 MB",
+      "poster": "/posters/carol-of-the-bells.jpg",
+      "banner": "/posters/carol-of-the-bells.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "Instrumental",
+        "1080p",
+        "Lindsey Stirling"
+      ],
+      "chapters": [
+        {
+          "label": "Opening Strings",
+          "timeSeconds": 0,
+          "description": "Violin intro & lights",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Main Drop",
+          "timeSeconds": 72,
+          "description": "High-energy choreography",
+          "tint": "#7c3aed"
+        },
+        {
+          "label": "Finale",
+          "timeSeconds": 140,
+          "description": "Closing orchestral climax",
+          "tint": "#f43f5e"
+        }
+      ]
     }
   ]
 }

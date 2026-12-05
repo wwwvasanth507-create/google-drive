@@ -24,6 +24,8 @@ const UPSTREAM_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
 const YT_VR_UA =
   'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US) gzip';
+const YT_IOS_UA =
+  'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
 
 async function resolveYouTubeMuxedStream(
   rawIdOrUrl: string
@@ -34,32 +36,63 @@ async function resolveYouTubeMuxedStream(
   const videoId = idMatch?.[1];
   if (!videoId) throw new Error('NO_UPSTREAM_SOURCE');
 
-  const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': YT_VR_UA },
-    body: JSON.stringify({
-      videoId,
-      context: {
-        client: {
-          clientName: 'ANDROID_VR',
-          clientVersion: '1.60.19',
-          androidSdkVersion: 32,
-          osName: 'Android',
-          osVersion: '12',
-        },
+  const clients = [
+    {
+      ua: YT_VR_UA,
+      client: {
+        clientName: 'ANDROID_VR',
+        clientVersion: '1.60.19',
+        androidSdkVersion: 32,
+        osName: 'Android',
+        osVersion: '12',
       },
-    }),
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) throw new Error(`UPSTREAM_STATUS_${res.status}`);
-  const data = (await res.json()) as {
-    streamingData?: { formats?: Array<{ url?: string; height?: number }> };
-  };
-  const formats = (data.streamingData?.formats || []).filter((f) => Boolean(f.url));
-  formats.sort((a, b) => (b.height || 0) - (a.height || 0));
-  const best = formats[0]?.url;
-  if (!best) throw new Error('NO_UPSTREAM_SOURCE');
-  return { url: best, userAgent: YT_VR_UA };
+    },
+    {
+      ua: YT_IOS_UA,
+      client: {
+        clientName: 'IOS',
+        clientVersion: '20.10.4',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        osName: 'iPhone',
+        osVersion: '18.3.2',
+      },
+    },
+  ];
+
+  for (const entry of clients) {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': entry.ua },
+      body: JSON.stringify({ videoId, context: { client: entry.client } }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) continue;
+    const data = (await res.json()) as {
+      playabilityStatus?: { status?: string };
+      streamingData?: {
+        formats?: Array<{ url?: string; height?: number }>;
+        adaptiveFormats?: Array<{ url?: string; mimeType?: string; height?: number }>;
+      };
+    };
+    if (data.playabilityStatus?.status !== 'OK') continue;
+
+    const muxed = (data.streamingData?.formats || []).filter((f) => Boolean(f.url));
+    muxed.sort((a, b) => (b.height || 0) - (a.height || 0));
+    if (muxed[0]?.url) {
+      return { url: muxed[0].url, userAgent: entry.ua };
+    }
+
+    const adaptiveMp4 = (data.streamingData?.adaptiveFormats || []).filter(
+      (f) => f.url && (f.mimeType || '').toLowerCase().startsWith('video/mp4') && (f.height || 0) <= 1080
+    );
+    adaptiveMp4.sort((a, b) => (b.height || 0) - (a.height || 0));
+    if (adaptiveMp4[0]?.url) {
+      return { url: adaptiveMp4[0].url, userAgent: entry.ua };
+    }
+  }
+
+  throw new Error('NO_UPSTREAM_SOURCE');
 }
 
 interface BlockData {

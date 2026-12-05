@@ -57,6 +57,15 @@ class CatalogRepository(private val context: Context) {
                     val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver)
                     return@runCatching ResolvedStream(yt.videoUrl, yt.audioUrl, yt.userAgent)
                 }
+                val driveMatch = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(direct)
+                if (direct.contains("drive.google.com", ignoreCase = true) && driveMatch != null) {
+                    val encodedId = URLEncoder.encode(driveMatch.groupValues[1], "UTF-8")
+                    return@runCatching ResolvedStream(
+                        videoUrl = "https://drive.usercontent.google.com/download?id=$encodedId&export=download&confirm=t",
+                        audioUrl = null,
+                        userAgent = PLAYER_USER_AGENT
+                    )
+                }
                 return@runCatching ResolvedStream(direct)
             }
 

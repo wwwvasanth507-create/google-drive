@@ -14,6 +14,8 @@ data class ExtractedYouTubeStreams(
 
 object YouTubeExtractor {
 
+    private const val IOS_UA =
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     private const val VR_UA =
         "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US) gzip"
 
@@ -24,14 +26,10 @@ object YouTubeExtractor {
         if (trimmed.isEmpty()) return null
         if (YT_ID_REGEX.matches(trimmed)) return trimmed
 
-        val patterns = listOf(
-            Regex("""(?:youtube\.com/watch\?(?:.*&)?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/live/|youtube\.com/embed/)([a-zA-Z0-9_-]{11})""")
+        val regex = Regex(
+            """(?:youtube\.com/watch\?(?:.*&)?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/live/|youtube\.com/embed/)([a-zA-Z0-9_-]{11})"""
         )
-        for (p in patterns) {
-            val match = p.find(trimmed)
-            if (match != null) return match.groupValues[1]
-        }
-        return null
+        return regex.find(trimmed)?.groupValues?.getOrNull(1)
     }
 
     fun isYouTubeUrl(input: String): Boolean {
@@ -43,37 +41,71 @@ object YouTubeExtractor {
         val videoId = extractVideoId(videoIdOrUrl)
             ?: throw IllegalArgumentException("Invalid stream reference")
 
+        val clients = listOf(
+            Triple(
+                "IOS",
+                IOS_UA,
+                JSONObject()
+                    .put("clientName", "IOS")
+                    .put("clientVersion", "20.10.4")
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "iPhone16,2")
+                    .put("osName", "iPhone")
+                    .put("osVersion", "18.3.2")
+            ),
+            Triple(
+                "ANDROID_VR",
+                VR_UA,
+                JSONObject()
+                    .put("clientName", "ANDROID_VR")
+                    .put("clientVersion", "1.60.19")
+                    .put("androidSdkVersion", 32)
+                    .put("osName", "Android")
+                    .put("osVersion", "12")
+            )
+        )
+
+        var lastError: Throwable? = null
+        for ((_, ua, clientJson) in clients) {
+            try {
+                return queryInnerTubeClient(videoId, ua, clientJson, preferDataSaver)
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        throw (lastError ?: IllegalStateException("Stream unavailable"))
+    }
+
+    private fun queryInnerTubeClient(
+        videoId: String,
+        userAgent: String,
+        clientJson: JSONObject,
+        preferDataSaver: Boolean
+    ): ExtractedYouTubeStreams {
         val payload = JSONObject().apply {
             put("videoId", videoId)
-            put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject()
-                        .put("clientName", "ANDROID_VR")
-                        .put("clientVersion", "1.60.19")
-                        .put("androidSdkVersion", 32)
-                        .put("osName", "Android")
-                        .put("osVersion", "12")
-                )
-            )
+            put("context", JSONObject().put("client", clientJson))
         }
 
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .header("Content-Type", "application/json")
-            .header("User-Agent", VR_UA)
+            .header("User-Agent", userAgent)
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
         LuminaNetwork.getClient().newCall(request).execute().use { res ->
             if (!res.isSuccessful) {
-                throw IllegalStateException("Stream resolver HTTP ${res.code}")
+                throw IllegalStateException("Resolver HTTP ${res.code}")
             }
-            val body = res.body?.string() ?: throw IllegalStateException("Empty stream response")
+            val body = res.body?.string() ?: throw IllegalStateException("Empty response")
             val json = JSONObject(body)
+            val status = json.optJSONObject("playabilityStatus")?.optString("status", "")
+            if (status != "OK") {
+                throw IllegalStateException("Unplayable ($status)")
+            }
             val streamingData = json.optJSONObject("streamingData")
-                ?: throw IllegalStateException("Stream unavailable")
+                ?: throw IllegalStateException("Missing streamingData")
 
             val muxed = mutableListOf<Pair<Int, String>>()
             val formats = streamingData.optJSONArray("formats")
@@ -82,9 +114,7 @@ object YouTubeExtractor {
                     val f = formats.getJSONObject(i)
                     val url = f.optString("url", "")
                     val height = f.optInt("height", 360)
-                    if (url.isNotBlank()) {
-                        muxed.add(height to url)
-                    }
+                    if (url.isNotBlank()) muxed.add(height to url)
                 }
             }
             val bestMuxed = muxed.maxByOrNull { it.first }?.second
@@ -118,12 +148,12 @@ object YouTubeExtractor {
                 .maxByOrNull { it.first }
                 ?.second
 
-            if (!preferDataSaver && chosenAdaptiveVideo != null && bestAudio != null) {
+            if (chosenAdaptiveVideo != null && bestAudio != null) {
                 return ExtractedYouTubeStreams(
                     videoUrl = chosenAdaptiveVideo,
                     audioUrl = bestAudio,
                     muxedFallbackUrl = bestMuxed,
-                    userAgent = VR_UA
+                    userAgent = userAgent
                 )
             }
 
@@ -134,7 +164,7 @@ object YouTubeExtractor {
                 videoUrl = finalSingle,
                 audioUrl = null,
                 muxedFallbackUrl = bestMuxed,
-                userAgent = VR_UA
+                userAgent = userAgent
             )
         }
     }
