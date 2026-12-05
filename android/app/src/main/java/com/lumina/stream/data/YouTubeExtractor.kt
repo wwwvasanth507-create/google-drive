@@ -17,12 +17,12 @@ data class ExtractedYouTubeStreams(
 
 object YouTubeExtractor {
 
+    private const val VR_UA =
+        "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private const val ANDROID_UA =
         "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
     private const val IOS_UA =
-        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-    private const val VR_UA =
-        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US) gzip"
+        "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
     private val YT_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
 
@@ -48,6 +48,29 @@ object YouTubeExtractor {
 
         val clients = listOf(
             Triple(
+                "ANDROID_VR",
+                VR_UA,
+                JSONObject()
+                    .put("clientName", "ANDROID_VR")
+                    .put("clientVersion", "1.62.27")
+                    .put("androidSdkVersion", 32)
+                    .put("deviceMake", "Oculus")
+                    .put("deviceModel", "Quest 3")
+                    .put("osName", "Android")
+                    .put("osVersion", "12L")
+            ),
+            Triple(
+                "IOS",
+                IOS_UA,
+                JSONObject()
+                    .put("clientName", "IOS")
+                    .put("clientVersion", "20.11.6")
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "iPhone16,2")
+                    .put("osName", "iPhone")
+                    .put("osVersion", "18.3.2.22D82")
+            ),
+            Triple(
                 "ANDROID",
                 ANDROID_UA,
                 JSONObject()
@@ -56,39 +79,26 @@ object YouTubeExtractor {
                     .put("androidSdkVersion", 34)
                     .put("osName", "Android")
                     .put("osVersion", "14")
-            ),
-            Triple(
-                "IOS",
-                IOS_UA,
-                JSONObject()
-                    .put("clientName", "IOS")
-                    .put("clientVersion", "20.10.4")
-                    .put("deviceMake", "Apple")
-                    .put("deviceModel", "iPhone16,2")
-                    .put("osName", "iPhone")
-                    .put("osVersion", "18.3.2")
-            ),
-            Triple(
-                "ANDROID_VR",
-                VR_UA,
-                JSONObject()
-                    .put("clientName", "ANDROID_VR")
-                    .put("clientVersion", "1.60.19")
-                    .put("androidSdkVersion", 32)
-                    .put("osName", "Android")
-                    .put("osVersion", "12")
             )
         )
 
+        var fallbackResult: ExtractedYouTubeStreams? = null
         var lastError: Throwable? = null
         for ((_, ua, clientJson) in clients) {
             try {
-                return queryInnerTubeClient(videoId, ua, clientJson, preferDataSaver)
+                val res = queryInnerTubeClient(videoId, ua, clientJson)
+                val heightNum = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
+                if (heightNum >= 720) {
+                    return res
+                }
+                if (fallbackResult == null) {
+                    fallbackResult = res
+                }
             } catch (t: Throwable) {
                 lastError = t
             }
         }
-        throw (lastError ?: IllegalStateException("Stream unavailable"))
+        return fallbackResult ?: throw (lastError ?: IllegalStateException("Stream unavailable"))
     }
 
     private data class AdaptiveCandidate(
@@ -96,14 +106,31 @@ object YouTubeExtractor {
         val fps: Int,
         val codecRank: Int,
         val bitrate: Int,
+        val contentLength: Long,
         val url: String
     )
+
+    private fun tailProbe206(url: String, contentLength: Long, userAgent: String): Boolean {
+        val tailStart = if (contentLength > 2048L) contentLength - 1024L else 0L
+        val tailEnd = if (contentLength > 1L) contentLength - 1L else 1023L
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=$tailStart-$tailEnd")
+            .build()
+        return runCatching {
+            LuminaNetwork.getClient().newCall(req).execute().use { res ->
+                res.isSuccessful || res.code == 206
+            }
+        }.getOrDefault(false)
+    }
 
     private fun queryInnerTubeClient(
         videoId: String,
         userAgent: String,
-        clientJson: JSONObject,
-        preferDataSaver: Boolean
+        clientJson: JSONObject
     ): ExtractedYouTubeStreams {
         val payload = JSONObject().apply {
             put("videoId", videoId)
@@ -143,7 +170,7 @@ object YouTubeExtractor {
             val bestMuxed = muxed.maxByOrNull { it.first }?.second
 
             val adaptiveVideos = mutableListOf<AdaptiveCandidate>()
-            val adaptiveAudios = mutableListOf<Pair<Int, String>>()
+            val adaptiveAudios = mutableListOf<Triple<Int, Long, String>>()
             val adaptive = streamingData.optJSONArray("adaptiveFormats")
             if (adaptive != null) {
                 for (i in 0 until adaptive.length()) {
@@ -163,36 +190,20 @@ object YouTubeExtractor {
                             mime.contains("av01") -> 0
                             else -> 1
                         }
+                        val clen = f.optString("contentLength", "").toLongOrNull() ?: 0L
                         if (height >= 360) {
-                            adaptiveVideos.add(AdaptiveCandidate(height, fps, codecRank, bitrate, url))
+                            adaptiveVideos.add(AdaptiveCandidate(height, fps, codecRank, bitrate, clen, url))
                         }
                     } else if (mime.startsWith("audio/mp4") || mime.startsWith("audio/webm")) {
                         val bitrate = f.optInt("bitrate", 0)
+                        val clen = f.optString("contentLength", "").toLongOrNull() ?: 0L
                         // Prefer AAC MP4 slightly when close in bitrate for universal hardware HAL support
                         val audioScore = if (mime.startsWith("audio/mp4")) bitrate + 30_000 else bitrate
-                        adaptiveAudios.add(audioScore to url)
+                        adaptiveAudios.add(Triple(audioScore, clen, url))
                     }
                 }
             }
 
-            // Pick the highest-resolution complete progressive stream first so playback
-            // never hits YouTube's PO-token HTTP 403 cutoff partway through the track.
-            val muxedSorted = muxed.sortedByDescending { it.first }
-            val top1Muxed = muxedSorted.getOrNull(0)
-            val top2Muxed = muxedSorted.getOrNull(1)
-            if (top1Muxed != null) {
-                return ExtractedYouTubeStreams(
-                    videoUrl = top1Muxed.second,
-                    audioUrl = null,
-                    muxedFallbackUrl = top2Muxed?.second,
-                    fallbackVideoUrl = top2Muxed?.second,
-                    primaryQualityLabel = "${top1Muxed.first}p",
-                    fallbackQualityLabel = "${(top2Muxed ?: top1Muxed).first}p",
-                    userAgent = userAgent
-                )
-            }
-
-            // If no progressive stream exists on this client, pick strictly from the top 2 adaptive tiers.
             val topByTier = adaptiveVideos
                 .groupBy { it.height }
                 .values
@@ -207,20 +218,53 @@ object YouTubeExtractor {
 
             val top1 = topByTier.getOrNull(0)
             val top2 = topByTier.getOrNull(1)
-            val bestAudio = adaptiveAudios.maxByOrNull { it.first }?.second
+            val bestAudio = adaptiveAudios.maxByOrNull { it.first }
 
-            val primary = top1 ?: throw IllegalStateException("No playable stream found")
-            val secondary = top2 ?: primary
+            val muxedSorted = muxed.sortedByDescending { it.first }
+            val top1Muxed = muxedSorted.getOrNull(0)
+            val top2Muxed = muxedSorted.getOrNull(1)
 
-            return ExtractedYouTubeStreams(
-                videoUrl = primary.url,
-                audioUrl = bestAudio,
-                muxedFallbackUrl = secondary.url,
-                fallbackVideoUrl = secondary.url,
-                primaryQualityLabel = "${primary.height}p",
-                fallbackQualityLabel = "${secondary.height}p",
-                userAgent = userAgent
-            )
+            // Verify 1080p/4K adaptive tail works end-to-end on this network before choosing it;
+            // if the client/network rejects adaptive tail with 403, keep complete muxed fallback.
+            if (top1 != null && bestAudio != null) {
+                val audioOk = tailProbe206(bestAudio.third, bestAudio.second, userAgent)
+                if (audioOk && tailProbe206(top1.url, top1.contentLength, userAgent)) {
+                    return ExtractedYouTubeStreams(
+                        videoUrl = top1.url,
+                        audioUrl = bestAudio.third,
+                        muxedFallbackUrl = top2?.url ?: top1Muxed?.second,
+                        fallbackVideoUrl = top2?.url ?: top1Muxed?.second,
+                        primaryQualityLabel = "${top1.height}p",
+                        fallbackQualityLabel = "${top2?.height ?: top1Muxed?.first ?: top1.height}p",
+                        userAgent = userAgent
+                    )
+                }
+                if (audioOk && top2 != null && tailProbe206(top2.url, top2.contentLength, userAgent)) {
+                    return ExtractedYouTubeStreams(
+                        videoUrl = top2.url,
+                        audioUrl = bestAudio.third,
+                        muxedFallbackUrl = top1Muxed?.second,
+                        fallbackVideoUrl = null,
+                        primaryQualityLabel = "${top2.height}p",
+                        fallbackQualityLabel = "${top1Muxed?.first ?: top2.height}p",
+                        userAgent = userAgent
+                    )
+                }
+            }
+
+            if (top1Muxed != null) {
+                return ExtractedYouTubeStreams(
+                    videoUrl = top1Muxed.second,
+                    audioUrl = null,
+                    muxedFallbackUrl = top2Muxed?.second,
+                    fallbackVideoUrl = top2Muxed?.second,
+                    primaryQualityLabel = "${top1Muxed.first}p",
+                    fallbackQualityLabel = "${(top2Muxed ?: top1Muxed).first}p",
+                    userAgent = userAgent
+                )
+            }
+
+            throw IllegalStateException("No playable stream found")
         }
     }
 }

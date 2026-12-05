@@ -20,6 +20,7 @@ import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -88,6 +89,8 @@ class LuminaPlayerController(
         private set
     var networkLabel by mutableStateOf("Fast Auto")
         private set
+    var activeQualityLabel by mutableStateOf("HD")
+        private set
 
     private var player: ExoPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -143,6 +146,12 @@ class LuminaPlayerController(
                         hasCaptionTrack = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
                     }
 
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        if (videoSize.height > 0) {
+                            activeQualityLabel = "${videoSize.height}p"
+                        }
+                    }
+
                     override fun onPlayerError(error: PlaybackException) {
                         val fallback = pendingFallbackStream
                         val currentItem = activeItem
@@ -190,6 +199,7 @@ class LuminaPlayerController(
 
         activeUserAgent = stream.userAgent
         topQualityLocked = stream.qualityLabel.isNotBlank()
+        activeQualityLabel = stream.qualityLabel.ifBlank { item.quality.ifBlank { "HD" } }
         pendingFallbackStream = stream.fallbackVideoUrl
             ?.takeIf { it.isNotBlank() && it != stream.videoUrl }
             ?.let {

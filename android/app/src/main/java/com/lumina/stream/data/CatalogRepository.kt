@@ -55,12 +55,13 @@ class CatalogRepository(private val context: Context) {
             if (direct.isNotBlank()) {
                 if (YouTubeExtractor.isYouTubeUrl(direct)) {
                     val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver = false)
+                    val fbVid = yt.fallbackVideoUrl
                     return@runCatching ResolvedStream(
                         videoUrl = yt.videoUrl,
                         audioUrl = yt.audioUrl,
                         userAgent = yt.userAgent,
-                        fallbackVideoUrl = yt.fallbackVideoUrl ?: yt.muxedFallbackUrl,
-                        fallbackAudioUrl = if (yt.fallbackVideoUrl != null) yt.audioUrl else null,
+                        fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
+                        fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
                         qualityLabel = yt.primaryQualityLabel
                     )
                 }
@@ -85,12 +86,13 @@ class CatalogRepository(private val context: Context) {
 
             if (entry.youtubeId.isNotBlank()) {
                 val yt = YouTubeExtractor.resolveDirectStreams(entry.youtubeId, preferDataSaver = false)
+                val fbVid = yt.fallbackVideoUrl
                 return@runCatching ResolvedStream(
                     videoUrl = yt.videoUrl,
                     audioUrl = yt.audioUrl,
                     userAgent = yt.userAgent,
-                    fallbackVideoUrl = yt.fallbackVideoUrl ?: yt.muxedFallbackUrl,
-                    fallbackAudioUrl = if (yt.fallbackVideoUrl != null) yt.audioUrl else null,
+                    fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
+                    fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
                     qualityLabel = yt.primaryQualityLabel
                 )
             }

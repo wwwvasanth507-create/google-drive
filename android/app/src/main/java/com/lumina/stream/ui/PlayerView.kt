@@ -530,6 +530,19 @@ fun StreamPlayerScreen(
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
+                                    color = Color(0x442563EB),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    Text(
+                                        text = controller.activeQualityLabel,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+
+                                Surface(
                                     color = Color(0x55FFFFFF),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
