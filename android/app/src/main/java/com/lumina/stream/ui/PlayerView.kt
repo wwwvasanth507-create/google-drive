@@ -28,10 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,6 +89,10 @@ fun StreamPlayerScreen(
     item: MediaItem,
     streamUrl: String,
     initialPositionMs: Long,
+    isLiked: Boolean,
+    isSaved: Boolean,
+    onToggleLike: () -> Unit,
+    onToggleSave: () -> Unit,
     onSaveProgress: (Long) -> Unit,
     onBack: () -> Unit
 ) {
@@ -268,6 +276,20 @@ fun StreamPlayerScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onToggleLike) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Like",
+                            tint = if (isLiked) Color(0xFFEA4335) else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(onClick = onToggleSave) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = "Save",
+                            tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     IconButton(onClick = { toggleFullscreen() }) {
                         Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen")
                     }

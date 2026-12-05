@@ -36,3 +36,16 @@ data class CatalogDatabase(
     val items: List<MediaItem>,
     val vault: Map<String, VaultSource>
 )
+
+data class WatchHistoryEntry(
+    val slug: String,
+    val positionMs: Long,
+    val watchCount: Int,
+    val lastWatchedAt: Long
+)
+
+data class RecommendedItem(
+    val item: MediaItem,
+    val score: Double,
+    val reason: String
+)

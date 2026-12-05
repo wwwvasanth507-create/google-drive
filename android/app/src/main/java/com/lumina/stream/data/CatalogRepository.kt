@@ -10,30 +10,13 @@ import java.net.URL
 
 class CatalogRepository(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("lumina_prefs", Context.MODE_PRIVATE)
-
     companion object {
         private const val REPO_RAW =
             "https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main"
         private const val LIVE_CATALOG_URL = "$REPO_RAW/public/data/catalog.json"
         private const val LIVE_VAULT_URL = "$REPO_RAW/src/worker/vault.json"
-        private const val KEY_DARK_MODE = "dark_mode"
         const val PLAYER_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
-    }
-
-    fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, false)
-
-    fun setDarkMode(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
-    }
-
-    fun getSavedPositionMs(slug: String): Long = prefs.getLong("pos_$slug", 0L)
-
-    fun savePositionMs(slug: String, positionMs: Long) {
-        if (positionMs > 2000L) {
-            prefs.edit().putLong("pos_$slug", positionMs).apply()
-        }
     }
 
     suspend fun fetchLiveCatalog(): Result<CatalogDatabase> = withContext(Dispatchers.IO) {
@@ -50,13 +33,6 @@ class CatalogRepository(private val context: Context) {
         return parseCatalogDatabase(loadAssetText("catalog.json"), loadAssetText("vault.json"))
     }
 
-    /**
-     * Resolves a direct playable media URL standalone inside the app (no Cloudflare Workers).
-     * Priority:
-     * 1. item.directUrl (Cloudflare R2 public/custom domain URL)
-     * 2. vault[slug].r2Url (Cloudflare R2 URL from vault.json)
-     * 3. Direct upstream download stream resolved on-device
-     */
     suspend fun resolveStandaloneStreamUrl(
         item: MediaItem,
         vault: Map<String, VaultSource>
