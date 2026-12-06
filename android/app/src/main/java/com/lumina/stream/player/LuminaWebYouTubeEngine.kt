@@ -834,7 +834,7 @@ class LuminaWebYouTubeEngine(
                   }
                   var playing = !v.paused && !v.ended && v.readyState >= 2;
                   var buffering = !v.paused && !v.ended && v.readyState < 3;
-                  var ended = !adShowing && (v.ended || (durMs > 5000 && posMs >= durMs - 250));
+                  var ended = hasStartedPlayback && !adShowing && (v.ended || (durMs > 5000 && posMs >= durMs - 250));
                   var vw = v.videoWidth || 0;
                   var vh = v.videoHeight || 0;
 

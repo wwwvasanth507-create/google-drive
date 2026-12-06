@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.Request
 import org.json.JSONObject
 
@@ -158,27 +159,38 @@ class CatalogRepository(private val context: Context) {
         }
     }
 
-    private fun resolveFastPosterUrl(rawPath: String): String {
+    private fun resolveFastPosterUrl(rawPath: String, catalogVersion: String = ""): String {
         val clean = rawPath.trim()
         if (clean.contains("drive.google.com", ignoreCase = true)) {
             val m = Regex("""(?:/file/d/|/d/|[?&]id=)([a-zA-Z0-9_-]{10,120})""").find(clean)
             if (m != null) {
-                return "https://lh3.googleusercontent.com/d/${m.groupValues[1]}=w1000"
+                val verSuffix = if (catalogVersion.isNotBlank()) "&cv=${catalogVersion.trim()}" else ""
+                return "https://lh3.googleusercontent.com/d/${m.groupValues[1]}=w1000$verSuffix"
             }
         }
-        if (clean.startsWith("http")) return clean
+        if (clean.startsWith("http")) {
+            val isSigned = clean.contains("X-Amz-", true) || clean.contains("Signature=", true) || clean.contains("Expires=", true)
+            if (catalogVersion.isNotBlank() && !isSigned && !clean.contains("cv=")) {
+                val sep = if (clean.contains("?")) "&" else "?"
+                return "${clean}${sep}cv=${catalogVersion.trim()}"
+            }
+            return clean
+        }
         val filename = clean.substringAfterLast('/')
         if (filename.isNotBlank() && bundledPosters.contains(filename)) {
             return "file:///android_asset/posters/$filename"
         }
         val normalized = if (clean.startsWith("/")) clean else "/$clean"
-        return "$REPO_CDN/public$normalized"
+        val verSuffix = if (catalogVersion.isNotBlank()) "?cv=${catalogVersion.trim()}" else ""
+        return "$REPO_CDN/public$normalized$verSuffix"
     }
 
     private fun fetchText(urlString: String): String {
         val req = Request.Builder()
             .url(urlString)
-            .header("Cache-Control", "no-cache")
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Cache-Control", "no-cache, no-store, must-revalidate")
+            .header("Pragma", "no-cache")
             .build()
         LuminaNetwork.getClient().newCall(req).execute().use { res ->
             if (!res.isSuccessful) {
@@ -212,9 +224,9 @@ class CatalogRepository(private val context: Context) {
             for (i in 0 until itemsArr.length()) {
                 val obj = itemsArr.getJSONObject(i)
                 val rawPoster = obj.optString("poster", "")
-                val posterUrl = resolveFastPosterUrl(rawPoster)
+                val posterUrl = resolveFastPosterUrl(rawPoster, version)
                 val rawBanner = obj.optString("banner", rawPoster)
-                val bannerUrl = resolveFastPosterUrl(rawBanner)
+                val bannerUrl = resolveFastPosterUrl(rawBanner, version)
 
                 val tagsArr = obj.optJSONArray("tags")
                 val tags = buildList {

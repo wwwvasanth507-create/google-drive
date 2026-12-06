@@ -66,6 +66,7 @@ import com.lumina.stream.data.WatchHistoryEntry
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
+import com.lumina.stream.ui.components.SectionSearchBar
 import com.lumina.stream.ui.theme.LuminaGradients
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -99,6 +100,7 @@ fun ProfileTab(
 ) {
     var showEditName by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableIntStateOf(0) }
+    var librarySearch by remember { mutableStateOf("") }
 
     val likedShows = remember(shows, likedSlugs) {
         shows.filter { show -> show.episodes.any { likedSlugs.contains(it.slug) } }
@@ -126,10 +128,19 @@ fun ProfileTab(
                 shows.find { s -> s.episodes.any { it.slug == h.slug } }?.takeIf { seen.add(it.id) }
             }
     }
-    val shownLibrary = when (libraryTab) {
-        0 -> likedShows
-        1 -> savedShows
-        else -> historyShows
+    val shownLibrary = remember(likedShows, savedShows, historyShows, libraryTab, librarySearch) {
+        val base = when (libraryTab) {
+            0 -> likedShows
+            1 -> savedShows
+            else -> historyShows
+        }
+        val q = librarySearch.trim().lowercase()
+        if (q.isEmpty()) base
+        else base.filter { s ->
+            s.title.lowercase().contains(q) ||
+                s.category.lowercase().contains(q) ||
+                s.episodes.any { it.title.lowercase().contains(q) }
+        }
     }
 
     val topInterests = remember(categoryWeights, tagWeights) {
@@ -185,6 +196,16 @@ fun ProfileTab(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    SectionSearchBar(
+                        query = librarySearch,
+                        onQueryChange = { librarySearch = it },
+                        placeholder = "Search your Library...",
+                        accentBrush = LuminaGradients.VioletGlow,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
 
                     Spacer(modifier = Modifier.height(10.dp))
 

@@ -71,6 +71,7 @@ import com.lumina.stream.ui.components.CreativeIconBadge
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
+import com.lumina.stream.ui.components.SectionSearchBar
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.delay
 
@@ -85,6 +86,7 @@ fun HomeTab(
     history: Map<String, WatchHistoryEntry>,
     isBusy: Boolean,
     isDarkTheme: Boolean,
+    onSearchSignal: (String) -> Unit = {},
     onReshuffle: () -> Unit,
     onToggleTheme: () -> Unit,
     onRefreshCatalog: () -> Unit,
@@ -93,14 +95,21 @@ fun HomeTab(
     onToggleSave: (MediaItem) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf("") }
 
-    // Exclude Music from Home screen (Music lives in the dedicated Music tab)
+    // Exclude Music & Kids from main Home feed (each has its own dedicated tab & search)
     val homeVideoShows = remember(shows) {
-        shows.filterNot { RecommendationEngine.isSongItem(it.primaryItem) }
+        shows.filterNot {
+            RecommendationEngine.isSongItem(it.primaryItem) ||
+                RecommendationEngine.isKidsItem(it.primaryItem)
+        }
     }
 
     val homeRecommendations = remember(recommendations) {
-        recommendations.filterNot { RecommendationEngine.isSongItem(it.show.primaryItem) }
+        recommendations.filterNot {
+            RecommendationEngine.isSongItem(it.show.primaryItem) ||
+                RecommendationEngine.isKidsItem(it.show.primaryItem)
+        }
     }
 
     // Per-user personalized ordering on Home (never identical raw JSON order across users)
@@ -116,18 +125,30 @@ fun HomeTab(
         listOf("All") + homeVideoShows.map { it.category }.distinct()
     }
 
-    val filteredShows = remember(personalizedHomeShows, selectedCategory) {
-        if (selectedCategory == "All") personalizedHomeShows
-        else personalizedHomeShows.filter { it.category == selectedCategory }
+    val filteredShows = remember(personalizedHomeShows, selectedCategory, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        personalizedHomeShows.filter { show ->
+            val catOk = selectedCategory == "All" || show.category == selectedCategory
+            val qOk = q.isEmpty() ||
+                show.title.lowercase().contains(q) ||
+                show.category.lowercase().contains(q) ||
+                show.episodes.any { ep ->
+                    ep.tags.any { it.lowercase().contains(q) } ||
+                        ep.title.lowercase().contains(q)
+                }
+            catOk && qOk
+        }
     }
 
-    val heroList = remember(homeVideoShows, heroSlugs) {
+    // Match heroSlugs across ALL shows (including Music / Kids / Movies / Anime configured in catalog.json)
+    val heroList = remember(shows, homeVideoShows, heroSlugs) {
         if (heroSlugs.isNotEmpty()) {
             val matched = mutableListOf<CatalogShow>()
             heroSlugs.forEach { target ->
-                val found = homeVideoShows.find { show ->
-                    show.id.equals(target, ignoreCase = true) ||
-                        show.episodes.any { it.slug.equals(target, ignoreCase = true) }
+                val cleanTarget = target.trim()
+                val found = shows.find { show ->
+                    show.id.equals(cleanTarget, ignoreCase = true) ||
+                        show.episodes.any { it.slug.equals(cleanTarget, ignoreCase = true) }
                 }
                 if (found != null && matched.none { it.id == found.id }) {
                     matched.add(found)
@@ -140,6 +161,12 @@ fun HomeTab(
         }
     }
     val heroPagerState = rememberPagerState(pageCount = { heroList.size.coerceAtLeast(1) })
+
+    LaunchedEffect(heroList.size) {
+        if (heroList.isNotEmpty() && heroPagerState.currentPage >= heroList.size) {
+            heroPagerState.scrollToPage(0)
+        }
+    }
 
     LaunchedEffect(heroPagerState.currentPage, heroPagerState.isScrollInProgress, heroList.size) {
         if (heroList.size > 1 && !heroPagerState.isScrollInProgress) {
@@ -230,8 +257,22 @@ fun HomeTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 104.dp)
         ) {
-            // Custom Live-Configurable Top Hero Carousel (e.g. "This Week Special" / "Top")
-            if (heroList.isNotEmpty()) {
+            // Dedicated Home Search Bar
+            item {
+                SectionSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { next ->
+                        searchQuery = next
+                        if (next.trim().length >= 2) onSearchSignal(next)
+                    },
+                    placeholder = "Search movies, anime & comedy...",
+                    accentBrush = LuminaGradients.Prism,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            // Custom Live-Configurable Top Hero Carousel (e.g. "Today" / "This Week Special")
+            if (heroList.isNotEmpty() && searchQuery.isBlank()) {
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(
@@ -286,7 +327,7 @@ fun HomeTab(
                                     .aspectRatio(0.86f)
                             ) {
                                 AsyncImage(
-                                    model = hero.posterUrl,
+                                    model = hero.bannerUrl.ifBlank { hero.posterUrl },
                                     contentDescription = hero.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -393,7 +434,7 @@ fun HomeTab(
             }
 
             // Picked For You (Pure Visual Posters Rail — No Cluttered Titles Below)
-            if (homeRecommendations.isNotEmpty()) {
+            if (homeRecommendations.isNotEmpty() && searchQuery.isBlank()) {
                 item {
                     Spacer(modifier = Modifier.height(20.dp))
                     Row(
@@ -446,7 +487,7 @@ fun HomeTab(
             }
 
             // Continue Watching Poster Strip
-            if (continueShows.isNotEmpty()) {
+            if (continueShows.isNotEmpty() && searchQuery.isBlank()) {
                 item {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
@@ -519,6 +560,22 @@ fun HomeTab(
                     }
                     if (pair.size == 1) {
                         Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            if (filteredShows.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "No matching videos found in Home" else "No videos available yet",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

@@ -76,6 +76,14 @@ object RecommendationEngine {
 
     fun isSongItem(item: MediaItem): Boolean = categoryBucket(item.category) == "songs"
 
+    fun isKidsItem(item: MediaItem): Boolean {
+        if (categoryBucket(item.category) == "kids") return true
+        return item.tags.any { tag ->
+            val t = tag.trim().lowercase()
+            t == "kids" || t == "cartoon" || t == "cartoons" || t == "rhymes" || t == "children"
+        }
+    }
+
     fun nextHeadingForCategory(category: String): String {
         return when (categoryBucket(category)) {
             "songs" -> "Next Recommended Songs"

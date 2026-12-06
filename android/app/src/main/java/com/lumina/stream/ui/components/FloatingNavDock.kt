@@ -50,8 +50,8 @@ private data class DockTabSpec(
 
 private val DOCK_TABS = listOf(
     DockTabSpec(0, "Home", LuminaGradients.Prism),
-    DockTabSpec(1, "Search", LuminaGradients.Ocean),
-    DockTabSpec(2, "Music", LuminaGradients.Sunset),
+    DockTabSpec(1, "Music", LuminaGradients.Sunset),
+    DockTabSpec(2, "Kids", LuminaGradients.Emerald),
     DockTabSpec(3, "Profile", LuminaGradients.VioletGlow)
 )
 
@@ -173,29 +173,8 @@ private fun CreativeDockIcon(
                 }
                 drawPath(playTri, color = strokeColor)
             }
-            // Search: Lens + sparkle dot
-            1 -> {
-                drawCircle(
-                    color = strokeColor,
-                    radius = w * 0.30f,
-                    center = Offset(w * 0.44f, h * 0.44f),
-                    style = stroke
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(w * 0.66f, h * 0.66f),
-                    end = Offset(w * 0.86f, h * 0.86f),
-                    strokeWidth = 2.1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawCircle(
-                    color = strokeColor,
-                    radius = 1.6.dp.toPx(),
-                    center = Offset(w * 0.44f, h * 0.44f)
-                )
-            }
             // Music: Clean eighth/beamed note icon
-            2 -> {
+            1 -> {
                 drawCircle(
                     color = strokeColor,
                     radius = w * 0.14f,
@@ -215,6 +194,28 @@ private fun CreativeDockIcon(
                     lineTo(w * 0.88f, h * 0.64f)
                 }
                 drawPath(stemAndBeam, color = strokeColor, style = stroke)
+            }
+            // Kids: Playful rounded sparkle star
+            2 -> {
+                val star = Path().apply {
+                    moveTo(w * 0.50f, h * 0.12f)
+                    quadraticTo(w * 0.54f, h * 0.46f, w * 0.88f, h * 0.50f)
+                    quadraticTo(w * 0.54f, h * 0.54f, w * 0.50f, h * 0.88f)
+                    quadraticTo(w * 0.46f, h * 0.54f, w * 0.12f, h * 0.50f)
+                    quadraticTo(w * 0.46f, h * 0.46f, w * 0.50f, h * 0.12f)
+                    close()
+                }
+                drawPath(star, color = strokeColor, style = stroke)
+                drawCircle(
+                    color = strokeColor,
+                    radius = 1.6.dp.toPx(),
+                    center = Offset(w * 0.22f, h * 0.22f)
+                )
+                drawCircle(
+                    color = strokeColor,
+                    radius = 1.4.dp.toPx(),
+                    center = Offset(w * 0.78f, h * 0.24f)
+                )
             }
             // Profile: Minimalist halo + head + shoulders arc
             else -> {

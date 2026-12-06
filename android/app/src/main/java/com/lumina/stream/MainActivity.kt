@@ -48,11 +48,11 @@ import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.ui.HomeTab
+import com.lumina.stream.ui.KidsTab
 import com.lumina.stream.ui.LuminaVideoSurface
 import com.lumina.stream.ui.MiniPlayerBar
 import com.lumina.stream.ui.MusicTab
 import com.lumina.stream.ui.ProfileTab
-import com.lumina.stream.ui.SearchTab
 import com.lumina.stream.ui.StreamPlayerScreen
 import com.lumina.stream.ui.components.FloatingNavDock
 import com.lumina.stream.ui.theme.LuminaTheme
@@ -163,6 +163,8 @@ class MainActivity : ComponentActivity() {
             var playbackStack by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
             var liveHistoryStack by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
             var stackIndex by remember { mutableIntStateOf(-1) }
+            val playbackSeq = remember { longArrayOf(0L) }
+            var autoAdvancedFromSlug by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(playerController.activeItem, playerController.isPlaying, playerController.isBuffering) {
                 val keepAwake = playerController.activeItem != null &&
@@ -232,16 +234,15 @@ class MainActivity : ComponentActivity() {
             }
 
             fun startPlaybackDirect(item: MediaItem, restartRoundIfNeeded: Boolean = false) {
+                val reqId = ++playbackSeq[0]
                 val previousPlaying = playerController.activeItem
                 if (previousPlaying != null && previousPlaying.slug != item.slug) {
                     liveHistoryStack = (listOf(previousPlaying) + liveHistoryStack.filter { it.slug != previousPlaying.slug }).take(10)
                 }
-                if (restartRoundIfNeeded || (sessionPlayedSlugs.contains(item.slug) && item.slug != previousPlaying?.slug)) {
-                    roundSeed = System.currentTimeMillis()
-                    sessionPlayedSlugs = setOf(item.slug)
-                } else {
-                    sessionPlayedSlugs = sessionPlayedSlugs + item.slug
-                }
+                // Clear isEnded synchronously before resolving next stream so auto-next can never double-fire or skip
+                playerController.beginStreamTransition()
+                autoAdvancedFromSlug = null
+
                 scope.launch {
                     isBusy = true
                     watchHistory = userStore.recordWatchStart(item)
@@ -254,14 +255,25 @@ class MainActivity : ComponentActivity() {
                         preferDataSaver = false
                     )
                         .onSuccess { resolvedStream ->
+                            if (reqId != playbackSeq[0]) return@onSuccess
+                            if (restartRoundIfNeeded || (sessionPlayedSlugs.contains(item.slug) && item.slug != previousPlaying?.slug)) {
+                                roundSeed = System.currentTimeMillis()
+                                sessionPlayedSlugs = setOf(item.slug)
+                            } else {
+                                sessionPlayedSlugs = sessionPlayedSlugs + item.slug
+                            }
                             liveBanner = null
                             // Track which video was watched in memory/history, but always start playback from 0:00
                             playerController.startStream(item, resolvedStream, 0L)
                         }
                         .onFailure {
-                            liveBanner = "Could not start stream right now. Please retry."
+                            if (reqId == playbackSeq[0]) {
+                                liveBanner = "Could not start stream right now. Please retry."
+                            }
                         }
-                    isBusy = false
+                    if (reqId == playbackSeq[0]) {
+                        isBusy = false
+                    }
                 }
             }
 
@@ -351,9 +363,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Lifecycle.Event.ON_RESUME -> {
                             playerController.refreshNetworkStatus()
-                            if (playerController.activeItem == null) {
-                                syncLiveCatalog(silent = true)
-                            }
+                            syncLiveCatalog(silent = true)
                         }
                         else -> Unit
                     }
@@ -372,10 +382,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(autoSyncEnabled) {
                 syncLiveCatalog(silent = false)
                 while (autoSyncEnabled) {
-                    delay(45_000L)
-                    if (playerController.activeItem == null) {
-                        syncLiveCatalog(silent = true)
-                    }
+                    delay(20_000L)
+                    syncLiveCatalog(silent = true)
                 }
             }
 
@@ -525,19 +533,29 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(
                     playerController.isEnded,
+                    playingItem?.slug,
                     playerController.isExpanded,
                     isInPipMode,
-                    autoPlayNext,
-                    autoNextItem?.slug
+                    autoPlayNext
                 ) {
+                    val finishedSlug = playingItem?.slug ?: return@LaunchedEffect
+                    val nextCandidate = autoNextItem
                     if (
                         playerController.isEnded &&
                         (!playerController.isExpanded || isInPipMode) &&
                         autoPlayNext &&
-                        autoNextItem != null
+                        nextCandidate != null &&
+                        autoAdvancedFromSlug != finishedSlug
                     ) {
                         delay(2000L)
-                        stepForwardTo(autoNextItem, restartRound = isExhaustedRound)
+                        if (
+                            playerController.isEnded &&
+                            playerController.activeItem?.slug == finishedSlug &&
+                            autoAdvancedFromSlug != finishedSlug
+                        ) {
+                            autoAdvancedFromSlug = finishedSlug
+                            stepForwardTo(nextCandidate, restartRound = isExhaustedRound)
+                        }
                     }
                 }
 
@@ -603,6 +621,11 @@ class MainActivity : ComponentActivity() {
                                 history = watchHistory,
                                 isBusy = isBusy,
                                 isDarkTheme = isDarkTheme,
+                                onSearchSignal = { q ->
+                                    userStore.recordSearchSignal(q, catalog.items)
+                                    catWeights = userStore.getCategoryWeights()
+                                    tagWeights = userStore.getTagWeights()
+                                },
                                 onReshuffle = { shuffleSeed = System.currentTimeMillis() },
                                 onToggleTheme = {
                                     val next = !isDarkTheme
@@ -617,21 +640,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleLike = { handleToggleLike(it) },
                                 onToggleSave = { handleToggleSave(it) }
                             )
-                            1 -> SearchTab(
-                                shows = shows,
-                                allItems = catalog.items,
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                onSearchSignal = { q ->
-                                    userStore.recordSearchSignal(q, catalog.items)
-                                    catWeights = userStore.getCategoryWeights()
-                                    tagWeights = userStore.getTagWeights()
-                                },
-                                onPlayShow = { openShow(it) },
-                                onToggleLike = { handleToggleLike(it) },
-                                onToggleSave = { handleToggleSave(it) }
-                            )
-                            2 -> MusicTab(
+                            1 -> MusicTab(
                                 shows = shows,
                                 allItems = catalog.items,
                                 likedSlugs = likedSlugs,
@@ -641,8 +650,32 @@ class MainActivity : ComponentActivity() {
                                 tagWeights = tagWeights,
                                 personalSeed = shuffleSeed,
                                 activePlayingSlug = playingItem?.slug,
+                                onSearchSignal = { q ->
+                                    userStore.recordSearchSignal(q, catalog.items)
+                                    catWeights = userStore.getCategoryWeights()
+                                    tagWeights = userStore.getTagWeights()
+                                },
                                 onReshuffle = { shuffleSeed = System.currentTimeMillis() },
                                 onPlaySong = { openShow(it) },
+                                onPlayQueue = { title, list -> openPlayQueue(title, list) }
+                            )
+                            2 -> KidsTab(
+                                shows = shows,
+                                allItems = catalog.items,
+                                likedSlugs = likedSlugs,
+                                savedSlugs = savedSlugs,
+                                history = watchHistory,
+                                categoryWeights = catWeights,
+                                tagWeights = tagWeights,
+                                personalSeed = shuffleSeed,
+                                activePlayingSlug = playingItem?.slug,
+                                onSearchSignal = { q ->
+                                    userStore.recordSearchSignal(q, catalog.items)
+                                    catWeights = userStore.getCategoryWeights()
+                                    tagWeights = userStore.getTagWeights()
+                                },
+                                onReshuffle = { shuffleSeed = System.currentTimeMillis() },
+                                onPlayKidsShow = { openShow(it) },
                                 onPlayQueue = { title, list -> openPlayQueue(title, list) }
                             )
                             3 -> ProfileTab(

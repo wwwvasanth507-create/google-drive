@@ -117,7 +117,8 @@ import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.player.NonInteractiveVideoHost
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
-import com.lumina.stream.ui.components.HotstarPosterCard
+import com.lumina.stream.ui.components.YouTubeNextRowCard
+import com.lumina.stream.ui.components.YouTubeNextThumbCard
 import com.lumina.stream.ui.theme.LuminaGradients
 import kotlinx.coroutines.delay
 
@@ -234,19 +235,28 @@ fun StreamPlayerScreen(
 
     var countdownSeconds by remember(item.slug, controller.isEnded) { mutableStateOf<Int?>(null) }
     var countdownCancelled by remember(item.slug) { mutableStateOf(false) }
+    var autoFiredForSlug by remember(item.slug) { mutableStateOf(false) }
 
-    // Trigger brisk 3-second Auto-Play Next countdown when ANY video/song/episode ends
-    LaunchedEffect(controller.isEnded, autoPlayNext, nextEpisode?.slug, countdownCancelled) {
-        if (controller.isEnded && autoPlayNext && nextEpisode != null && !countdownCancelled) {
+    // Trigger brisk 3-second Auto-Play Next countdown strictly once per ended video
+    LaunchedEffect(controller.isEnded, item.slug, autoPlayNext, countdownCancelled) {
+        val targetNext = nextEpisode
+        if (controller.isEnded && autoPlayNext && targetNext != null && !countdownCancelled && !autoFiredForSlug) {
             if (isFullscreen && recommendedNext.isNotEmpty()) {
                 showFullscreenUpNext = true
             }
             for (sec in 3 downTo 1) {
+                if (!controller.isEnded || countdownCancelled) {
+                    countdownSeconds = null
+                    return@LaunchedEffect
+                }
                 countdownSeconds = sec
                 delay(1000L)
             }
             countdownSeconds = null
-            if (onNextClick != null) onNextClick() else onSelectEpisode(nextEpisode)
+            if (controller.isEnded && !countdownCancelled && !autoFiredForSlug) {
+                autoFiredForSlug = true
+                if (onNextClick != null) onNextClick() else onSelectEpisode(targetNext)
+            }
         } else {
             if (isFullscreen && controller.isEnded && recommendedNext.isNotEmpty()) {
                 showFullscreenUpNext = true
@@ -834,66 +844,22 @@ fun StreamPlayerScreen(
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            itemsIndexed(recommendedNext) { _, rec ->
-                                Card(
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141C33)),
-                                    modifier = Modifier
-                                        .width(154.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            showFullscreenUpNext = false
-                                            onPlayShow(rec.show)
-                                        }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(92.dp)
-                                    ) {
-                                        AsyncImage(
-                                            model = rec.show.posterUrl,
-                                            contentDescription = rec.show.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(Color.Transparent, Color(0xE6050814))
-                                                    )
-                                                )
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopStart)
-                                                .padding(6.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color(0xAA2563EB))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = rec.reason,
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1
-                                            )
-                                        }
-                                        Text(
-                                            text = rec.show.title,
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(8.dp)
-                                        )
+                            itemsIndexed(recommendedNext) { idx, rec ->
+                                YouTubeNextThumbCard(
+                                    title = rec.show.title,
+                                    thumbnailUrl = rec.show.bannerUrl.ifBlank { rec.show.posterUrl },
+                                    accentBrush = when (idx % 4) {
+                                        0 -> LuminaGradients.Ocean
+                                        1 -> LuminaGradients.Sunset
+                                        2 -> LuminaGradients.Emerald
+                                        else -> LuminaGradients.Prism
+                                    },
+                                    modifier = Modifier.width(172.dp),
+                                    onClick = {
+                                        showFullscreenUpNext = false
+                                        onPlayShow(rec.show)
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -1487,24 +1453,19 @@ fun StreamPlayerScreen(
             val rowAccents = listOf(
                 LuminaGradients.Ocean,
                 LuminaGradients.Sunset,
-                LuminaGradients.VioletGlow,
+                LuminaGradients.Emerald,
                 LuminaGradients.Prism
             )
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(recommendedNext) { idx, rec ->
-                    HotstarPosterCard(
-                        show = rec.show,
-                        isLiked = rec.show.episodes.any { likedSlugs.contains(it.slug) },
-                        isSaved = rec.show.episodes.any { savedSlugs.contains(it.slug) },
-                        badgeText = rec.reason,
+                recommendedNext.forEachIndexed { idx, rec ->
+                    YouTubeNextRowCard(
+                        title = rec.show.title,
+                        thumbnailUrl = rec.show.bannerUrl.ifBlank { rec.show.posterUrl },
                         accentBrush = rowAccents[idx % rowAccents.size],
-                        modifier = Modifier.width(156.dp),
-                        onPlay = { onPlayShow(rec.show) },
-                        onToggleLike = { onToggleShowLike(rec.show.primaryItem) },
-                        onToggleSave = { onToggleShowSave(rec.show.primaryItem) }
+                        onClick = { onPlayShow(rec.show) }
                     )
                 }
             }

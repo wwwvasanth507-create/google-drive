@@ -56,6 +56,8 @@ import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.WatchHistoryEntry
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
+import com.lumina.stream.ui.components.SectionSearchBar
+import com.lumina.stream.ui.components.YouTubeNextRowCard
 import com.lumina.stream.ui.theme.LuminaGradients
 
 @Composable
@@ -69,11 +71,13 @@ fun MusicTab(
     tagWeights: Map<String, Double>,
     personalSeed: Long,
     activePlayingSlug: String? = null,
+    onSearchSignal: (String) -> Unit = {},
     onReshuffle: () -> Unit,
     onPlaySong: (CatalogShow) -> Unit,
     onPlayQueue: (queueTitle: String, queueItems: List<MediaItem>) -> Unit
 ) {
     var selectedMood by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf("") }
 
     val personalizedSongs = remember(
         shows,
@@ -123,14 +127,22 @@ fun MusicTab(
         }
     }
 
-    val filteredSongs = remember(personalizedSongs, selectedMood, likedSlugs) {
-        when (selectedMood) {
-            "All" -> personalizedSongs
-            "Liked" -> personalizedSongs.filter { s -> s.episodes.any { likedSlugs.contains(it.slug) } }
-            else -> personalizedSongs.filter { s ->
-                s.primaryItem.tags.any { it.equals(selectedMood, ignoreCase = true) } ||
+    val filteredSongs = remember(personalizedSongs, selectedMood, searchQuery, likedSlugs) {
+        val q = searchQuery.trim().lowercase()
+        personalizedSongs.filter { s ->
+            val moodOk = when (selectedMood) {
+                "All" -> true
+                "Liked" -> s.episodes.any { likedSlugs.contains(it.slug) }
+                else -> s.primaryItem.tags.any { it.equals(selectedMood, ignoreCase = true) } ||
                     s.title.contains(selectedMood, ignoreCase = true)
             }
+            val qOk = q.isEmpty() ||
+                s.title.lowercase().contains(q) ||
+                s.episodes.any { ep ->
+                    ep.tags.any { it.lowercase().contains(q) } ||
+                        ep.title.lowercase().contains(q)
+                }
+            moodOk && qOk
         }
     }
 
@@ -247,6 +259,20 @@ fun MusicTab(
             }
         }
 
+        // Dedicated Music Search Bar
+        item {
+            SectionSearchBar(
+                query = searchQuery,
+                onQueryChange = { next ->
+                    searchQuery = next
+                    if (next.trim().length >= 2) onSearchSignal(next)
+                },
+                placeholder = "Search songs, singers & vibes...",
+                accentBrush = LuminaGradients.Sunset,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+
         // Dynamic Vibe / Mood Filter Pills
         if (moodTags.size > 1) {
             item {
@@ -267,7 +293,7 @@ fun MusicTab(
         }
 
         // 16:9 Widescreen Spotlight Carousel (Thumbnail + Song Name Only)
-        if (spotlightSongs.isNotEmpty()) {
+        if (spotlightSongs.isNotEmpty() && searchQuery.isBlank()) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
@@ -317,7 +343,7 @@ fun MusicTab(
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 AsyncImage(
-                                    model = songShow.posterUrl,
+                                    model = songShow.bannerUrl.ifBlank { songShow.posterUrl },
                                     contentDescription = songShow.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -395,7 +421,8 @@ fun MusicTab(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (selectedMood == "All") "Up Next Tracks" else "$selectedMood Tracks",
+                    text = if (searchQuery.isNotBlank()) "Music Search Results"
+                    else if (selectedMood == "All") "Up Next Tracks" else "$selectedMood Tracks",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -425,87 +452,14 @@ fun MusicTab(
                 val isActive = activePlayingSlug != null &&
                     songShow.episodes.any { it.slug == activePlayingSlug }
 
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    border = if (isActive) {
-                        BorderStroke(1.8.dp, LuminaGradients.Prism)
-                    } else {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    },
-                    elevation = CardDefaults.cardElevation(defaultElevation = if (isActive) 6.dp else 2.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 5.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onPlaySong(songShow) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(98.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Subtle glowing accent ribbon on left edge
-                        Box(
-                            modifier = Modifier
-                                .width(5.dp)
-                                .fillMaxHeight()
-                                .background(accent)
-                        )
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Pure YouTube 16:9 Rectangular Thumbnail with Floating Play Orb
-                        Box(
-                            modifier = Modifier
-                                .width(146.dp)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.Black)
-                        ) {
-                            AsyncImage(
-                                model = songShow.posterUrl,
-                                contentDescription = songShow.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(5.dp)
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(accent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isActive) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        // Only Track / Video Name cleanly displayed beside the 16:9 thumbnail
-                        Text(
-                            text = songShow.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        )
-                    }
-                }
+                YouTubeNextRowCard(
+                    title = songShow.title,
+                    thumbnailUrl = songShow.bannerUrl.ifBlank { songShow.posterUrl },
+                    isActive = isActive,
+                    accentBrush = accent,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                    onClick = { onPlaySong(songShow) }
+                )
             }
         }
     }

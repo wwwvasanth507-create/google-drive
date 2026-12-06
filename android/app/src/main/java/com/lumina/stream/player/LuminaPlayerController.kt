@@ -243,7 +243,8 @@ class LuminaPlayerController(
                         } else {
                             bufferingSinceMs = 0L
                         }
-                        isEnded = playbackState == Player.STATE_ENDED
+                        isEnded = playbackState == Player.STATE_ENDED &&
+                            (exo.duration > 0L || currentPositionMs > 1_000L)
                         if (playbackState == Player.STATE_READY) {
                             errorMessage = null
                             isEnded = false
@@ -394,6 +395,26 @@ class LuminaPlayerController(
         PictureMode.VIVID -> "contrast(1.16) brightness(1.04) saturate(1.30)"
         PictureMode.HDR_BOOST -> "contrast(1.18) brightness(1.05) saturate(1.24)"
         PictureMode.EYE_COMFORT -> "sepia(0.18) brightness(0.96) contrast(1.02)"
+    }
+
+    /**
+     * Synchronously clears isEnded and pauses active playback before resolving the next stream URL
+     * asynchronously so auto-next can never re-trigger and skip multiple videos.
+     */
+    fun beginStreamTransition() {
+        mainHandler.removeCallbacks(pendingRetryRunnable)
+        isEnded = false
+        isPlaying = false
+        isBuffering = true
+        errorMessage = null
+        hasFirstVideoFrame = false
+        bufferingSinceMs = 0L
+        if (isWebHdMode) {
+            webEngine?.stop()
+        } else {
+            player?.pause()
+            player?.stop()
+        }
     }
 
     fun startStream(item: MediaItem, stream: ResolvedStream, resumeMs: Long) {
