@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.18",
+  "version": "2026.12.06.20",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1929,6 +1929,72 @@
       "tags": [
         "Music Video",
         "HD",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "scene-tamil",
+      "title": "Scene Tamil",
+      "subtitle": "Scene is a 2026 Indian Tamil-language action-comedy crime thriller written and directed by Jithu Madhavan, starring Suriya as DSP Inbaraj alongside Nazriya Nazim and Naslen. It released in theaters on November 6, 2026.",
+      "description": "Scene Tamil in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.83 GB",
+      "poster": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/scene.jpg",
+      "banner": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/scene.jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "mookuthi-amman-2",
+      "title": "Mookuthi Amman 2",
+      "subtitle": "Mookuthi Amman 2 (also titled Mookuthi Amman 2 - Mahasakthi) is a 2026 Tamil fantasy action thriller directed by Sundar C. and starring Nayanthara. It released in theaters on November 6, 2026",
+      "description": "Mookuthi Amman 2 in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.77 GB",
+      "poster": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/Mookuthi%20Amman%202%20(2026).jpg",
+      "banner": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/Mookuthi%20Amman%202%20(2026).jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
         "2026"
       ],
       "chapters": [
