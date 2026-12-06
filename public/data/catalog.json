@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.7",
+  "version": "2026.12.06.8",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1837,6 +1837,42 @@
         "Fireheart Animation Movie Tamil",
         "Fireheart Tamil Adventure Movie",
         "Latest Tamil Dubbed Animated Movie 2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "boonie-bears-a-mystical-winter",
+      "title": "Boonie Bears | A MYSTICAL WINTER",
+      "subtitle": "Clash Tv Tamil • Official Feature",
+      "description": "Boonie Bears: Homeward Journey is a full animation movie released in Tamil on July 20, 2023. The movie is about a group of bears who have to leave their forest home and journey to ...",
+      "category": "Kids",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "1h 29m",
+      "quality": "HD Stream",
+      "sizeLabel": "203.7 MB",
+      "poster": "https://i.ytimg.com/vi/pTF9SnGERkg/hqdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/pTF9SnGERkg/hqdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "animation movie tamil",
+        "animation movie",
+        "animation tamil",
+        "tamil animation",
+        "comedy movie"
       ],
       "chapters": [
         {
