@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.11",
+  "version": "2026.12.06.12",
   "streamBaseUrl": "",
   "heroTitle": "Today",
   "heroSlugs": [
@@ -1873,6 +1873,42 @@
         "animation tamil",
         "tamil animation",
         "comedy movie"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "the-wandering-earth-full-movie-tamil-sci-fi-action-movie-tamil-d",
+      "title": "The Wandering Earth - Full Movie Tamil | Sci-Fi Action Movie | Tamil Dubbed Full Movie | IOF Tamil",
+      "subtitle": "IOF - Tamil • Official Feature",
+      "description": "Connected with us.! Subscribe to Indo Overseas Movies 👉 Subscribe to IOF Hindi 👉 Subscribe to IOF Telugu 👉 Subscribe to IOF Tamil 👉 Follow Us On Facebook : Twitter : Instagram ...",
+      "category": "Movies",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "2h 56m",
+      "quality": "HD Stream",
+      "sizeLabel": "571.4 MB",
+      "poster": "https://i.ytimg.com/vi/8DWl98lDFJ0/maxresdefault.jpg",
+      "banner": "https://i.ytimg.com/vi/8DWl98lDFJ0/maxresdefault.jpg",
+      "directUrl": "",
+      "tags": [
+        "wandering earth 2 tamil full movie",
+        "wandering earth tamil dubbed",
+        "sci fi full movie tamil",
+        "chinese movie tamil dubbed",
+        "tamil dubbed movies 2026"
       ],
       "chapters": [
         {
