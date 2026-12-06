@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.15",
+  "version": "2026.12.06.16",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1862,6 +1862,39 @@
         "sci fi full movie tamil",
         "chinese movie tamil dubbed",
         "tamil dubbed movies 2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "96",
+      "title": "96",
+      "subtitle": "Tamil",
+      "description": "96 in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p R2",
+      "sizeLabel": "1.44 GB",
+      "poster": "https://pub-3a20b20ba63648f4bad36db00759850e.r2.dev/96%20poster.jpg",
+      "banner": "https://pub-3a20b20ba63648f4bad36db00759850e.r2.dev/96%20poster.jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2026"
       ],
       "chapters": [
         {
