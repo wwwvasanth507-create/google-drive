@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.05.17",
+  "version": "2026.12.06.4",
   "streamBaseUrl": "",
   "heroTitle": "ARINITHA",
   "heroSlugs": [
@@ -1629,6 +1629,142 @@
         "Kumki Songs",
         "Kumki Videos",
         "Kumki Trailers"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "lady-gaga-bloody-mary-tiktok-remix-speed-up-wednesday-dance-scen",
+      "title": "Lady Gaga - Bloody Mary (TikTok Remix | Speed Up) | Wednesday Dance Scene",
+      "subtitle": "itsAirLow • Official Feature",
+      "description": "Like and turn on the '🔔' to get notifications for new uploads! ▸Listen on Spotify : ▸Spotify Playlist : ► itsAirLow ▸ Linktree: ► Lady Gaga ▸ ▸ ► Netflix ► SubmitHub ▸ for song su...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "3m 12s",
+      "quality": "HD Stream",
+      "sizeLabel": "16.0 MB",
+      "poster": "/posters/lady-gaga-bloody-mary-tiktok-remix-speed-up-wednesday-dance-scen.jpg",
+      "banner": "/posters/lady-gaga-bloody-mary-tiktok-remix-speed-up-wednesday-dance-scen.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "kalyani-with-shreya-ghoshal-official-music-video-arjn-kds-fifty4",
+      "title": "KALYANI (with Shreya Ghoshal) OFFICIAL MUSIC VIDEO | ARJN | KDS | FIFTY4 | RONN | SHREYA GHOSHAL |",
+      "subtitle": "MONEY VERSE RECORDS • Official Feature",
+      "description": "STARRING SANIYA IYAPPAN FT SHREYA GHOSHAL WRITTEN BY: FIFTY4, SUHAS MOIDEEN, PULKIT SINGH ADDITIONAL COMPOSITION: KESHAV TYOHAR ADDITIONAL PRODUCTION: KESHAV TYOHAR, JONY BEATS MIX...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 47s",
+      "quality": "HD Stream",
+      "sizeLabel": "19.8 MB",
+      "poster": "/posters/kalyani-with-shreya-ghoshal-official-music-video-arjn-kds-fifty4.jpg",
+      "banner": "/posters/kalyani-with-shreya-ghoshal-official-music-video-arjn-kds-fifty4.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "allu-arjun-mass-action-tamil-dubbed-full-movie-fahadh-faasil-ras",
+      "title": "Allu Arjun Mass Action Tamil Dubbed Full Movie | Fahadh Faasil | Rashmika Mandanna",
+      "subtitle": "Kyra Talkies • Official Feature",
+      "description": "Watch Allu Arjun's blockbuster Tamil dubbed full movie starring Rashmika Mandanna, Fahadh Faasil, Sunil, Rao Ramesh and Anasuya Bharadwaj in Full HD. Experience an explosive South ...",
+      "category": "Movies",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "2h 52m",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "/posters/allu-arjun-mass-action-tamil-dubbed-full-movie-fahadh-faasil-ras.jpg",
+      "banner": "/posters/allu-arjun-mass-action-tamil-dubbed-full-movie-fahadh-faasil-ras.jpg",
+      "directUrl": "",
+      "tags": [
+        "youtube videos",
+        "tamil junction",
+        "tamil movies"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "lubber-pandhu-movie-tamil-hd-blackbustermovie-sport-romance-hari",
+      "title": "Lubber Pandhu Movie Tamil HD | BlackbusterMovie | Sport/Romance | Harish Kalyan | Sanjana | Dinesh",
+      "subtitle": "Tamil Movie Hubbz • Official Feature",
+      "description": "Lubber Pandhu 🎬🍿 CBFC: U 2024 Sport/Romance. 2h 24m📈 Full Cast & Crew Harish Kalyan Dinesh Sanjana Swasika Vijay Jensan Diwakar Bala Saravanan. Kaali Venkat Trichy. Saravana Kum...",
+      "category": "Movies",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "2h 22m",
+      "quality": "HD Stream",
+      "sizeLabel": "627.5 MB",
+      "poster": "/posters/lubber-pandhu-movie-tamil-hd-blackbustermovie-sport-romance-hari.jpg",
+      "banner": "/posters/lubber-pandhu-movie-tamil-hd-blackbustermovie-sport-romance-hari.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
+        "2026"
       ],
       "chapters": [
         {
