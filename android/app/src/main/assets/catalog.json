@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.12",
+  "version": "2026.12.06.13",
   "streamBaseUrl": "",
   "heroTitle": "Today",
   "heroSlugs": [
@@ -53,53 +53,6 @@
         }
       ],
       "banner": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/varisu-tamil.jpg"
-    },
-    {
-      "slug": "spark-goat",
-      "title": "Spark — The Greatest Of All Time",
-      "subtitle": "2024 • Music Cinema • Thalapathy Vijay • Yuvan Shankar Raja",
-      "description": "High-octane theatrical music showcase directed by Venkat Prabhu, tuned for rich studio audio clarity and instant smooth playback on any connection.",
-      "category": "Music Cinema",
-      "badge": "MUSIC PREMIERE",
-      "year": "2024",
-      "durationLabel": "3m 45s",
-      "quality": "MP4 Stream",
-      "sizeLabel": "14.7 MB",
-      "poster": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/spark-goat.jpg",
-      "directUrl": "",
-      "tags": [
-        "Music Video",
-        "Dance",
-        "Theatrical",
-        "2024"
-      ],
-      "chapters": [
-        {
-          "label": "Opening Groove",
-          "timeSeconds": 0,
-          "description": "Synth intro & title sequence",
-          "tint": "#1a73e8"
-        },
-        {
-          "label": "First Verse Drop",
-          "timeSeconds": 38,
-          "description": "Lead entry & beat switch",
-          "tint": "#7c3aed"
-        },
-        {
-          "label": "Main Spark Chorus",
-          "timeSeconds": 88,
-          "description": "Signature hook & stage choreography",
-          "tint": "#ea4335"
-        },
-        {
-          "label": "Grand Finale",
-          "timeSeconds": 145,
-          "description": "Full-cast closing showcase",
-          "tint": "#34a853"
-        }
-      ],
-      "banner": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/spark-goat.jpg"
     },
     {
       "slug": "solo-leveling-s1-e01",
