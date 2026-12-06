@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.5",
+  "version": "2026.12.06.6",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1765,6 +1765,42 @@
         "Music Video",
         "HD",
         "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "mighty-eagle-angrybirds-tamil-dubbed-comedy-movie-scene",
+      "title": "MIGHTY EAGLE பாக்க போன எடத்துல ஒரு அதிர்ச்சி | Angrybirds | Tamil Dubbed Comedy Movie Scene",
+      "subtitle": "Hollywood Tamil • Official Feature",
+      "description": "Subscribe to watch latest Hollywood Movies Dubbed in Tamil - The Angry Birds Movie is a 2016 animated comedy film based on the Angry Birds video game series. It was directed by Cla...",
+      "category": "Kids",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "8m 58s",
+      "quality": "HD Stream",
+      "sizeLabel": "41.9 MB",
+      "poster": "/posters/mighty-eagle-angrybirds-tamil-dubbed-comedy-movie-scene.jpg",
+      "banner": "/posters/mighty-eagle-angrybirds-tamil-dubbed-comedy-movie-scene.jpg",
+      "directUrl": "",
+      "tags": [
+        "hollywood tamil",
+        "angry birds",
+        "angry birds movie",
+        "angry birds movie scenes",
+        "angry birds movie clips"
       ],
       "chapters": [
         {
