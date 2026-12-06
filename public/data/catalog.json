@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.6",
+  "version": "2026.12.06.7",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1801,6 +1801,42 @@
         "angry birds movie",
         "angry birds movie scenes",
         "angry birds movie clips"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "fire-mario-2026-tamil-dubbed-latest-animated-adventure-full-movi",
+      "title": "Fire Mario (2026) Tamil Dubbed | Latest Animated Adventure | Full Movie",
+      "subtitle": "IOF - Tamil • Official Feature",
+      "description": "#Fireheart #tamildubbedmovie Dubbed #AnimatedMovie #Animation #AdventureMovie #tamilcinema Movies #FullMovie #fireheart #ActionAnimation #Blockbuster2025 #Mario Connected with us.!...",
+      "category": "Kids",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "1h 24m",
+      "quality": "HD Stream",
+      "sizeLabel": "284.4 MB",
+      "poster": "/posters/fire-mario-2026-tamil-dubbed-latest-animated-adventure-full-movi.jpg",
+      "banner": "/posters/fire-mario-2026-tamil-dubbed-latest-animated-adventure-full-movi.jpg",
+      "directUrl": "",
+      "tags": [
+        "Fireheart Tamil Dubbed Full Movie",
+        "Fireheart Tamil Dubbed 2025",
+        "Fireheart Animation Movie Tamil",
+        "Fireheart Tamil Adventure Movie",
+        "Latest Tamil Dubbed Animated Movie 2025"
       ],
       "chapters": [
         {
