@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.16",
+  "version": "2026.12.06.17",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1894,6 +1894,40 @@
       "directUrl": "",
       "tags": [
         "Movies",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "thaai-kizavi-tamil-full-movie",
+      "title": "THAAI KIzavi tamil full movie",
+      "subtitle": "TAMIL FULL MOVIES • Official Feature",
+      "description": "THAAI KIzavi tamil full movie in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "2h 22m",
+      "quality": "HD Stream",
+      "sizeLabel": "493.3 MB",
+      "poster": "https://pub-14f9634923424ddb9677447687e15ac5.r2.dev/thaai-kizhavi-review-megathread-v0-pih8ussc7ulg1.webp",
+      "banner": "https://pub-14f9634923424ddb9677447687e15ac5.r2.dev/thaai-kizhavi-review-megathread-v0-pih8ussc7ulg1.webp",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
         "2026"
       ],
       "chapters": [
