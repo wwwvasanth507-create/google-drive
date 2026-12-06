@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.20",
+  "version": "2026.12.06.21",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1992,6 +1992,39 @@
       "sizeLabel": "1.77 GB",
       "poster": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/Mookuthi%20Amman%202%20(2026).jpg",
       "banner": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/Mookuthi%20Amman%202%20(2026).jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "ranabaali",
+      "title": "Ranabaali",
+      "subtitle": "Ranabaali is a 2026 Telugu historical action drama directed by Rahul Sankrityan, starring Vijay Deverakonda and Rashmika Mandanna. Set in 19th-century Rayalaseema during British rule and the famine of the 1870s, it follows a rebellious local warrior who stands up against colonial officials seizing grain supplies and exploiting his people",
+      "description": "Ranabaali in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.50 GB",
+      "poster": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/Ranabaali%20poster.jpg",
+      "banner": "https://pub-a92e944793ba4865a831bc2a6170ff37.r2.dev/Ranabaali%20poster.jpg",
       "directUrl": "",
       "tags": [
         "Movies",
