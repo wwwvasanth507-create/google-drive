@@ -1,12 +1,9 @@
 {
-  "version": "2026.12.06.10",
+  "version": "2026.12.06.11",
   "streamBaseUrl": "",
   "heroTitle": "Today",
   "heroSlugs": [
-    "varisu-tamil",
-    "solo-leveling",
-    "carol-of-the-bells",
-    "roundtable-rival"
+    "solo-leveling"
   ],
   "items": [
     {
