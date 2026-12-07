@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.07.16",
+  "version": "2026.12.08.1",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -2601,6 +2601,39 @@
         "Hiphop Tamizha (Musical Artist)",
         "Vishnu (Film Actor)",
         "Mia George (Film Actor)"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "jailer",
+      "title": "Jailer",
+      "subtitle": "Jailer is a 2023 Indian Tamil-language action comedy directed by Nelson Dilipkumar, starring Rajinikanth as a retired jailer (\"Tiger\" Muthuvel Pandian) who is pulled back into a dark criminal underworld after his family and cop son are threatened by an idol-smuggling gang.",
+      "description": "Jailer in LUMINA Cinema.",
+      "category": "Music Cinema",
+      "badge": "HD STREAM",
+      "year": "2023",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "2.98 GB",
+      "poster": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Jailer%20poster.jpg",
+      "banner": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Jailer%20poster.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Cinema",
+        "2023"
       ],
       "chapters": [
         {

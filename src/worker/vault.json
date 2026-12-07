@@ -520,5 +520,12 @@
     "sourceId": "",
     "mimeType": "video/mp4",
     "ext": "mp4"
+  },
+  "jailer": {
+    "r2Key": "jailer.mkv",
+    "r2Url": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/%5BMM%5D%20Jailer%20(2023)%20Tamil%20WEB-DL%201080p%20(DD%2B5.1%20640Kbps.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }
