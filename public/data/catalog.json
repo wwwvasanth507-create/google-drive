@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.06.21",
+  "version": "2026.12.07.16",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -2029,6 +2029,578 @@
       "tags": [
         "Movies",
         "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "full-video-yedhayya-saami-ranabaali-vijay-deverakonda-rashmika-r",
+      "title": "Full Video: Yedhayya Saami | Ranabaali | Vijay Deverakonda, Rashmika | Rahul Sankrityan | Ajay–Atul",
+      "subtitle": "T-Series Tamil • Official Feature",
+      "description": "The most awaited first single from #Ranabaali is OUT! ❤️‍🔥 Experience the soulful #YedhayyaSaami, composed by Ajay–Atul, featuring the voices of Karthik & Shweta Mohan. Starring: ...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "6m 17s",
+      "quality": "HD Stream",
+      "sizeLabel": "21.3 MB",
+      "poster": "/posters/full-video-yedhayya-saami-ranabaali-vijay-deverakonda-rashmika-r.jpg",
+      "banner": "/posters/full-video-yedhayya-saami-ranabaali-vijay-deverakonda-rashmika-r.jpg",
+      "directUrl": "",
+      "tags": [
+        "YedhayyaSaami",
+        "YedhayyaSaami Tamil",
+        "YedhayyaSaami Song",
+        "YedhayyaSaami Full Song",
+        "YedhayyaSaami Video Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "naam-2-kannoram-official-video-4k-t-suriavelan-stephen-zechariah",
+      "title": "Naam 2 - Kannoram Official Video [4K] - T Suriavelan | Stephen Zechariah ft Srinisha Jayaseelan",
+      "subtitle": "360 Entertainment Productions • Official Feature",
+      "description": "#kannoram #tsuriavelan #stephenzechariah Full Video on Naam S2 Ep7 - Watch Full Episodes : Follow us on Social Media: Director/Lyricist/Editor: T Suriavelan Composer/Singer/Actor: ...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "5m 14s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "/posters/naam-2-kannoram-official-video-4k-t-suriavelan-stephen-zechariah.jpg",
+      "banner": "/posters/naam-2-kannoram-official-video-4k-t-suriavelan-stephen-zechariah.jpg",
+      "directUrl": "",
+      "tags": [
+        "360 entertainment",
+        "Amazon prime",
+        "Best Tamil series",
+        "India",
+        "Kgf"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "maruthu-karuvakaatu-karuvaaya-video-vishal-sri-divya-d-imman",
+      "title": "Maruthu - Karuvakaatu Karuvaaya Video | Vishal, Sri Divya | D. Imman",
+      "subtitle": "SonyMusicSouthVEVO • Official Feature",
+      "description": "Watch the signature light on the ears melody of D.Imman in this Lyric video of Karuvakaatu Karuvaaya from the film Maruthu in the lyrics of Vairamuthu. This track has Vandana Srini...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 13s",
+      "quality": "HD Stream",
+      "sizeLabel": "11.9 MB",
+      "poster": "/posters/maruthu-karuvakaatu-karuvaaya-video-vishal-sri-divya-d-imman.jpg",
+      "banner": "/posters/maruthu-karuvakaatu-karuvaaya-video-vishal-sri-divya-d-imman.jpg",
+      "directUrl": "",
+      "tags": [
+        "Maruthu Karuvakaatu Karuvaaya Video",
+        "Maruthu",
+        "Maruthu Official Songs",
+        "Maruthu Official Videos",
+        "Maruthu Official HD Songs"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "sirai-neelothi-video-song-vikram-prabhu-l-k-akshay-kumar-justin-",
+      "title": "Sirai - Neelothi Video Song |Vikram Prabhu|L K Akshay Kumar| Justin Prabhakaran|Suresh R | 7 Screen",
+      "subtitle": "Seven Screen Studio • Official Feature",
+      "description": "Presenting the Official Video Song of ‘Neelothi’ from Sirai #Sirai #Neelothi Song Name: Neelothi Singers: Sooraj Santhosh, Chinmayi Sripada Lyrics: Sarathi Movie Credits: Starring:...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 57s",
+      "quality": "HD Stream",
+      "sizeLabel": "13.4 MB",
+      "poster": "/posters/sirai-neelothi-video-song-vikram-prabhu-l-k-akshay-kumar-justin-.jpg",
+      "banner": "/posters/sirai-neelothi-video-song-vikram-prabhu-l-k-akshay-kumar-justin-.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "jeeva-ovvundraai-thirudugiraai-video-song-vishnu-sri-divya-d-imm",
+      "title": "Jeeva - Ovvundraai Thirudugiraai Video Song | Vishnu, Sri Divya | D. Imman",
+      "subtitle": "SonyMusicSouthVEVO • Official Feature",
+      "description": "Ovvundraai Thirudugiraai: Ovvundraai Thirudugiraai from 'Jeeva' is a beautiful love number sung by Karthik & Bhavya Pandit. Written by Vairamuthu, the song features Viishnu Vishal ...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 29s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "/posters/jeeva-ovvundraai-thirudugiraai-video-song-vishnu-sri-divya-d-imm.jpg",
+      "banner": "/posters/jeeva-ovvundraai-thirudugiraai-video-song-vishnu-sri-divya-d-imm.jpg",
+      "directUrl": "",
+      "tags": [
+        "Jeeva Ovvundraai Thirudugiraai Video",
+        "Jeeva",
+        "Jeeva Songs",
+        "Jeeva Videos",
+        "Jeeva Trailers"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "viduthalai-part-1-kaattumalli-video-vetri-maaran-ilaiyaraaja-soo",
+      "title": "Viduthalai Part 1 - Kaattumalli Video | Vetri Maaran | Ilaiyaraaja | Soori | Vijay Sethupathi",
+      "subtitle": "Sony Music South • Official Feature",
+      "description": "#viduthalai #illayaraja #soori #Kaattumalli Movie - Viduthalai part 1 Song : Kaattumalli Singers : Ilaiyaraaja, Ananya Bhat Lyricist : Ilaiyaraaja Music Composer :- ILAIYARAAJA Stu...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "5m 14s",
+      "quality": "HD Stream",
+      "sizeLabel": "14.2 MB",
+      "poster": "/posters/viduthalai-part-1-kaattumalli-video-vetri-maaran-ilaiyaraaja-soo.jpg",
+      "banner": "/posters/viduthalai-part-1-kaattumalli-video-vetri-maaran-ilaiyaraaja-soo.jpg",
+      "directUrl": "",
+      "tags": [
+        "Sony Music South",
+        "Sony Music",
+        "Latest Song",
+        "Tamil song",
+        "Tamil Latest Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "media-1796666843079",
+      "title": "உயிர் உருவாத உருக்குலைக்காத. என்னில் வந்து சேர நீ யோசிக்காத",
+      "subtitle": "Consciousness Lyrics • Official Feature",
+      "description": "#tamillovelyrics #tamilsongs",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 5s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "/posters/media-1796666843079.jpg",
+      "banner": "/posters/media-1796666843079.jpg",
+      "directUrl": "",
+      "tags": [
+        "Music Video",
+        "HD",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "rathinamo-official-music-video-saurav-srisan-tanisha-gnanavel-vi",
+      "title": "Rathinamo - Official Music Video | Saurav Srisan | Tanisha Gnanavel | Vidhu, Yogalakshmi |TamilIndie",
+      "subtitle": "Sony Music South • Official Feature",
+      "description": "Some feelings don’t need to be explained. They simply appear, like a butterfly in the quiet, and softly lead you home. A love that grows older and only grows deeper, one that doesn...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "3m 10s",
+      "quality": "HD Stream",
+      "sizeLabel": "10.7 MB",
+      "poster": "/posters/rathinamo-official-music-video-saurav-srisan-tanisha-gnanavel-vi.jpg",
+      "banner": "/posters/rathinamo-official-music-video-saurav-srisan-tanisha-gnanavel-vi.jpg",
+      "directUrl": "",
+      "tags": [
+        "Sony Music South",
+        "Sony Music",
+        "Latest Song",
+        "Tamil song",
+        "Tamil Latest Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "psycho-unna-nenachu-video-udhayanidhi-stalin-aditi-rao-hydari-il",
+      "title": "Psycho - Unna Nenachu Video | Udhayanidhi Stalin, Aditi Rao Hydari | Ilayaraja",
+      "subtitle": "SonyMusicSouthVEVO • Official Feature",
+      "description": "Presenting the inimitable Maestro #Ilaiyaraaja melody for #Mysskin's thriller #Psycho! #UnnaNenachu in the scintillating vocals of #SidSriram written by Kabilan is a melody that wi...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "3m 55s",
+      "quality": "HD Stream",
+      "sizeLabel": "10.3 MB",
+      "poster": "/posters/psycho-unna-nenachu-video-udhayanidhi-stalin-aditi-rao-hydari-il.jpg",
+      "banner": "/posters/psycho-unna-nenachu-video-udhayanidhi-stalin-aditi-rao-hydari-il.jpg",
+      "directUrl": "",
+      "tags": [
+        "Sony Music South",
+        "Sony Music",
+        "Latest Tamil Songs",
+        "Tamil Trailers",
+        "Tamil Song Videos"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "rajinimurugan-un-mele-oru-kannu-8k-4k-video-song-sivakarthikeyan",
+      "title": "Rajinimurugan - Un Mele Oru Kannu 8K/4K Video Song | Sivakarthikeyan, Keerthi Suresh| D. Imman",
+      "subtitle": "Sony Music South • Official Feature",
+      "description": "Experience your favorite song live never before in stunning 8K Ultra HD. Song Name - Un Mele Oru Kannu Movie - Rajinimurugan Singer - Jithin Raj & Mahalakshmi Iyer Music - D. Imman...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 27s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "/posters/rajinimurugan-un-mele-oru-kannu-8k-4k-video-song-sivakarthikeyan.jpg",
+      "banner": "/posters/rajinimurugan-un-mele-oru-kannu-8k-4k-video-song-sivakarthikeyan.jpg",
+      "directUrl": "",
+      "tags": [
+        "Sony Music South",
+        "Sony Music",
+        "Latest Song",
+        "Tamil song",
+        "Tamil Latest Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "thaarame-thaarame-video-song-kadaram-kondan-abi-hassan-akshara-h",
+      "title": "Thaarame Thaarame Video Song | Kadaram Kondan | Abi Hassan, Akshara Haasan | Sid Sriram | Ghibran",
+      "subtitle": "Muzik247 • Official Feature",
+      "description": "Presenting the Video Song of Thaarame Thaarame from the Movie Kadaram Kondan. Thaarame Thaarame is a romantic serenade sung by sid sriram as the lead vocal with Ghibran composing i...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "3m",
+      "quality": "HD Stream",
+      "sizeLabel": "7.9 MB",
+      "poster": "/posters/thaarame-thaarame-video-song-kadaram-kondan-abi-hassan-akshara-h.jpg",
+      "banner": "/posters/thaarame-thaarame-video-song-kadaram-kondan-abi-hassan-akshara-h.jpg",
+      "directUrl": "",
+      "tags": [
+        "kadaram kondan songs",
+        "Thaarame Thaarame song",
+        "Tharame Tharame",
+        "Tharame Tharame video song gibhran songs",
+        "kadaram kondan video song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "dang-dang-manam-kothi-paravai-sivakarthikeyan-athmiya-rajan-ezhi",
+      "title": "Dang Dang - Manam Kothi Paravai | Sivakarthikeyan | Athmiya Rajan | Ezhil | D Imman",
+      "subtitle": "VYRL South • Official Feature",
+      "description": "Listen to the energetic tune Dang Dang from Manam Kothi Paravai movie starring Sivakarthikeyan, Athmiya Rajan, Music Composed by D Imman, and Directed by Ezhil. #ManamKothiParavai ...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 23s",
+      "quality": "HD Stream",
+      "sizeLabel": "3.7 MB",
+      "poster": "/posters/dang-dang-manam-kothi-paravai-sivakarthikeyan-athmiya-rajan-ezhi.jpg",
+      "banner": "/posters/dang-dang-manam-kothi-paravai-sivakarthikeyan-athmiya-rajan-ezhi.jpg",
+      "directUrl": "",
+      "tags": [
+        "vyrl south",
+        "manam kothi paravai",
+        "sivakarthikeyan",
+        "sk",
+        "sk songs"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "chandi-veeran-tamil-movie-alunguraen-kulunguraen-video-song-atha",
+      "title": "Chandi Veeran | Tamil Movie | Alunguraen Kulunguraen | Video Song | Atharvaa Murali | TrendMusic",
+      "subtitle": "TrendMusic • Official Feature",
+      "description": "Watch the most romantic melody of the year, Alunguraen Kulunguraen from the successful Tamil movie Chandi Veeran Feel free to follow & chat with us on Instagram - Cast: Atharvaa Mu...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 9s",
+      "quality": "HD Stream",
+      "sizeLabel": "HD Stream",
+      "poster": "/posters/chandi-veeran-tamil-movie-alunguraen-kulunguraen-video-song-atha.jpg",
+      "banner": "/posters/chandi-veeran-tamil-movie-alunguraen-kulunguraen-video-song-atha.jpg",
+      "directUrl": "",
+      "tags": [
+        "Chandi Veeran",
+        "Music Video (TV Genre)",
+        "Atharvaa (Film Actor)",
+        "Atharva Murali",
+        "Anandhi"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "enna-solla-pogirai-official-video-song-kandukondain-kandukondain",
+      "title": "Enna Solla Pogirai Official Video Song | Kandukondain Kandukondain | Ajith Kumar | AR Rahman | Tabu",
+      "subtitle": "Kalaippuli S Thanu • Official Feature",
+      "description": "For more latest songs & videos, subscribe 👉 Relive the magic of #ARRahman's music with the official video of #EnnaSollaPogirai from #KandukondainKandukondain. Immerse yourself in ...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "5m 44s",
+      "quality": "HD Stream",
+      "sizeLabel": "16.8 MB",
+      "poster": "/posters/enna-solla-pogirai-official-video-song-kandukondain-kandukondain.jpg",
+      "banner": "/posters/enna-solla-pogirai-official-video-song-kandukondain-kandukondain.jpg",
+      "directUrl": "",
+      "tags": [
+        "Enna Solla Pogirai Official Video Song",
+        "Kandukondain Kandukondain",
+        "Ajith Kumar",
+        "AR Rahman",
+        "Tabu"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "full-video-piriyadha-enna-pattas-dhanush-sneha-vijay-yesudas-nir",
+      "title": "Full Video : Piriyadha Enna | Pattas | Dhanush, Sneha | Vijay Yesudas, Niranjana | Vivek - Mervin",
+      "subtitle": "T-Series Tamil • Official Feature",
+      "description": "T-Series Tamil Presenting the full video song \"Piriyadha Enna\" from Pattas Tamil movie. Starring Dhanush, Mehreen Pirzada, Sneha. Cast : Dhanush, Sneha, Mehreen Pirzada, Naveen Cha...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "2m 51s",
+      "quality": "HD Stream",
+      "sizeLabel": "7.6 MB",
+      "poster": "/posters/full-video-piriyadha-enna-pattas-dhanush-sneha-vijay-yesudas-nir.jpg",
+      "banner": "/posters/full-video-piriyadha-enna-pattas-dhanush-sneha-vijay-yesudas-nir.jpg",
+      "directUrl": "",
+      "tags": [
+        "Piriyadha Enna",
+        "Piriyadha Enna Video Song",
+        "offical Piriyadha Enna Video Song",
+        "Latest Pattas video Track",
+        "offical Latest Piriyadha Enna video Song"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "kadhale-kadhale-video-song-indru-netru-naalai-vishnu-vishal-mia-",
+      "title": "Kadhale Kadhale Video Song | Indru Netru Naalai | Vishnu Vishal | Mia George | Hiphop Tamizha",
+      "subtitle": "Think Music India • Official Feature",
+      "description": "Indru Netru Naalai is an Tamil science fiction-comedy film, directed by newcomer Ravi Kumar.R and jointly produced by Thirukumaran Entertainment and Studio Green. It features Vishn...",
+      "category": "Music Cinema",
+      "badge": "HD VIDEO",
+      "year": "2026",
+      "durationLabel": "4m 55s",
+      "quality": "HD Stream",
+      "sizeLabel": "14.0 MB",
+      "poster": "/posters/kadhale-kadhale-video-song-indru-netru-naalai-vishnu-vishal-mia-.jpg",
+      "banner": "/posters/kadhale-kadhale-video-song-indru-netru-naalai-vishnu-vishal-mia-.jpg",
+      "directUrl": "",
+      "tags": [
+        "Hip Hop (Musical Genre)",
+        "Indru Netru Naalai",
+        "Hiphop Tamizha (Musical Artist)",
+        "Vishnu (Film Actor)",
+        "Mia George (Film Actor)"
       ],
       "chapters": [
         {
