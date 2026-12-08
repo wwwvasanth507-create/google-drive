@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.08.1",
+  "version": "2026.12.08.3",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -2618,11 +2618,11 @@
       ]
     },
     {
-      "slug": "jailer",
-      "title": "Jailer",
-      "subtitle": "Jailer is a 2023 Indian Tamil-language action comedy directed by Nelson Dilipkumar, starring Rajinikanth as a retired jailer (\"Tiger\" Muthuvel Pandian) who is pulled back into a dark criminal underworld after his family and cop son are threatened by an idol-smuggling gang.",
-      "description": "Jailer in LUMINA Cinema.",
-      "category": "Music Cinema",
+      "slug": "new-title",
+      "title": "New Title",
+      "subtitle": "2023 • HD Stream",
+      "description": "New Title in LUMINA Cinema.",
+      "category": "Movies",
       "badge": "HD STREAM",
       "year": "2023",
       "durationLabel": "HD Stream",
@@ -2632,7 +2632,7 @@
       "banner": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Jailer%20poster.jpg",
       "directUrl": "",
       "tags": [
-        "Music Cinema",
+        "Movies",
         "2023"
       ],
       "chapters": [
