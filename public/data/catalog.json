@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.08.3",
+  "version": "2026.12.08.7",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -2618,10 +2618,10 @@
       ]
     },
     {
-      "slug": "new-title",
-      "title": "New Title",
-      "subtitle": "2023 • HD Stream",
-      "description": "New Title in LUMINA Cinema.",
+      "slug": "jailer",
+      "title": "Jailer",
+      "subtitle": "Jailer is a 2023 Indian Tamil-language action comedy directed by Nelson Dilipkumar, starring Rajinikanth as a retired jailer (\"Tiger\" Muthuvel Pandian) who is pulled back into a dark criminal underworld after his family and cop son are threatened by an idol-smuggling gang.",
+      "description": "Jailer in LUMINA Cinema.",
       "category": "Movies",
       "badge": "HD STREAM",
       "year": "2023",
@@ -2634,6 +2634,72 @@
       "tags": [
         "Movies",
         "2023"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "jailer-2",
+      "title": "Jailer 2",
+      "subtitle": "Jailer 2 is a 2026 Indian Tamil-language action comedy directed by Nelson Dilipkumar and starring Rajinikanth as \"Tiger\" Muthuvel Pandian, which released worldwide on October 15, 2026. A direct sequel to Jailer (2023), it follows Muthuvel Pandian as he steps back into action after his peaceful life is threatened by criminal forces",
+      "description": "Jailer 2 in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "2.99 GB",
+      "poster": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Jailer%202%20poster.jpg",
+      "banner": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Jailer%202%20poster.jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "project-hail-mary",
+      "title": "Project Hail Mary",
+      "subtitle": "Project Hail Mary is a 2026 sci-fi film directed by Phil Lord and Christopher Miller and starring Ryan Gosling as Ryland Grace, a science teacher who wakes up on a spaceship with amnesia on a mission to save Earth's dying sun. Based on Andy Weir's 2021 novel, the film runs 2 hours and 36 minutes and is rated PG-13 (UA13+ in India)",
+      "description": "Project Hail Mary in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p R2",
+      "sizeLabel": "2.16 GB",
+      "poster": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Project%20Hail%20Mary%202026.jpg",
+      "banner": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/Project%20Hail%20Mary%202026.jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2026"
       ],
       "chapters": [
         {

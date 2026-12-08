@@ -521,11 +521,25 @@
     "mimeType": "video/mp4",
     "ext": "mp4"
   },
-  "new-title": {
-    "r2Key": "new-title.mkv",
+  "jailer": {
+    "r2Key": "jailer.mkv",
     "r2Url": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/%5BMM%5D%20Jailer%20(2023)%20Tamil%20WEB-DL%201080p%20(DD%2B5.1%20640Kbps.mkv",
     "sourceId": "",
     "mimeType": "video/x-matroska",
     "ext": "mkv"
+  },
+  "jailer-2": {
+    "r2Key": "jailer-2.mkv",
+    "r2Url": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/%5BMS%5D%20Jailer%202%20(2026)%20Tamil%20WEB-DL%201080p%20(DD%2B5.1%20640Kb.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
+  },
+  "project-hail-mary": {
+    "r2Key": "project-hail-mary.mp4",
+    "r2Url": "https://pub-a4b0e1c5d6a8410d807608ea405afdb2.r2.dev/isaiDub.io%20-%20Project%20Hail%20Mary%202026%20Original%201080p%20HD.mp4",
+    "sourceId": "",
+    "mimeType": "video/mp4",
+    "ext": "mp4"
   }
 }
