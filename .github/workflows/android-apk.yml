@@ -35,15 +35,18 @@ jobs:
         run: chmod +x android/gradlew
 
       - name: Decode release keystore if secrets are configured
-        if: ${{ secrets.LUMINA_KEYSTORE_BASE64 != '' }}
+        env:
+          LUMINA_KEYSTORE_BASE64: ${{ secrets.LUMINA_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p android/keystore
-          echo "${{ secrets.LUMINA_KEYSTORE_BASE64 }}" | base64 -d > android/keystore/lumina-release.jks
+          if [ -n "${LUMINA_KEYSTORE_BASE64:-}" ]; then
+            mkdir -p android/keystore
+            echo "$LUMINA_KEYSTORE_BASE64" | base64 -d > android/keystore/lumina-release.jks
+            echo "LUMINA_KEYSTORE_PATH=keystore/lumina-release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Debug & Production Release APKs
         working-directory: android
         env:
-          LUMINA_KEYSTORE_PATH: ${{ secrets.LUMINA_KEYSTORE_BASE64 != '' && 'keystore/lumina-release.jks' || '' }}
           LUMINA_KEYSTORE_PASSWORD: ${{ secrets.LUMINA_KEYSTORE_PASSWORD }}
           LUMINA_KEY_ALIAS: ${{ secrets.LUMINA_KEY_ALIAS }}
           LUMINA_KEY_PASSWORD: ${{ secrets.LUMINA_KEY_PASSWORD }}
