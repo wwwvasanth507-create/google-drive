@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.11.2",
+  "version": "2026.12.11.3",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -2733,39 +2733,6 @@
       "tags": [
         "Movies",
         "2014"
-      ],
-      "chapters": [
-        {
-          "label": "Opening",
-          "timeSeconds": 0,
-          "description": "Opening sequence",
-          "tint": "#2563eb"
-        },
-        {
-          "label": "Highlight",
-          "timeSeconds": 60,
-          "description": "Core showcase",
-          "tint": "#7c3aed"
-        }
-      ]
-    },
-    {
-      "slug": "inception",
-      "title": "Inception",
-      "subtitle": "Inception  AI Mode All Shopping Images Videos Short videos News More Tools AI Overview Inception CBFC: U/A 2010 ‧ Sci-fi/Action ‧ 2h 28m Inception - Trailer 2YouTube  ·  LegendaryTrailer · 1:24 Game poster image Image of Watch Inception | Netflix Image of The Ending of 'Inception' (a Hidden Inception!), Explained Image of Christopher Nolan Explains Inception Ending: Here's the ... Image of Inception was released 15 years ago today. 15 years ago ... Image of Movie Review: 'Inception' 'feels like nothing more than a con' Image of Prime Video: Inception Image of Inception (2010) - IMDb Image of Inception: Jump Right Into the Action (Video 2010) - IMDb Image of Inception: The Shooting Script by Christopher Nolan | Goodreads Image of How Inception's Astonishing Visuals Came to Life | WIRED Image of Inception (2010) - IMDb Image of Inception' movie ending explained: Was it all a dream? Image of How Scientists Are Actually \"Incepting\" People's Dreams View more images Inception is a 2010 sci-fi heist film written and directed by Christopher Nolan, starring Leonardo DiCaprio as Dom Cobb, a thief who steals secrets from people's dreams and is tasked with planting an idea instead so he can return home to his children",
-      "description": "Inception in LUMINA Cinema.",
-      "category": "Movies",
-      "badge": "HD STREAM",
-      "year": "2010",
-      "durationLabel": "HD Stream",
-      "quality": "HD MKV",
-      "sizeLabel": "3.43 GB",
-      "poster": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/Inception%20poster.jpg",
-      "banner": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/Inception%20poster.jpg",
-      "directUrl": "",
-      "tags": [
-        "Movies",
-        "2010"
       ],
       "chapters": [
         {
