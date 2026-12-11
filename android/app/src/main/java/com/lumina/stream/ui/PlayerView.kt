@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ClosedCaptionOff
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
@@ -97,8 +98,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,8 +116,11 @@ import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.RecommendedItem
+import com.lumina.stream.data.YouTubeBrowseEngine
+import com.lumina.stream.data.YouTubeExtractor
 import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.player.NonInteractiveVideoHost
+import com.lumina.stream.server.LuminaLocalServer
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.YouTubeNextRowCard
@@ -218,6 +224,7 @@ fun StreamPlayerScreen(
     controller: LuminaPlayerController
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val activity = context as? Activity
     val isLiked = likedSlugs.contains(item.slug)
     val isSaved = savedSlugs.contains(item.slug)
@@ -228,6 +235,44 @@ fun StreamPlayerScreen(
     var selectedSeason by remember(item.slug) { mutableIntStateOf(item.season ?: 1) }
     var showFullscreenUpNext by remember(item.slug, isFullscreen) { mutableStateOf(false) }
     var showFullscreenPrevious by remember(item.slug, isFullscreen) { mutableStateOf(false) }
+    var ytRelatedShows by remember(item.slug) { mutableStateOf<List<RecommendedItem>>(emptyList()) }
+
+    val isYouTubeItem = item.slug.startsWith("yt-") || YouTubeExtractor.isYouTubeUrl(item.directUrl)
+    LaunchedEffect(item.slug) {
+        if (isYouTubeItem) {
+            val vid = if (item.slug.startsWith("yt-") && item.slug.length >= 14) {
+                item.slug.removePrefix("yt-")
+            } else {
+                YouTubeExtractor.extractVideoId(item.directUrl).orEmpty()
+            }
+            if (vid.isNotBlank()) {
+                YouTubeBrowseEngine.fetchRelatedAndMeta(vid).onSuccess { details ->
+                    ytRelatedShows = details.relatedVideos.map { yt ->
+                        RecommendedItem(
+                            show = yt.toCatalogShow("YouTube"),
+                            score = 95.0,
+                            reason = yt.channelName
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val effectiveRecommendedNext = remember(recommendedNext, ytRelatedShows, isYouTubeItem) {
+        if (isYouTubeItem && ytRelatedShows.isNotEmpty()) {
+            ytRelatedShows
+        } else {
+            recommendedNext
+        }
+    }
+    val effectiveNextEpisode = remember(nextEpisode, effectiveRecommendedNext, isYouTubeItem) {
+        if (isYouTubeItem && effectiveRecommendedNext.isNotEmpty()) {
+            effectiveRecommendedNext.first().show.primaryItem
+        } else {
+            nextEpisode
+        }
+    }
 
     LaunchedEffect(isFullscreen) {
         controlsVisible = true
@@ -239,9 +284,9 @@ fun StreamPlayerScreen(
 
     // Trigger brisk 3-second Auto-Play Next countdown strictly once per ended video
     LaunchedEffect(controller.isEnded, item.slug, autoPlayNext, countdownCancelled) {
-        val targetNext = nextEpisode
+        val targetNext = effectiveNextEpisode
         if (controller.isEnded && autoPlayNext && targetNext != null && !countdownCancelled && !autoFiredForSlug) {
-            if (isFullscreen && recommendedNext.isNotEmpty()) {
+            if (isFullscreen && effectiveRecommendedNext.isNotEmpty()) {
                 showFullscreenUpNext = true
             }
             for (sec in 3 downTo 1) {
@@ -255,10 +300,10 @@ fun StreamPlayerScreen(
             countdownSeconds = null
             if (controller.isEnded && !countdownCancelled && !autoFiredForSlug) {
                 autoFiredForSlug = true
-                if (onNextClick != null) onNextClick() else onSelectEpisode(targetNext)
+                if (!isYouTubeItem && onNextClick != null) onNextClick() else onSelectEpisode(targetNext)
             }
         } else {
-            if (isFullscreen && controller.isEnded && recommendedNext.isNotEmpty()) {
+            if (isFullscreen && controller.isEnded && effectiveRecommendedNext.isNotEmpty()) {
                 showFullscreenUpNext = true
             }
             countdownSeconds = null
@@ -322,7 +367,7 @@ fun StreamPlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(isFullscreen, recommendedNext.size, recentPrevious.size) {
+                    .pointerInput(isFullscreen, effectiveRecommendedNext.size, recentPrevious.size) {
                         detectTapGestures(
                             onTap = {
                                 if (showFullscreenUpNext || showFullscreenPrevious) {
@@ -341,8 +386,8 @@ fun StreamPlayerScreen(
                             }
                         )
                     }
-                    .pointerInput(isFullscreen, recommendedNext.size) {
-                        if (isFullscreen && recommendedNext.isNotEmpty()) {
+                    .pointerInput(isFullscreen, effectiveRecommendedNext.size) {
+                        if (isFullscreen && effectiveRecommendedNext.isNotEmpty()) {
                             detectVerticalDragGestures { _, dragAmount ->
                                 if (dragAmount < -18f) {
                                     showFullscreenPrevious = false
@@ -381,8 +426,8 @@ fun StreamPlayerScreen(
                 }
             }
 
-            // Auto-Play Next Episode 5s Countdown Card
-            if (countdownSeconds != null && nextEpisode != null) {
+            // Auto-Play Next Episode 3s Countdown Card
+            if (countdownSeconds != null && effectiveNextEpisode != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -402,7 +447,7 @@ fun StreamPlayerScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = nextEpisode.title,
+                        text = effectiveNextEpisode.title,
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
@@ -415,7 +460,7 @@ fun StreamPlayerScreen(
                             icon = Icons.Rounded.PlayArrow,
                             brush = LuminaGradients.Prism,
                             onClick = {
-                                if (onNextClick != null) onNextClick() else onSelectEpisode(nextEpisode)
+                                if (!isYouTubeItem && onNextClick != null) onNextClick() else onSelectEpisode(effectiveNextEpisode)
                             }
                         )
                         OutlinedButton(
@@ -622,11 +667,11 @@ fun StreamPlayerScreen(
                             Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s", tint = Color.White)
                         }
 
-                        if (nextEpisode != null) {
+                        if (effectiveNextEpisode != null) {
                             IconButton(
                                 onClick = {
-                                    if (onNextClick != null) onNextClick()
-                                    else onSelectEpisode(nextEpisode)
+                                    if (!isYouTubeItem && onNextClick != null) onNextClick()
+                                    else onSelectEpisode(effectiveNextEpisode)
                                 },
                                 modifier = Modifier
                                     .size(40.dp)
@@ -698,7 +743,7 @@ fun StreamPlayerScreen(
                                     }
                                 }
 
-                                if (isFullscreen && recommendedNext.isNotEmpty()) {
+                                if (isFullscreen && effectiveRecommendedNext.isNotEmpty()) {
                                     Surface(
                                         color = if (showFullscreenUpNext) Color(0xFF2563EB) else Color(0x66000000),
                                         shape = RoundedCornerShape(8.dp),
@@ -726,7 +771,7 @@ fun StreamPlayerScreen(
                                             )
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Text(
-                                                text = "Up Next (${recommendedNext.size})",
+                                                text = "Up Next (${effectiveRecommendedNext.size})",
                                                 color = Color.White,
                                                 style = MaterialTheme.typography.labelSmall
                                             )
@@ -800,7 +845,7 @@ fun StreamPlayerScreen(
 
             // YouTube-style Fullscreen Bottom-Up Category-Locked 10 Recommendations Drawer
             AnimatedVisibility(
-                visible = isFullscreen && showFullscreenUpNext && recommendedNext.isNotEmpty() && countdownSeconds == null,
+                visible = isFullscreen && showFullscreenUpNext && effectiveRecommendedNext.isNotEmpty() && countdownSeconds == null,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                 modifier = Modifier
@@ -844,7 +889,7 @@ fun StreamPlayerScreen(
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            itemsIndexed(recommendedNext) { idx, rec ->
+                            itemsIndexed(effectiveRecommendedNext) { idx, rec ->
                                 YouTubeNextThumbCard(
                                     title = rec.show.title,
                                     thumbnailUrl = rec.show.bannerUrl.ifBlank { rec.show.posterUrl },
@@ -1020,13 +1065,17 @@ fun StreamPlayerScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(LuminaGradients.Prism)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .background(
+                            if (controller.streamOriginLabel.contains("YT")) LuminaGradients.Sunset
+                            else LuminaGradients.Ocean
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "CINEMA",
+                        text = controller.streamOriginLabel,
                         color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -1149,9 +1198,9 @@ fun StreamPlayerScreen(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = nextEpisode != null) {
-                        nextEpisode?.let {
-                            if (onNextClick != null) onNextClick() else onSelectEpisode(it)
+                    .clickable(enabled = effectiveNextEpisode != null) {
+                        effectiveNextEpisode?.let {
+                            if (!isYouTubeItem && onNextClick != null) onNextClick() else onSelectEpisode(it)
                         }
                     }
             ) {
@@ -1166,7 +1215,7 @@ fun StreamPlayerScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = nextEpisode?.title ?: "All unplayed done",
+                            text = effectiveNextEpisode?.title ?: "All unplayed done",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -1177,7 +1226,7 @@ fun StreamPlayerScreen(
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Up Next",
-                        tint = if (nextEpisode != null) MaterialTheme.colorScheme.onSurface
+                        tint = if (effectiveNextEpisode != null) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.size(20.dp)
                     )
@@ -1390,6 +1439,60 @@ fun StreamPlayerScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistChip(
+                        onClick = onToggleLike,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = null,
+                                tint = if (isLiked) Color(0xFFFF2D55) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        },
+                        label = { Text(if (isLiked) "Liked" else "Like") }
+                    )
+                    AssistChip(
+                        onClick = onToggleSave,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = null,
+                                tint = if (isSaved) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        },
+                        label = { Text(if (isSaved) "Saved" else "Watchlist") }
+                    )
+                    val streamShareUrl = remember(item.slug, LuminaLocalServer.lanUrl) {
+                        val base = LuminaLocalServer.lanUrl ?: LuminaLocalServer.localUrl
+                        val vid = if (item.slug.startsWith("yt-") && item.slug.length >= 14) {
+                            item.slug.removePrefix("yt-")
+                        } else {
+                            YouTubeExtractor.extractVideoId(item.directUrl)
+                        }
+                        if (!vid.isNullOrBlank()) "$base/stream/yt/$vid" else "$base/stream/media/${item.slug}"
+                    }
+                    AssistChip(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(streamShareUrl))
+                            captionToast = "Server Stream URL copied!"
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Server Link") }
+                    )
+                }
             }
         }
 
@@ -1441,10 +1544,14 @@ fun StreamPlayerScreen(
             }
         }
 
-        if (recommendedNext.isNotEmpty()) {
+        if (effectiveRecommendedNext.isNotEmpty()) {
             Spacer(modifier = Modifier.height(20.dp))
             Text(
-                text = activeQueueLabel?.let { "$it Queue" } ?: RecommendationEngine.nextHeadingForCategory(item.category),
+                text = when {
+                    isYouTubeItem && ytRelatedShows.isNotEmpty() -> "Up Next on LUMINA YouTube"
+                    activeQueueLabel != null -> "$activeQueueLabel Queue"
+                    else -> RecommendationEngine.nextHeadingForCategory(item.category)
+                },
                 color = MaterialTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -1460,7 +1567,7 @@ fun StreamPlayerScreen(
                 modifier = Modifier.padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                recommendedNext.forEachIndexed { idx, rec ->
+                effectiveRecommendedNext.forEachIndexed { idx, rec ->
                     YouTubeNextRowCard(
                         title = rec.show.title,
                         thumbnailUrl = rec.show.bannerUrl.ifBlank { rec.show.posterUrl },

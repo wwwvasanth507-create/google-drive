@@ -1,6 +1,7 @@
 package com.lumina.stream
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -38,15 +39,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.Coil
 import com.lumina.stream.data.CatalogRepository
 import com.lumina.stream.data.CatalogShow
+import com.lumina.stream.data.GoogleDriveExtractor
 import com.lumina.stream.data.LuminaCacheManager
 import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.data.UserPreferencesStore
+import com.lumina.stream.data.YouTubeExtractor
+import com.lumina.stream.data.YouTubeVideoItem
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.player.LuminaPlayerController
+import com.lumina.stream.server.LuminaLocalServer
+import com.lumina.stream.server.LuminaServerService
 import com.lumina.stream.ui.HomeTab
 import com.lumina.stream.ui.KidsTab
 import com.lumina.stream.ui.LuminaVideoSurface
@@ -54,7 +60,9 @@ import com.lumina.stream.ui.MiniPlayerBar
 import com.lumina.stream.ui.MusicTab
 import com.lumina.stream.ui.ProfileTab
 import com.lumina.stream.ui.StreamPlayerScreen
+import com.lumina.stream.ui.YouTubeTab
 import com.lumina.stream.ui.components.FloatingNavDock
+import com.lumina.stream.ui.components.ServerConsoleSheet
 import com.lumina.stream.ui.theme.LuminaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,6 +74,22 @@ import kotlin.random.Random
 class MainActivity : ComponentActivity() {
     private var isInPipMode by mutableStateOf(false)
     private var activeController: LuminaPlayerController? = null
+    private var incomingSharedUrl by mutableStateOf<String?>(null)
+
+    private fun extractSharedMediaUrl(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!shared.isNullOrBlank()) {
+                incomingSharedUrl = shared
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedMediaUrl(intent)
+    }
 
     private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
@@ -98,14 +122,23 @@ class MainActivity : ComponentActivity() {
         isInPipMode = isInPictureInPictureMode
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (!isChangingConfigurations && !LuminaLocalServer.lanEnabled) {
+            LuminaLocalServer.stop()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        extractSharedMediaUrl(intent)
         LuminaNetwork.initSeparatedHttpCache(applicationContext)
         LuminaCacheManager.trimOversizedTempFiles(applicationContext)
         Coil.setImageLoader(LuminaNetwork.getImageLoader(applicationContext))
         val repository = CatalogRepository(applicationContext)
         val userStore = UserPreferencesStore(applicationContext)
+        LuminaLocalServer.start(applicationContext, enableLan = false)
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -127,9 +160,14 @@ class MainActivity : ComponentActivity() {
             var tagWeights by remember { mutableStateOf(userStore.getTagWeights()) }
 
             var selectedTab by remember { mutableIntStateOf(0) }
+            var showServerConsole by remember { mutableStateOf(false) }
             var isBusy by remember { mutableStateOf(false) }
             var liveBanner by remember { mutableStateOf<String?>(null) }
             var lastSyncedLabel by remember { mutableStateOf("On launch") }
+
+            LaunchedEffect(catalog) {
+                LuminaLocalServer.updateCatalog(catalog)
+            }
 
             val shows = remember(catalog.items) {
                 groupItemsIntoShows(catalog.items)
@@ -341,6 +379,61 @@ class MainActivity : ComponentActivity() {
                 openAndPlayEpisode(targetEp, clearQueue = true)
             }
 
+            fun playYouTubeInApp(video: YouTubeVideoItem, feedContext: List<YouTubeVideoItem>) {
+                val targetMedia = video.toMediaItem("YouTube")
+                val queueMedia = feedContext
+                    .map { it.toMediaItem("YouTube") }
+                    .let { list ->
+                        if (list.any { it.slug == targetMedia.slug }) list
+                        else listOf(targetMedia) + list
+                    }
+                activeQueueLabel = "LUMINA YouTube"
+                activeQueueItems = queueMedia
+                playbackStack = listOf(targetMedia)
+                stackIndex = 0
+                startPlaybackDirect(targetMedia, restartRoundIfNeeded = false)
+            }
+
+            LaunchedEffect(incomingSharedUrl) {
+                val shared = incomingSharedUrl ?: return@LaunchedEffect
+                incomingSharedUrl = null
+                val ytId = YouTubeExtractor.extractVideoId(shared)
+                if (ytId != null) {
+                    selectedTab = 1
+                    playYouTubeInApp(
+                        YouTubeVideoItem(
+                            videoId = ytId,
+                            title = "Shared YouTube Video",
+                            channelName = "LUMINA In-App Player"
+                        ),
+                        emptyList()
+                    )
+                    return@LaunchedEffect
+                }
+                val driveId = GoogleDriveExtractor.extractDriveId(shared)
+                if (driveId != null && (shared.contains("drive.google.com", true) || shared.contains("drive.usercontent.google.com", true))) {
+                    val driveItem = MediaItem(
+                        slug = "drv-$driveId",
+                        title = "Shared Google Drive Video",
+                        subtitle = "Direct Drive Stream",
+                        description = "Streaming via LUMINA Built-In Server",
+                        category = "Movies",
+                        badge = "DRIVE HD",
+                        year = "2026",
+                        durationLabel = "HD",
+                        quality = "HD",
+                        sizeLabel = "Stream",
+                        formatNote = null,
+                        posterUrl = "",
+                        bannerUrl = "",
+                        directUrl = shared,
+                        tags = listOf("Drive"),
+                        chapters = emptyList()
+                    )
+                    openAndPlayEpisode(driveItem, clearQueue = true)
+                }
+            }
+
             fun handleToggleLike(item: MediaItem) {
                 likedSlugs = userStore.toggleLike(item)
                 catWeights = userStore.getCategoryWeights()
@@ -450,10 +543,21 @@ class MainActivity : ComponentActivity() {
                         ordered
                             .filter { it.slug != p.slug && !sessionPlayedSlugs.contains(it.slug) }
                             .take(10)
-                            .mapNotNull { qItem ->
-                                shows.find { s -> s.episodes.any { it.slug == qItem.slug } }?.let { qShow ->
-                                    RecommendedItem(show = qShow, score = 100.0, reason = activeQueueLabel ?: "Queue")
-                                }
+                            .map { qItem ->
+                                val qShow = shows.find { s -> s.episodes.any { it.slug == qItem.slug } }
+                                    ?: CatalogShow(
+                                        id = qItem.slug,
+                                        title = qItem.title,
+                                        subtitle = qItem.subtitle,
+                                        category = qItem.category,
+                                        posterUrl = qItem.posterUrl,
+                                        bannerUrl = qItem.bannerUrl,
+                                        quality = qItem.quality,
+                                        episodes = listOf(qItem),
+                                        seasons = mapOf(1 to listOf(qItem)),
+                                        isSeries = false
+                                    )
+                                RecommendedItem(show = qShow, score = 100.0, reason = activeQueueLabel ?: "Queue")
                             }
                     } else {
                         RecommendationEngine.recommendNextInCategory(
@@ -479,10 +583,21 @@ class MainActivity : ComponentActivity() {
                             .filter { it.slug != p.slug }
                             .shuffled(Random(roundSeed))
                             .take(10)
-                            .mapNotNull { qItem ->
-                                shows.find { s -> s.episodes.any { it.slug == qItem.slug } }?.let { qShow ->
-                                    RecommendedItem(show = qShow, score = 90.0, reason = "Reshuffled")
-                                }
+                            .map { qItem ->
+                                val qShow = shows.find { s -> s.episodes.any { it.slug == qItem.slug } }
+                                    ?: CatalogShow(
+                                        id = qItem.slug,
+                                        title = qItem.title,
+                                        subtitle = qItem.subtitle,
+                                        category = qItem.category,
+                                        posterUrl = qItem.posterUrl,
+                                        bannerUrl = qItem.bannerUrl,
+                                        quality = qItem.quality,
+                                        episodes = listOf(qItem),
+                                        seasons = mapOf(1 to listOf(qItem)),
+                                        isSeries = false
+                                    )
+                                RecommendedItem(show = qShow, score = 90.0, reason = "Reshuffled")
                             }
                     } else {
                         val bucket = RecommendationEngine.categoryBucket(p.category)
@@ -621,6 +736,8 @@ class MainActivity : ComponentActivity() {
                                 history = watchHistory,
                                 isBusy = isBusy,
                                 isDarkTheme = isDarkTheme,
+                                onOpenServerConsole = { showServerConsole = true },
+                                onOpenYouTubeTab = { selectedTab = 1 },
                                 onSearchSignal = { q ->
                                     userStore.recordSearchSignal(q, catalog.items)
                                     catWeights = userStore.getCategoryWeights()
@@ -640,7 +757,15 @@ class MainActivity : ComponentActivity() {
                                 onToggleLike = { handleToggleLike(it) },
                                 onToggleSave = { handleToggleSave(it) }
                             )
-                            1 -> MusicTab(
+                            1 -> YouTubeTab(
+                                likedSlugs = likedSlugs,
+                                savedSlugs = savedSlugs,
+                                onOpenServerConsole = { showServerConsole = true },
+                                onPlayYouTubeVideo = { yt, feed -> playYouTubeInApp(yt, feed) },
+                                onToggleLike = { handleToggleLike(it) },
+                                onToggleSave = { handleToggleSave(it) }
+                            )
+                            2 -> MusicTab(
                                 shows = shows,
                                 allItems = catalog.items,
                                 likedSlugs = likedSlugs,
@@ -659,7 +784,7 @@ class MainActivity : ComponentActivity() {
                                 onPlaySong = { openShow(it) },
                                 onPlayQueue = { title, list -> openPlayQueue(title, list) }
                             )
-                            2 -> KidsTab(
+                            3 -> KidsTab(
                                 shows = shows,
                                 allItems = catalog.items,
                                 likedSlugs = likedSlugs,
@@ -678,7 +803,7 @@ class MainActivity : ComponentActivity() {
                                 onPlayKidsShow = { openShow(it) },
                                 onPlayQueue = { title, list -> openPlayQueue(title, list) }
                             )
-                            3 -> ProfileTab(
+                            4 -> ProfileTab(
                                 profileName = profileName,
                                 catalog = catalog,
                                 shows = shows,
@@ -717,6 +842,14 @@ class MainActivity : ComponentActivity() {
                                     playerController.closePlayer()
                                     LuminaCacheManager.clearAllSeparatedCaches(applicationContext)
                                     liveBanner = "Media, poster & player caches cleared"
+                                },
+                                onOpenServerConsole = { showServerConsole = true },
+                                onToggleLanServer = { enableLan ->
+                                    if (enableLan) {
+                                        LuminaServerService.startLanServer(applicationContext)
+                                    } else {
+                                        LuminaServerService.stopLanServer(applicationContext)
+                                    }
                                 },
                                 onResetLearning = {
                                     userStore.clearLearningAndHistory()
@@ -760,6 +893,22 @@ class MainActivity : ComponentActivity() {
                             FloatingNavDock(
                                 selectedTab = selectedTab,
                                 onSelectTab = { selectedTab = it }
+                            )
+                        }
+
+                        if (showServerConsole) {
+                            ServerConsoleSheet(
+                                onToggleLanMode = { enableLan ->
+                                    if (enableLan) {
+                                        LuminaServerService.startLanServer(applicationContext)
+                                    } else {
+                                        LuminaServerService.stopLanServer(applicationContext)
+                                    }
+                                },
+                                onRestartLocal = {
+                                    LuminaLocalServer.start(applicationContext, enableLan = LuminaLocalServer.lanEnabled)
+                                },
+                                onDismiss = { showServerConsole = false }
                             )
                         }
                     }

@@ -50,9 +50,10 @@ private data class DockTabSpec(
 
 private val DOCK_TABS = listOf(
     DockTabSpec(0, "Home", LuminaGradients.Prism),
-    DockTabSpec(1, "Music", LuminaGradients.Sunset),
-    DockTabSpec(2, "Kids", LuminaGradients.Emerald),
-    DockTabSpec(3, "Profile", LuminaGradients.VioletGlow)
+    DockTabSpec(1, "YouTube", LuminaGradients.YouTubeCrimson),
+    DockTabSpec(2, "Music", LuminaGradients.Sunset),
+    DockTabSpec(3, "Kids", LuminaGradients.Emerald),
+    DockTabSpec(4, "Studio", LuminaGradients.VioletGlow)
 )
 
 @Composable
@@ -65,22 +66,22 @@ fun FloatingNavDock(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 12.dp,
+            shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(56.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
@@ -102,31 +103,31 @@ fun FloatingNavDock(
                                 interactionSource = interaction,
                                 indication = null
                             ) { onSelectTab(tab.index) }
-                            .padding(
-                                horizontal = if (isSelected) 14.dp else 12.dp,
-                                vertical = 8.dp
-                            ),
+                            .padding(horizontal = if (isSelected) 12.dp else 9.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
                             CreativeDockIcon(
-                                tabIndex = tab.index,
-                                selected = isSelected,
-                                inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                index = tab.index,
+                                tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
-
                             AnimatedVisibility(
                                 visible = isSelected,
                                 enter = fadeIn() + expandHorizontally(),
                                 exit = fadeOut() + shrinkHorizontally()
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row {
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = tab.label,
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -138,98 +139,124 @@ fun FloatingNavDock(
     }
 }
 
-/**
- * Custom geometric icons drawn cleanly in Canvas so the dock feels bespoke & compact (18dp).
- */
 @Composable
 private fun CreativeDockIcon(
-    tabIndex: Int,
-    selected: Boolean,
-    inactiveColor: Color
+    index: Int,
+    tint: Color,
+    modifier: Modifier = Modifier
 ) {
-    val strokeColor = if (selected) Color.White else inactiveColor
-    Canvas(modifier = Modifier.size(19.dp)) {
+    Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stroke = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-        when (tabIndex) {
-            // Home: Sleek rounded house + inner play triangle
+        val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (index) {
             0 -> {
-                val house = Path().apply {
+                // Cinema Clapper / Home Frame
+                val path = Path().apply {
                     moveTo(w * 0.14f, h * 0.45f)
                     lineTo(w * 0.50f, h * 0.14f)
                     lineTo(w * 0.86f, h * 0.45f)
-                    lineTo(w * 0.86f, h * 0.86f)
-                    lineTo(w * 0.14f, h * 0.86f)
+                    lineTo(w * 0.86f, h * 0.84f)
+                    lineTo(w * 0.14f, h * 0.84f)
                     close()
                 }
-                drawPath(house, color = strokeColor, style = stroke)
-                val playTri = Path().apply {
-                    moveTo(w * 0.43f, h * 0.48f)
-                    lineTo(w * 0.65f, h * 0.61f)
-                    lineTo(w * 0.43f, h * 0.74f)
-                    close()
-                }
-                drawPath(playTri, color = strokeColor)
+                drawPath(path, color = tint, style = stroke)
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.36f, h * 0.84f),
+                    end = Offset(w * 0.36f, h * 0.58f),
+                    strokeWidth = w * 0.11f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.64f, h * 0.84f),
+                    end = Offset(w * 0.64f, h * 0.58f),
+                    strokeWidth = w * 0.11f,
+                    cap = StrokeCap.Round
+                )
             }
-            // Music: Clean eighth/beamed note icon
             1 -> {
-                drawCircle(
-                    color = strokeColor,
-                    radius = w * 0.14f,
-                    center = Offset(w * 0.30f, h * 0.74f),
+                // In-App YouTube Play Screen
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.10f, h * 0.20f),
+                    size = Size(w * 0.80f, h * 0.60f),
+                    cornerRadius = CornerRadius(w * 0.20f, w * 0.20f),
                     style = stroke
                 )
-                drawCircle(
-                    color = strokeColor,
-                    radius = w * 0.14f,
-                    center = Offset(w * 0.74f, h * 0.66f),
-                    style = stroke
-                )
-                val stemAndBeam = Path().apply {
-                    moveTo(w * 0.44f, h * 0.72f)
-                    lineTo(w * 0.44f, h * 0.24f)
-                    lineTo(w * 0.88f, h * 0.16f)
-                    lineTo(w * 0.88f, h * 0.64f)
+                val tri = Path().apply {
+                    moveTo(w * 0.42f, h * 0.36f)
+                    lineTo(w * 0.68f, h * 0.50f)
+                    lineTo(w * 0.42f, h * 0.64f)
+                    close()
                 }
-                drawPath(stemAndBeam, color = strokeColor, style = stroke)
+                drawPath(tri, color = tint)
             }
-            // Kids: Playful rounded sparkle star
             2 -> {
+                // Music Equalizer Wave
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.20f, h * 0.68f),
+                    end = Offset(w * 0.20f, h * 0.36f),
+                    strokeWidth = w * 0.12f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.40f, h * 0.82f),
+                    end = Offset(w * 0.40f, h * 0.18f),
+                    strokeWidth = w * 0.12f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.60f, h * 0.72f),
+                    end = Offset(w * 0.60f, h * 0.28f),
+                    strokeWidth = w * 0.12f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.80f, h * 0.64f),
+                    end = Offset(w * 0.80f, h * 0.40f),
+                    strokeWidth = w * 0.12f,
+                    cap = StrokeCap.Round
+                )
+            }
+            3 -> {
+                // Kids Sparkle Star
                 val star = Path().apply {
                     moveTo(w * 0.50f, h * 0.12f)
-                    quadraticTo(w * 0.54f, h * 0.46f, w * 0.88f, h * 0.50f)
-                    quadraticTo(w * 0.54f, h * 0.54f, w * 0.50f, h * 0.88f)
-                    quadraticTo(w * 0.46f, h * 0.54f, w * 0.12f, h * 0.50f)
-                    quadraticTo(w * 0.46f, h * 0.46f, w * 0.50f, h * 0.12f)
+                    lineTo(w * 0.61f, h * 0.39f)
+                    lineTo(w * 0.88f, h * 0.50f)
+                    lineTo(w * 0.61f, h * 0.61f)
+                    lineTo(w * 0.50f, h * 0.88f)
+                    lineTo(w * 0.39f, h * 0.61f)
+                    lineTo(w * 0.12f, h * 0.50f)
+                    lineTo(w * 0.39f, h * 0.39f)
                     close()
                 }
-                drawPath(star, color = strokeColor, style = stroke)
-                drawCircle(
-                    color = strokeColor,
-                    radius = 1.6.dp.toPx(),
-                    center = Offset(w * 0.22f, h * 0.22f)
-                )
-                drawCircle(
-                    color = strokeColor,
-                    radius = 1.4.dp.toPx(),
-                    center = Offset(w * 0.78f, h * 0.24f)
-                )
+                drawPath(star, color = tint, style = stroke)
             }
-            // Profile: Minimalist halo + head + shoulders arc
             else -> {
-                drawCircle(
-                    color = strokeColor,
-                    radius = w * 0.19f,
-                    center = Offset(w * 0.50f, h * 0.33f),
+                // Studio / Server Node Stack
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.16f, h * 0.16f),
+                    size = Size(w * 0.68f, h * 0.28f),
+                    cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
                     style = stroke
                 )
-                val shoulders = Path().apply {
-                    moveTo(w * 0.18f, h * 0.84f)
-                    quadraticTo(w * 0.50f, h * 0.56f, w * 0.82f, h * 0.84f)
-                }
-                drawPath(shoulders, color = strokeColor, style = stroke)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.16f, h * 0.56f),
+                    size = Size(w * 0.68f, h * 0.28f),
+                    cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+                    style = stroke
+                )
+                drawCircle(color = tint, radius = w * 0.05f, center = Offset(w * 0.30f, h * 0.30f))
+                drawCircle(color = tint, radius = w * 0.05f, center = Offset(w * 0.30f, h * 0.70f))
             }
         }
     }

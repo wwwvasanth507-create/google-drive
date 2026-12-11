@@ -108,6 +108,8 @@ class LuminaPlayerController(
         private set
     var hasFirstVideoFrame by mutableStateOf(false)
         private set
+    var streamOriginLabel by mutableStateOf("LOCAL SERVER")
+        private set
 
     private var player: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
@@ -460,6 +462,7 @@ class LuminaPlayerController(
             }
 
         if (stream.preferWebHdEngine && !stream.youtubeId.isNullOrBlank()) {
+            streamOriginLabel = "IN-APP YT HD"
             // Release ExoPlayer immediately so hardware MediaCodec decoder slots are never exhausted across switches
             loudnessEnhancer?.release()
             loudnessEnhancer = null
@@ -490,6 +493,12 @@ class LuminaPlayerController(
         }
 
         isWebHdMode = false
+        streamOriginLabel = when {
+            stream.videoUrl.startsWith("http://127.0.0.1:") -> "LOCAL SERVER"
+            stream.mimeType?.contains("mpegurl", ignoreCase = true) == true -> "HLS ADAPTIVE"
+            stream.isYouTube -> "YT SERVER PROXY"
+            else -> "DIRECT HD"
+        }
         webEngine?.stop()
 
         val streamKey = "${item.slug}:${stream.videoUrl}"

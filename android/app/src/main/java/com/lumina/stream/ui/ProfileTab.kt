@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,10 +64,12 @@ import com.lumina.stream.data.CatalogShow
 import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.WatchHistoryEntry
+import com.lumina.stream.server.LuminaLocalServer
 import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.HotstarPosterCard
 import com.lumina.stream.ui.components.SectionSearchBar
+import com.lumina.stream.ui.components.ServerStatusPill
 import com.lumina.stream.ui.theme.LuminaGradients
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -96,6 +99,8 @@ fun ProfileTab(
     onSyncNow: () -> Unit,
     cacheSizeLabel: String = "",
     onClearCache: () -> Unit = {},
+    onOpenServerConsole: () -> Unit = {},
+    onToggleLanServer: (Boolean) -> Unit = {},
     onResetLearning: () -> Unit
 ) {
     var showEditName by remember { mutableStateOf(false) }
@@ -160,6 +165,85 @@ fun ProfileTab(
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Built-In Media Server Hub Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LuminaGradients.Ocean),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Dns,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Built-In Media Server",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = LuminaLocalServer.lanUrl ?: LuminaLocalServer.localUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        ServerStatusPill(onClick = onOpenServerConsole)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "LAN Wi-Fi Server Mode",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${LuminaLocalServer.totalRequests} requests • ${LuminaLocalServer.formatBytesPublic(LuminaLocalServer.bytesServed)} served",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = LuminaLocalServer.lanEnabled,
+                            onCheckedChange = onToggleLanServer
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    GradientActionButton(
+                        text = "Open Server Console & Logs",
+                        icon = Icons.Rounded.Dns,
+                        brush = LuminaGradients.Ocean,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onOpenServerConsole
+                    )
+                }
+            }
+        }
+
         // My Library at the TOP of Profile (Liked, Saved, History + Song Queues)
         item {
             Card(

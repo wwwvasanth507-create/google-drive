@@ -244,6 +244,18 @@ class LuminaWebYouTubeEngine(
             }
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val target = request?.url?.toString().orEmpty()
+                    val allowed = target.startsWith("https://www.youtube.com/embed/") ||
+                        target.startsWith("https://www.youtube-nocookie.com/embed/") ||
+                        target == "about:blank"
+                    // Block any intent://, vnd.youtube:, or watch?v= navigation so Android YouTube app NEVER opens
+                    return !allowed
+                }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (url?.contains("youtube.com") == true) {

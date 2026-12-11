@@ -36,28 +36,28 @@ val LuminaTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = OutfitFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
+        letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontFamily = OutfitFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 21.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 20.sp,
+        lineHeight = 25.sp,
+        letterSpacing = (-0.3).sp
     ),
     titleMedium = TextStyle(
         fontFamily = OutfitFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 17.sp,
+        fontSize = 16.sp,
         lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
         fontFamily = OutfitFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 15.sp,
-        lineHeight = 20.sp
+        fontSize = 14.sp,
+        lineHeight = 19.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = JakartaFont,
@@ -99,13 +99,13 @@ val LuminaTypography = Typography(
 
 object LuminaGradients {
     val Prism = Brush.linearGradient(
-        colors = listOf(Color(0xFF2563EB), Color(0xFF7C3AED), Color(0xFFF43F5E))
+        colors = listOf(Color(0xFF0EA5E9), Color(0xFF6366F1), Color(0xFFEC4899))
     )
     val Sunset = Brush.linearGradient(
-        colors = listOf(Color(0xFFF43F5E), Color(0xFFF97316), Color(0xFFF59E0B))
+        colors = listOf(Color(0xFFFF2D55), Color(0xFFFF6B35), Color(0xFFF59E0B))
     )
     val Ocean = Brush.linearGradient(
-        colors = listOf(Color(0xFF06B6D4), Color(0xFF2563EB), Color(0xFF6366F1))
+        colors = listOf(Color(0xFF06B6D4), Color(0xFF2563EB), Color(0xFF4F46E5))
     )
     val Emerald = Brush.linearGradient(
         colors = listOf(Color(0xFF10B981), Color(0xFF06B6D4))
@@ -113,38 +113,41 @@ object LuminaGradients {
     val VioletGlow = Brush.linearGradient(
         colors = listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))
     )
+    val YouTubeCrimson = Brush.linearGradient(
+        colors = listOf(Color(0xFFFF1744), Color(0xFFFF4D6D), Color(0xFF9333EA))
+    )
 }
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF2563EB),
+    primary = Color(0xFF0284C7),
     onPrimary = Color.White,
-    secondary = Color(0xFF7C3AED),
+    secondary = Color(0xFF6366F1),
     onSecondary = Color.White,
-    tertiary = Color(0xFFF43F5E),
+    tertiary = Color(0xFFFF2D55),
     onTertiary = Color.White,
-    background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF000000),
+    background = Color(0xFFF5F7FB),
+    onBackground = Color(0xFF090D16),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF000000),
-    surfaceVariant = Color(0xFFF1F5F9),
-    onSurfaceVariant = Color(0xFF111827),
-    outline = Color(0xFFE2E8F0)
+    onSurface = Color(0xFF090D16),
+    surfaceVariant = Color(0xFFEAF0F8),
+    onSurfaceVariant = Color(0xFF475569),
+    outline = Color(0xFFD8E1EE)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF60A5FA),
-    onPrimary = Color(0xFF061224),
+    primary = Color(0xFF38BDF8),
+    onPrimary = Color(0xFF041322),
     secondary = Color(0xFFA78BFA),
     onSecondary = Color(0xFF160B33),
-    tertiary = Color(0xFFFB7185),
-    onTertiary = Color(0xFF2B0712),
-    background = Color(0xFF070A14),
-    onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF10172A),
-    onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF1A233D),
-    onSurfaceVariant = Color(0xFFF1F5F9),
-    outline = Color(0xFF263354)
+    tertiary = Color(0xFFFF375F),
+    onTertiary = Color.White,
+    background = Color(0xFF05070D),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF0C101A),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF151C2C),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    outline = Color(0xFF212B42)
 )
 
 @Composable

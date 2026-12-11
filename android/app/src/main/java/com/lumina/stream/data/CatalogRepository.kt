@@ -2,6 +2,7 @@ package com.lumina.stream.data
 
 import android.content.Context
 import androidx.media3.common.MimeTypes
+import com.lumina.stream.server.LuminaLocalServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -70,16 +71,22 @@ class CatalogRepository(private val context: Context) {
             if (direct.isNotBlank()) {
                 if (YouTubeExtractor.isYouTubeUrl(direct)) {
                     val yt = YouTubeExtractor.resolveDirectStreams(direct, preferDataSaver = false)
+                    val ytId = yt.videoId.ifBlank { YouTubeExtractor.extractVideoId(direct).orEmpty() }
                     val fbVid = yt.fallbackVideoUrl
+                    val serverFallback = if (LuminaLocalServer.isRunning && ytId.isNotBlank()) {
+                        LuminaLocalServer.buildYouTubeProxyUrl(ytId)
+                    } else {
+                        fbVid ?: yt.muxedFallbackUrl
+                    }
                     return@runCatching ResolvedStream(
                         videoUrl = yt.videoUrl,
                         audioUrl = yt.audioUrl,
                         userAgent = yt.userAgent,
-                        fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
-                        fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
+                        fallbackVideoUrl = serverFallback,
+                        fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl && !LuminaLocalServer.isRunning) yt.audioUrl else null,
                         qualityLabel = yt.primaryQualityLabel,
                         isYouTube = true,
-                        youtubeId = yt.videoId.ifBlank { YouTubeExtractor.extractVideoId(direct) },
+                        youtubeId = ytId,
                         preferWebHdEngine = yt.preferWebHdEngine
                     )
                 }
@@ -92,20 +99,27 @@ class CatalogRepository(private val context: Context) {
                 }
                 if (driveId != null) {
                     val drv = GoogleDriveExtractor.resolveDriveStream(driveId, preferDataSaver)
+                    val useLocalProxy = LuminaLocalServer.isRunning && drv.primaryMimeType != MimeTypes.APPLICATION_M3U8
                     return@runCatching ResolvedStream(
-                        videoUrl = drv.primaryUrl,
+                        videoUrl = if (useLocalProxy) LuminaLocalServer.buildDriveProxyUrl(driveId) else drv.primaryUrl,
                         audioUrl = null,
                         mimeType = drv.primaryMimeType,
                         userAgent = PLAYER_USER_AGENT,
-                        fallbackVideoUrl = drv.fallbackUrl,
+                        fallbackVideoUrl = if (LuminaLocalServer.isRunning) LuminaLocalServer.buildDriveProxyUrl(driveId) else drv.fallbackUrl,
                         fallbackMimeType = drv.fallbackMimeType,
                         qualityLabel = drv.qualityLabel
                     )
                 }
                 val cleanDirect = sanitizeDirectUrl(direct)
+                val adaptiveMime = inferAdaptiveMimeType(cleanDirect)
+                val finalDirect = if (LuminaLocalServer.isRunning && adaptiveMime == null) {
+                    LuminaLocalServer.buildMediaProxyUrl(item.slug)
+                } else {
+                    cleanDirect
+                }
                 return@runCatching ResolvedStream(
-                    videoUrl = cleanDirect,
-                    mimeType = inferAdaptiveMimeType(cleanDirect),
+                    videoUrl = finalDirect,
+                    mimeType = adaptiveMime,
                     userAgent = PLAYER_USER_AGENT
                 )
             }
@@ -118,9 +132,15 @@ class CatalogRepository(private val context: Context) {
             }
             if (r2Candidate.isNotBlank()) {
                 val cleanR2 = sanitizeDirectUrl(r2Candidate)
+                val adaptiveMime = inferAdaptiveMimeType(cleanR2, entry.mimeType)
+                val finalR2 = if (LuminaLocalServer.isRunning && adaptiveMime == null) {
+                    LuminaLocalServer.buildMediaProxyUrl(item.slug)
+                } else {
+                    cleanR2
+                }
                 return@runCatching ResolvedStream(
-                    videoUrl = cleanR2,
-                    mimeType = inferAdaptiveMimeType(cleanR2, entry.mimeType),
+                    videoUrl = finalR2,
+                    mimeType = adaptiveMime,
                     userAgent = PLAYER_USER_AGENT,
                     qualityLabel = item.quality.ifBlank { "HD" }
                 )
@@ -128,16 +148,22 @@ class CatalogRepository(private val context: Context) {
 
             if (entry.youtubeId.isNotBlank()) {
                 val yt = YouTubeExtractor.resolveDirectStreams(entry.youtubeId, preferDataSaver = false)
+                val ytId = yt.videoId.ifBlank { YouTubeExtractor.extractVideoId(entry.youtubeId).orEmpty() }
                 val fbVid = yt.fallbackVideoUrl
+                val serverFallback = if (LuminaLocalServer.isRunning && ytId.isNotBlank()) {
+                    LuminaLocalServer.buildYouTubeProxyUrl(ytId)
+                } else {
+                    fbVid ?: yt.muxedFallbackUrl
+                }
                 return@runCatching ResolvedStream(
                     videoUrl = yt.videoUrl,
                     audioUrl = yt.audioUrl,
                     userAgent = yt.userAgent,
-                    fallbackVideoUrl = fbVid ?: yt.muxedFallbackUrl,
-                    fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl) yt.audioUrl else null,
+                    fallbackVideoUrl = serverFallback,
+                    fallbackAudioUrl = if (fbVid != null && fbVid != yt.muxedFallbackUrl && !LuminaLocalServer.isRunning) yt.audioUrl else null,
                     qualityLabel = yt.primaryQualityLabel,
                     isYouTube = true,
-                    youtubeId = yt.videoId.ifBlank { YouTubeExtractor.extractVideoId(entry.youtubeId) },
+                    youtubeId = ytId,
                     preferWebHdEngine = yt.preferWebHdEngine
                 )
             }
@@ -147,12 +173,13 @@ class CatalogRepository(private val context: Context) {
             }
 
             val drv = GoogleDriveExtractor.resolveDriveStream(entry.sourceId, preferDataSaver)
+            val useLocalProxy = LuminaLocalServer.isRunning && drv.primaryMimeType != MimeTypes.APPLICATION_M3U8
             ResolvedStream(
-                videoUrl = drv.primaryUrl,
+                videoUrl = if (useLocalProxy) LuminaLocalServer.buildMediaProxyUrl(item.slug) else drv.primaryUrl,
                 audioUrl = null,
                 mimeType = drv.primaryMimeType,
                 userAgent = PLAYER_USER_AGENT,
-                fallbackVideoUrl = drv.fallbackUrl,
+                fallbackVideoUrl = if (LuminaLocalServer.isRunning) LuminaLocalServer.buildMediaProxyUrl(item.slug) else drv.fallbackUrl,
                 fallbackMimeType = drv.fallbackMimeType,
                 qualityLabel = drv.qualityLabel
             )
