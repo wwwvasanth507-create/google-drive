@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.08.7",
+  "version": "2026.12.11.1",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -2700,6 +2700,39 @@
       "tags": [
         "Movies",
         "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#2563eb"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "interstellar",
+      "title": "Interstellar",
+      "subtitle": "Interstellar is a 2014 sci-fi drama directed by Christopher Nolan about a former pilot who leads a space mission through a wormhole to find a new home for humanity as Earth faces crop blight and famine",
+      "description": "Interstellar in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2014",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "2.56 GB",
+      "poster": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/Interstellar%20poster.jpg",
+      "banner": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/Interstellar%20poster.jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2014"
       ],
       "chapters": [
         {

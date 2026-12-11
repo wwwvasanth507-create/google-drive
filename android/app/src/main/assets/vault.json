@@ -541,5 +541,12 @@
     "sourceId": "",
     "mimeType": "video/mp4",
     "ext": "mp4"
+  },
+  "interstellar": {
+    "r2Key": "interstellar.mkv",
+    "r2Url": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/%5BMM%5D%20Interstellar%20(2014)%20BluRay%C2%A01080p%20%5BTamil%20%2B%20Eng%5D%20(.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }
