@@ -144,10 +144,10 @@ class LuminaPlayerController(
                 refreshNetworkStatus()
                 if (activeItem != null && (errorMessage != null || isBuffering)) {
                     transientRetryCount = 0
-                    if (isWebHdMode) {
-                        if (!hasFirstVideoFrame) webEngine?.reloadCurrent()
-                    } else if (errorMessage != null) {
+                    if (errorMessage != null) {
                         retry()
+                    } else if (isWebHdMode && !hasFirstVideoFrame) {
+                        webEngine?.reloadCurrent()
                     }
                 }
             }
@@ -282,10 +282,8 @@ class LuminaPlayerController(
                             LuminaStreamDataSource.clearCachedUrlState()
                         }
 
-                        if ((httpCode == 403 || httpCode == 410) &&
-                            !streamRefreshAttempted &&
-                            currentItem != null &&
-                            onRefreshStream != null
+                        if (!streamRefreshAttempted && currentItem != null && onRefreshStream != null &&
+                            (httpCode == 403 || httpCode == 410 || httpCode == 429 || transientRetryCount >= 3)
                         ) {
                             streamRefreshAttempted = true
                             isBuffering = true
@@ -383,9 +381,15 @@ class LuminaPlayerController(
                     pendingFallbackStream = null
                     isWebHdMode = false
                     startStream(currentItem, fallback, currentPositionMs)
+                } else if (currentItem != null && !streamRefreshAttempted && onRefreshStream != null) {
+                    streamRefreshAttempted = true
+                    isWebHdMode = false
+                    isBuffering = true
+                    errorMessage = null
+                    onRefreshStream.invoke(currentItem, currentPositionMs)
                 } else {
                     isBuffering = false
-                    errorMessage = "HD stream unavailable ($reason). Tap Retry."
+                    errorMessage = "Network slow ($reason). Tap Retry."
                 }
             }
         ).also { webEngine = it }
@@ -652,13 +656,20 @@ class LuminaPlayerController(
     fun retry() {
         val prevError = errorMessage
         errorMessage = null
+        val item = activeItem
         if (isWebHdMode) {
-            isBuffering = true
-            webEngine?.reloadCurrent()
+            if (item != null && !streamRefreshAttempted && onRefreshStream != null) {
+                streamRefreshAttempted = true
+                isWebHdMode = false
+                isBuffering = true
+                onRefreshStream.invoke(item, currentPositionMs.coerceAtLeast(0L))
+            } else {
+                isBuffering = true
+                webEngine?.reloadCurrent()
+            }
             return
         }
-        val item = activeItem
-        if (item != null && prevError?.contains("HTTP") == true && onRefreshStream != null) {
+        if (item != null && onRefreshStream != null && (prevError != null || player == null)) {
             isBuffering = true
             streamRefreshAttempted = false
             onRefreshStream.invoke(item, currentPositionMs.coerceAtLeast(0L))

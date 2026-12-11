@@ -65,6 +65,12 @@ class LuminaWebYouTubeEngine(
     private var lastProgressAdvanceAtMs: Long = 0L
     private var pendingResumeSec: Double = 0.0
     private var healAttemptsForLoad: Int = 0
+    private val firstFrameTimeoutRunnable = Runnable {
+        if (activeVideoId != null && !receivedVideoFrame && !fallbackTriggered) {
+            fallbackTriggered = true
+            onFallbackRequested("Slow network — switching player")
+        }
+    }
 
     private inner class Bridge {
         @JavascriptInterface
@@ -94,14 +100,15 @@ class LuminaWebYouTubeEngine(
 
                 if (!receivedVideoFrame && styleReady && (videoHeight > 0 || durMs > 0L) && (playing || posMs > 0L)) {
                     receivedVideoFrame = true
+                    mainHandler.removeCallbacks(firstFrameTimeoutRunnable)
                     onFirstFrameReady()
                 } else if (receivedVideoFrame && playing && videoHeight == 0 && !userPaused && !ended &&
-                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 12_000L
+                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 5_500L
                 ) {
                     recoverFrozenPlayback()
                     return@post
-                } else if (receivedVideoFrame && !userPaused && !ended && !buffering &&
-                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 16_000L
+                } else if (receivedVideoFrame && !userPaused && !ended &&
+                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 7_500L
                 ) {
                     recoverFrozenPlayback()
                     return@post
@@ -147,30 +154,16 @@ class LuminaWebYouTubeEngine(
     }
 
     private fun recoverFrozenPlayback() {
-        val vid = activeVideoId ?: return
-        val resumeSec = (lastKnownPosMs / 1000.0).coerceAtLeast(0.0)
-        if (healAttemptsForLoad >= 2) {
-            if (!fallbackTriggered) {
-                fallbackTriggered = true
-                onFallbackRequested("Web player stalled")
-            }
+        if (!fallbackTriggered) {
+            fallbackTriggered = true
+            onFallbackRequested("Stream stalled — switching to smooth player")
             return
         }
+        val vid = activeVideoId ?: return
+        val resumeSec = (lastKnownPosMs / 1000.0).coerceAtLeast(0.0)
         healAttemptsForLoad++
         lastProgressAdvanceAtMs = System.currentTimeMillis()
-        if (healAttemptsForLoad >= 2) {
-            // Rebuild WebView cleanly and clear only corrupt WebView temp state
-            recreateWebViewAndReload(vid, resumeSec)
-        } else {
-            loadVideo(
-                videoId = vid,
-                filterCss = currentFilterCss,
-                zoomFill = currentZoomFill,
-                speed = currentSpeed,
-                captionsEnabled = currentCaptions,
-                resumeMs = (resumeSec * 1000.0).toLong()
-            )
-        }
+        recreateWebViewAndReload(vid, resumeSec)
     }
 
     private fun recreateWebViewAndReload(vid: String, resumeSec: Double) {
@@ -283,6 +276,14 @@ class LuminaWebYouTubeEngine(
                     error: WebResourceError?
                 ) {
                     super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true && activeVideoId != null && !fallbackTriggered) {
+                        mainHandler.post {
+                            if (activeVideoId != null && !fallbackTriggered) {
+                                fallbackTriggered = true
+                                onFallbackRequested("Network error (${error?.errorCode ?: -1})")
+                            }
+                        }
+                    }
                 }
 
                 override fun onRenderProcessGone(
@@ -364,6 +365,8 @@ class LuminaWebYouTubeEngine(
         val wv = ensureWebView()
         wv.onResume()
         wv.resumeTimers()
+        mainHandler.removeCallbacks(firstFrameTimeoutRunnable)
+        mainHandler.postDelayed(firstFrameTimeoutRunnable, 10_000L)
 
         val initialVq = when {
             currentNetworkModeName == "TURBO" -> "hd1080"
@@ -375,8 +378,8 @@ class LuminaWebYouTubeEngine(
         }
         val startParam = if (pendingResumeSec >= 2.0) "&start=${pendingResumeSec.toInt()}" else ""
         val url =
-            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=$initialVq$startParam"
-        val headers = mapOf("Referer" to "https://com.lumina.stream/")
+            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&origin=https%3A%2F%2Fwww.youtube.com&vq=$initialVq$startParam"
+        val headers = mapOf("Referer" to "https://www.youtube.com/")
         wv.loadUrl(url, headers)
     }
 
@@ -439,6 +442,7 @@ class LuminaWebYouTubeEngine(
     }
 
     fun stop() {
+        mainHandler.removeCallbacks(firstFrameTimeoutRunnable)
         activeVideoId = null
         userPaused = true
         lastProgressAdvanceAtMs = 0L
@@ -740,8 +744,8 @@ class LuminaWebYouTubeEngine(
                 var modeForced = Boolean(window.__luminaForceRangeCheck);
                 if (modeForced) window.__luminaForceRangeCheck = false;
 
-                // Seamless ABR: ONLY update playback quality range when tier or mode actually changes (never flush MSE every 4s!)
-                if ((tierChanged && (nowTs - lastQualityPush > 6000 || lastQualityPush === 0)) || modeForced) {
+                // Only force quality range when user explicitly toggles Network Mode (avoid mid-stream 44s SABR resets)
+                if (modeForced) {
                   currentTierIndex = desiredTier;
                   lastQualityPush = nowTs;
                   var pickClosest = function(prefList, fallbackVal) {

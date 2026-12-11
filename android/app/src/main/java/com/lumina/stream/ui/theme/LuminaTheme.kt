@@ -35,27 +35,28 @@ val JakartaFont = FontFamily(
 val LuminaTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = OutfitFont,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 23.sp,
-        lineHeight = 29.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
         letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
         fontFamily = OutfitFont,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 20.sp,
-        lineHeight = 25.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
         letterSpacing = (-0.3).sp
     ),
     titleMedium = TextStyle(
         fontFamily = OutfitFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 22.sp
+        lineHeight = 22.sp,
+        letterSpacing = (-0.1).sp
     ),
     titleSmall = TextStyle(
         fontFamily = OutfitFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 19.sp
     ),
@@ -79,75 +80,79 @@ val LuminaTypography = Typography(
     ),
     labelLarge = TextStyle(
         fontFamily = JakartaFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
         fontFamily = JakartaFont,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
         fontFamily = JakartaFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp
     )
 )
 
+/**
+ * Signature Atelier Palette — understated metallic champagne gold, mineral teal,
+ * smoked bronze, and velvet rose instead of loud multi-color rainbow gradients.
+ */
 object LuminaGradients {
     val Prism = Brush.linearGradient(
-        colors = listOf(Color(0xFF0EA5E9), Color(0xFF6366F1), Color(0xFFEC4899))
+        colors = listOf(Color(0xFFC28E36), Color(0xFF96681B))
     )
     val Sunset = Brush.linearGradient(
-        colors = listOf(Color(0xFFFF2D55), Color(0xFFFF6B35), Color(0xFFF59E0B))
+        colors = listOf(Color(0xFFD97757), Color(0xFFB4533C))
     )
     val Ocean = Brush.linearGradient(
-        colors = listOf(Color(0xFF06B6D4), Color(0xFF2563EB), Color(0xFF4F46E5))
+        colors = listOf(Color(0xFF2DD4BF), Color(0xFF0F766E))
     )
     val Emerald = Brush.linearGradient(
-        colors = listOf(Color(0xFF10B981), Color(0xFF06B6D4))
+        colors = listOf(Color(0xFF34D399), Color(0xFF059669))
     )
     val VioletGlow = Brush.linearGradient(
-        colors = listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))
+        colors = listOf(Color(0xFF94A3B8), Color(0xFF475569))
     )
     val YouTubeCrimson = Brush.linearGradient(
-        colors = listOf(Color(0xFFFF1744), Color(0xFFFF4D6D), Color(0xFF9333EA))
+        colors = listOf(Color(0xFFE11D48), Color(0xFF9F1239))
     )
 }
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0284C7),
+    primary = Color(0xFF9A6B21),
     onPrimary = Color.White,
-    secondary = Color(0xFF6366F1),
+    secondary = Color(0xFF0F766E),
     onSecondary = Color.White,
-    tertiary = Color(0xFFFF2D55),
+    tertiary = Color(0xFFBE123C),
     onTertiary = Color.White,
-    background = Color(0xFFF5F7FB),
-    onBackground = Color(0xFF090D16),
+    background = Color(0xFFF6F5F1),
+    onBackground = Color(0xFF111318),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF090D16),
-    surfaceVariant = Color(0xFFEAF0F8),
-    onSurfaceVariant = Color(0xFF475569),
-    outline = Color(0xFFD8E1EE)
+    onSurface = Color(0xFF111318),
+    surfaceVariant = Color(0xFFECE9E1),
+    onSurfaceVariant = Color(0xFF5C6270),
+    outline = Color(0xFFDDD8CC)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    onPrimary = Color(0xFF041322),
-    secondary = Color(0xFFA78BFA),
-    onSecondary = Color(0xFF160B33),
-    tertiary = Color(0xFFFF375F),
+    primary = Color(0xFFE5B869),
+    onPrimary = Color(0xFF161108),
+    secondary = Color(0xFF5EEAD4),
+    onSecondary = Color(0xFF06201D),
+    tertiary = Color(0xFFF43F5E),
     onTertiary = Color.White,
-    background = Color(0xFF05070D),
-    onBackground = Color(0xFFF8FAFC),
-    surface = Color(0xFF0C101A),
-    onSurface = Color(0xFFF8FAFC),
-    surfaceVariant = Color(0xFF151C2C),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    outline = Color(0xFF212B42)
+    background = Color(0xFF08090C),
+    onBackground = Color(0xFFF4F5F7),
+    surface = Color(0xFF111318),
+    onSurface = Color(0xFFF4F5F7),
+    surfaceVariant = Color(0xFF181B22),
+    onSurfaceVariant = Color(0xFF8E95A5),
+    outline = Color(0xFF242934)
 )
 
 @Composable

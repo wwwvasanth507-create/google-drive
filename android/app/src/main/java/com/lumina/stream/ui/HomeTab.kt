@@ -228,20 +228,6 @@ fun HomeTab(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(LuminaGradients.Prism)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "PRO",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
             }
 
             Row(
@@ -372,14 +358,14 @@ fun HomeTab(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(LuminaGradients.Sunset)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
                                 text = "★ $heroTitle",
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
                         if (heroList.size > 1) {
@@ -403,10 +389,10 @@ fun HomeTab(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(26.dp))
+                                .clip(RoundedCornerShape(24.dp))
                                 .clickable { onPlayShow(hero) },
-                            border = BorderStroke(1.5.dp, LuminaGradients.Prism),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                         ) {
                             Box(
                                 modifier = Modifier

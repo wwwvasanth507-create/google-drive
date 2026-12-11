@@ -779,22 +779,17 @@ fun StreamPlayerScreen(
                                     }
                                 }
 
-                                val isHdPlus = controller.activeQualityLabel.contains("1080") ||
-                                    controller.activeQualityLabel.contains("1440") ||
-                                    controller.activeQualityLabel.contains("2160") ||
-                                    controller.activeQualityLabel.contains("720") ||
-                                    controller.activeQualityLabel.contains("4K")
                                 Surface(
-                                    color = if (isHdPlus) Color(0xBB16A34A) else Color(0x442563EB),
-                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0x5508090C),
+                                    shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.padding(end = 6.dp)
                                 ) {
                                     Text(
                                         text = "${controller.activeQualityLabel} • ${controller.networkLabel}",
-                                        color = Color.White,
+                                        color = Color(0xFFE2E8F0),
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                     )
                                 }
 
@@ -1061,23 +1056,6 @@ fun StreamPlayerScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            if (controller.streamOriginLabel.contains("YT")) LuminaGradients.Sunset
-                            else LuminaGradients.Ocean
-                        )
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = controller.streamOriginLabel,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1413,21 +1391,6 @@ fun StreamPlayerScreen(
             Spacer(modifier = Modifier.height(18.dp))
         } else {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                if (!activeQueueLabel.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .padding(bottom = 6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(LuminaGradients.Sunset)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = activeQueueLabel,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
                 Text(
                     text = item.title,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -1657,14 +1620,14 @@ private fun YouTubeSeekBar(
             val playedW = size.width * playedFraction
             drawRoundRect(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFFFF1744), Color(0xFF7C3AED), Color(0xFF06B6D4))
+                    colors = listOf(Color(0xFFE5B869), Color(0xFFE11D48))
                 ),
                 topLeft = Offset(0f, y),
                 size = Size(playedW, barH),
                 cornerRadius = radius
             )
             drawCircle(
-                color = Color(0xFFFF1744),
+                color = Color(0xFFE5B869),
                 radius = if (draggingFraction != null) 8.dp.toPx() else 5.5.dp.toPx(),
                 center = Offset(playedW.coerceIn(0f, size.width), size.height / 2f)
             )

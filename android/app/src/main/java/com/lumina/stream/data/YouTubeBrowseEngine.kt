@@ -107,24 +107,36 @@ object YouTubeBrowseEngine {
 
     private fun postInnerTube(endpoint: String, body: JSONObject): JSONObject {
         body.put("context", webContext())
-        val req = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
-            .header("Content-Type", "application/json")
-            .header("User-Agent", WEB_UA)
-            .header("Origin", "https://www.youtube.com")
-            .header("Referer", "https://www.youtube.com/")
-            .header("X-YouTube-Client-Name", "1")
-            .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
+        val payloadBytes = body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        var lastError: Throwable? = null
+        for (attempt in 0..2) {
+            try {
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", WEB_UA)
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com/")
+                    .header("X-YouTube-Client-Name", "1")
+                    .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+                    .post(payloadBytes)
+                    .build()
 
-        LuminaNetwork.getClient().newCall(req).execute().use { res ->
-            if (!res.isSuccessful) {
-                throw IllegalStateException("YouTube InnerTube HTTP ${res.code}")
+                LuminaNetwork.getClient().newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        throw IllegalStateException("YouTube InnerTube HTTP ${res.code}")
+                    }
+                    val text = res.body?.string().orEmpty()
+                    return JSONObject(text)
+                }
+            } catch (t: Throwable) {
+                lastError = t
+                if (attempt < 2) {
+                    runCatching { Thread.sleep(350L * (attempt + 1)) }
+                }
             }
-            val text = res.body?.string().orEmpty()
-            return JSONObject(text)
         }
+        throw lastError ?: IllegalStateException("Network request failed")
     }
 
     suspend fun fetchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {

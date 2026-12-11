@@ -16,11 +16,26 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -163,7 +178,15 @@ class MainActivity : ComponentActivity() {
             var showServerConsole by remember { mutableStateOf(false) }
             var isBusy by remember { mutableStateOf(false) }
             var liveBanner by remember { mutableStateOf<String?>(null) }
+            var failedStreamItem by remember { mutableStateOf<MediaItem?>(null) }
             var lastSyncedLabel by remember { mutableStateOf("On launch") }
+
+            LaunchedEffect(liveBanner, failedStreamItem) {
+                if (liveBanner != null && failedStreamItem == null) {
+                    delay(4000L)
+                    liveBanner = null
+                }
+            }
 
             LaunchedEffect(catalog) {
                 LuminaLocalServer.updateCatalog(catalog)
@@ -182,12 +205,24 @@ class MainActivity : ComponentActivity() {
                     },
                     onRefreshStream = { item, resumeMs ->
                         scope.launch {
-                            repository.resolveStandaloneStreamUrl(
-                                item = item,
-                                vault = catalog.vault,
-                                preferDataSaver = false
-                            ).onSuccess { refreshed ->
+                            var refreshedResult: Result<com.lumina.stream.data.ResolvedStream>? = null
+                            for (attempt in 0..2) {
+                                val res = repository.resolveStandaloneStreamUrl(
+                                    item = item,
+                                    vault = catalog.vault,
+                                    preferDataSaver = attempt > 0
+                                )
+                                refreshedResult = res
+                                if (res.isSuccess) break
+                                if (attempt < 2) delay(600L * (attempt + 1))
+                            }
+                            refreshedResult?.onSuccess { refreshed ->
+                                failedStreamItem = null
+                                liveBanner = null
                                 controllerHolder[0]?.startStream(item, refreshed, resumeMs)
+                            }?.onFailure {
+                                failedStreamItem = item
+                                liveBanner = "Slow network — tap Retry to reload stream"
                             }
                         }
                     }
@@ -283,33 +318,42 @@ class MainActivity : ComponentActivity() {
 
                 scope.launch {
                     isBusy = true
+                    failedStreamItem = null
+                    liveBanner = null
                     watchHistory = userStore.recordWatchStart(item)
                     catWeights = userStore.getCategoryWeights()
                     tagWeights = userStore.getTagWeights()
 
-                    repository.resolveStandaloneStreamUrl(
-                        item = item,
-                        vault = catalog.vault,
-                        preferDataSaver = false
-                    )
-                        .onSuccess { resolvedStream ->
-                            if (reqId != playbackSeq[0]) return@onSuccess
-                            if (restartRoundIfNeeded || (sessionPlayedSlugs.contains(item.slug) && item.slug != previousPlaying?.slug)) {
-                                roundSeed = System.currentTimeMillis()
-                                sessionPlayedSlugs = setOf(item.slug)
-                            } else {
-                                sessionPlayedSlugs = sessionPlayedSlugs + item.slug
-                            }
-                            liveBanner = null
-                            // Track which video was watched in memory/history, but always start playback from 0:00
-                            playerController.startStream(item, resolvedStream, 0L)
-                        }
-                        .onFailure {
-                            if (reqId == playbackSeq[0]) {
-                                liveBanner = "Could not start stream right now. Please retry."
-                            }
-                        }
+                    var resolvedResult: Result<com.lumina.stream.data.ResolvedStream>? = null
+                    for (attempt in 0..2) {
+                        if (reqId != playbackSeq[0]) break
+                        val res = repository.resolveStandaloneStreamUrl(
+                            item = item,
+                            vault = catalog.vault,
+                            preferDataSaver = attempt > 0
+                        )
+                        resolvedResult = res
+                        if (res.isSuccess) break
+                        if (attempt < 2) delay(650L * (attempt + 1))
+                    }
+
                     if (reqId == playbackSeq[0]) {
+                        resolvedResult
+                            ?.onSuccess { resolvedStream ->
+                                if (restartRoundIfNeeded || (sessionPlayedSlugs.contains(item.slug) && item.slug != previousPlaying?.slug)) {
+                                    roundSeed = System.currentTimeMillis()
+                                    sessionPlayedSlugs = setOf(item.slug)
+                                } else {
+                                    sessionPlayedSlugs = sessionPlayedSlugs + item.slug
+                                }
+                                failedStreamItem = null
+                                liveBanner = null
+                                playerController.startStream(item, resolvedStream, 0L)
+                            }
+                            ?.onFailure {
+                                failedStreamItem = item
+                                liveBanner = "Network slow — couldn't load ${item.title}"
+                            }
                         isBusy = false
                     }
                 }
@@ -894,6 +938,64 @@ class MainActivity : ComponentActivity() {
                                 selectedTab = selectedTab,
                                 onSelectTab = { selectedTab = it }
                             )
+                        }
+
+                        AnimatedVisibility(
+                            visible = liveBanner != null,
+                            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shadowElevation = 10.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = liveBanner.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val retryTarget = failedStreamItem
+                                    if (retryTarget != null) {
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "RETRY",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.clickable {
+                                                liveBanner = null
+                                                failedStreamItem = null
+                                                startPlaybackDirect(retryTarget, restartRoundIfNeeded = false)
+                                            }
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "DISMISS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.clickable {
+                                            liveBanner = null
+                                            failedStreamItem = null
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         if (showServerConsole) {

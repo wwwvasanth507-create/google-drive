@@ -165,17 +165,18 @@ fun MusicTab(
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 108.dp)
     ) {
-        // Fresh Aurora Header Banner
+        // Refined Atelier Music Header
         item {
-            Box(
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(LuminaGradients.Prism)
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -185,28 +186,28 @@ fun MusicTab(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(Color(0x33FFFFFF)),
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Rounded.GraphicEq,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(23.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "LUMINA Music",
-                                    color = Color.White,
+                                    text = "Music",
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${personalizedSongs.size} Tracks • Auto Adaptive HD",
-                                    color = Color(0xFFE0E7FF),
+                                    text = "${personalizedSongs.size} Tracks",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -214,17 +215,17 @@ fun MusicTab(
 
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x33FFFFFF))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { onReshuffle() },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Rounded.Shuffle,
                                 contentDescription = "Reshuffle Mix",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -238,7 +239,7 @@ fun MusicTab(
                         GradientActionButton(
                             text = "Shuffle Mix",
                             icon = Icons.Rounded.PlayArrow,
-                            brush = LuminaGradients.Ocean,
+                            brush = LuminaGradients.Prism,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val queue = filteredSongs.map { it.primaryItem }.shuffled()
@@ -332,9 +333,9 @@ fun MusicTab(
                     itemsIndexed(spotlightSongs, key = { _, s -> "spot_${s.id}" }) { idx, songShow ->
                         val accent = accents[idx % accents.size]
                         Card(
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.4.dp, accent),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                             modifier = Modifier
                                 .width(248.dp)
                                 .aspectRatio(16f / 9f)

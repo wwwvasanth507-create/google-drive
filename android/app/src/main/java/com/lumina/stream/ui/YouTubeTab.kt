@@ -1,5 +1,8 @@
 package com.lumina.stream.ui
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -70,6 +75,7 @@ import com.lumina.stream.ui.components.GradientActionButton
 import com.lumina.stream.ui.components.GradientCategoryPill
 import com.lumina.stream.ui.components.ServerStatusPill
 import com.lumina.stream.ui.theme.LuminaGradients
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -83,6 +89,7 @@ fun YouTubeTab(
     onToggleSave: (MediaItem) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
     var selectedCategory by remember { mutableStateOf("Trending") }
@@ -149,6 +156,23 @@ fun YouTubeTab(
         }
     }
 
+    // Auto-retry when network becomes available after a slow/failed load
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch(Dispatchers.Main) {
+                    if (errorMsg != null || videos.isEmpty()) {
+                        val q = activeSearchLabel
+                        if (!q.isNullOrBlank()) executeSearch(q) else loadFeed(selectedCategory, force = true)
+                    }
+                }
+            }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(cb) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(cb) } }
+    }
+
     LaunchedEffect(searchQuery) {
         val q = searchQuery.trim()
         if (q.length < 2 || detectedVideoId != null || q == activeSearchLabel) {
@@ -176,8 +200,8 @@ fun YouTubeTab(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(LuminaGradients.YouTubeCrimson),
                     contentAlignment = Alignment.Center
                 ) {
@@ -185,34 +209,18 @@ fun YouTubeTab(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "LUMINA Tube",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0x26FF2D55))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "IN-APP",
-                                color = Color(0xFFFF375F),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    }
                     Text(
-                        text = "Built-in YouTube • Plays in your player",
+                        text = "YouTube",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Built-in • Plays in LUMINA",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -564,38 +572,22 @@ private fun YouTubeFeedVideoCard(
                         )
                 )
 
-                // Top-left IN-APP HD tag
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xB805070D))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "LUMINA PLAYER",
-                        color = Color(0xFF38BDF8),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
+                // Clean 16:9 video preview — zero top overlay tags
                 // Bottom-right duration / LIVE badge
                 if (video.durationText.isNotBlank() || video.isLive) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(10.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (video.isLive) Color(0xFFE11D48) else Color(0xCC05070D))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (video.isLive) Color(0xFFE11D48) else Color(0xCC08090C))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = if (video.isLive) "LIVE" else video.durationText,
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

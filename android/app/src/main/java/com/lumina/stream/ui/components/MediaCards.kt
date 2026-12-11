@@ -98,20 +98,23 @@ fun CreativeIconBadge(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
             .size(38.dp)
             .clip(CircleShape)
-            .background(brush)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
+            .clickable { onClick() }
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = Color.White,
-            modifier = Modifier.size(19.dp)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -196,81 +199,63 @@ fun HotstarPosterCard(
                     )
             )
 
-            // Top-left visual badge (e.g. "S1 • S2" or "HD")
-            val badge = badgeText ?: if (show.isSeries) "S1 • S2" else show.quality
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accentBrush)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = badge,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-
-            // Bottom-left quick ❤️ and 🔖 visual buttons
+            // Clean pure poster artwork — zero top overlay tags
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color(0x88080C1A)),
+                        .background(Color(0x9908090C)),
                     contentAlignment = Alignment.Center
                 ) {
-                    IconButton(onClick = onToggleLike, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onToggleLike, modifier = Modifier.size(30.dp)) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Like",
-                            tint = if (isLiked) Color(0xFFFF4D79) else Color.White,
-                            modifier = Modifier.size(17.dp)
+                            tint = if (isLiked) Color(0xFFF43F5E) else Color.White,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color(0x88080C1A)),
+                        .background(Color(0x9908090C)),
                     contentAlignment = Alignment.Center
                 ) {
-                    IconButton(onClick = onToggleSave, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onToggleSave, modifier = Modifier.size(30.dp)) {
                         Icon(
                             imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                             contentDescription = "Save",
-                            tint = if (isSaved) Color(0xFF60A5FA) else Color.White,
-                            modifier = Modifier.size(17.dp)
+                            tint = if (isSaved) Color(0xFFE5B869) else Color.White,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // Bottom-right bright universal Play ▶ circle
+            // Bottom-right refined Play circle
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
-                    .size(38.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(accentBrush),
+                    .background(Color(0xCC08090C)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(23.dp)
+                    tint = Color(0xFFE5B869),
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
@@ -449,37 +434,30 @@ fun YouTubeNextRowCard(
     onClick: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = if (isActive) {
-            BorderStroke(1.8.dp, LuminaGradients.Prism)
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         },
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isActive) 5.dp else 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isActive) 4.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(94.dp),
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(accentBrush)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .width(142.dp)
+                    .width(138.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black)
             ) {
                 AsyncImage(
@@ -494,14 +472,14 @@ fun YouTubeNextRowCard(
                         .padding(5.dp)
                         .size(24.dp)
                         .clip(CircleShape)
-                        .background(accentBrush),
+                        .background(Color(0xCC08090C)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isActive) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
                         contentDescription = "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp)
+                        tint = Color(0xFFE5B869),
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -509,13 +487,13 @@ fun YouTubeNextRowCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 12.dp)
+                    .padding(end = 6.dp)
             )
         }
     }

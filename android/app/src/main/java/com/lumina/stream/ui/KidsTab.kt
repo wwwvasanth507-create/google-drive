@@ -158,17 +158,18 @@ fun KidsTab(
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 108.dp)
     ) {
-        // Cheerful LUMINA Kids Zone Header
+        // Refined Atelier Kids Header
         item {
-            Box(
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(LuminaGradients.Emerald)
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -178,28 +179,28 @@ fun KidsTab(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(Color(0x33FFFFFF)),
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Rounded.Star,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(23.dp)
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "LUMINA Kids",
-                                    color = Color.White,
+                                    text = "Kids",
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${personalizedKids.size} Fun Videos • Safe Mode",
-                                    color = Color(0xFFD1FAE5),
+                                    text = "${personalizedKids.size} Fun Videos",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -207,17 +208,17 @@ fun KidsTab(
 
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x33FFFFFF))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { onReshuffle() },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Rounded.Shuffle,
                                 contentDescription = "Reshuffle Kids",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -324,9 +325,9 @@ fun KidsTab(
                     itemsIndexed(spotlightKids, key = { _, s -> "kspot_${s.id}" }) { idx, show ->
                         val accent = accents[idx % accents.size]
                         Card(
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.4.dp, accent),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                             modifier = Modifier
                                 .width(248.dp)
                                 .aspectRatio(16f / 9f)

@@ -415,16 +415,17 @@ fun ProfileTab(
                 }
             }
         }
-        // Colorful Gradient Member Header Card
+        // Architectural Member Header Card
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(LuminaGradients.Prism)
                         .padding(18.dp)
                 ) {
                     Column {
@@ -434,20 +435,20 @@ fun ProfileTab(
                                 contentDescription = "LUMINA Profile",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(62.dp)
+                                    .size(58.dp)
                                     .clip(RoundedCornerShape(16.dp))
                             )
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = profileName,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "LUMINA Standalone Member",
-                                    color = Color(0xFFE0E7FF),
+                                    text = "LUMINA Atelier Member",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -455,7 +456,7 @@ fun ProfileTab(
                                 Icon(
                                     Icons.Rounded.Edit,
                                     contentDescription = "Edit Name",
-                                    tint = Color.White
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
