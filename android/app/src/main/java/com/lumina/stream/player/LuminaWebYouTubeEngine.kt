@@ -103,12 +103,12 @@ class LuminaWebYouTubeEngine(
                     mainHandler.removeCallbacks(firstFrameTimeoutRunnable)
                     onFirstFrameReady()
                 } else if (receivedVideoFrame && playing && videoHeight == 0 && !userPaused && !ended &&
-                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 5_500L
+                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 10_000L
                 ) {
                     recoverFrozenPlayback()
                     return@post
-                } else if (receivedVideoFrame && !userPaused && !ended &&
-                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 7_500L
+                } else if (receivedVideoFrame && !userPaused && !ended && !buffering &&
+                    lastProgressAdvanceAtMs > 0L && (nowMs - lastProgressAdvanceAtMs) > 12_000L
                 ) {
                     recoverFrozenPlayback()
                     return@post
@@ -154,16 +154,23 @@ class LuminaWebYouTubeEngine(
     }
 
     private fun recoverFrozenPlayback() {
-        if (!fallbackTriggered) {
-            fallbackTriggered = true
-            onFallbackRequested("Stream stalled — switching to smooth player")
-            return
-        }
         val vid = activeVideoId ?: return
         val resumeSec = (lastKnownPosMs / 1000.0).coerceAtLeast(0.0)
+        if (healAttemptsForLoad >= 2) {
+            if (!fallbackTriggered) {
+                fallbackTriggered = true
+                onFallbackRequested("Stream stalled")
+            }
+            return
+        }
         healAttemptsForLoad++
         lastProgressAdvanceAtMs = System.currentTimeMillis()
-        recreateWebViewAndReload(vid, resumeSec)
+        // First nudge active video in place; only recreate WebView if second stall occurs
+        if (healAttemptsForLoad == 1) {
+            evalJs("window.__luminaResumeIfNeeded && window.__luminaResumeIfNeeded();")
+        } else {
+            recreateWebViewAndReload(vid, resumeSec)
+        }
     }
 
     private fun recreateWebViewAndReload(vid: String, resumeSec: Double) {
@@ -242,10 +249,16 @@ class LuminaWebYouTubeEngine(
                     request: WebResourceRequest?
                 ): Boolean {
                     val target = request?.url?.toString().orEmpty()
+                    if (target.startsWith("vnd.youtube:", true) || target.startsWith("intent:", true)) {
+                        return true
+                    }
+                    if (request?.isForMainFrame == false) {
+                        return false
+                    }
                     val allowed = target.startsWith("https://www.youtube.com/embed/") ||
                         target.startsWith("https://www.youtube-nocookie.com/embed/") ||
                         target == "about:blank"
-                    // Block any intent://, vnd.youtube:, or watch?v= navigation so Android YouTube app NEVER opens
+                    // Block any main-frame navigation out to watch?v= or external YouTube app
                     return !allowed
                 }
 
@@ -366,7 +379,7 @@ class LuminaWebYouTubeEngine(
         wv.onResume()
         wv.resumeTimers()
         mainHandler.removeCallbacks(firstFrameTimeoutRunnable)
-        mainHandler.postDelayed(firstFrameTimeoutRunnable, 10_000L)
+        mainHandler.postDelayed(firstFrameTimeoutRunnable, 18_000L)
 
         val initialVq = when {
             currentNetworkModeName == "TURBO" -> "hd1080"
@@ -378,8 +391,8 @@ class LuminaWebYouTubeEngine(
         }
         val startParam = if (pendingResumeSec >= 2.0) "&start=${pendingResumeSec.toInt()}" else ""
         val url =
-            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&origin=https%3A%2F%2Fwww.youtube.com&vq=$initialVq$startParam"
-        val headers = mapOf("Referer" to "https://www.youtube.com/")
+            "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&enablejsapi=1&rel=0&iv_load_policy=3&modestbranding=1&fs=0&disablekb=1&cc_load_policy=0&vq=$initialVq$startParam"
+        val headers = mapOf("Referer" to "https://com.lumina.stream/")
         wv.loadUrl(url, headers)
     }
 
