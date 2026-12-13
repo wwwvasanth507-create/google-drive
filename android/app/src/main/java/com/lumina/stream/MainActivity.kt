@@ -239,9 +239,16 @@ class MainActivity : ComponentActivity() {
             val playbackSeq = remember { longArrayOf(0L) }
             var autoAdvancedFromSlug by remember { mutableStateOf<String?>(null) }
 
-            LaunchedEffect(playerController.activeItem, playerController.isPlaying, playerController.isBuffering) {
+            LaunchedEffect(
+                playerController.activeItem,
+                playerController.isPlaying,
+                playerController.isBuffering,
+                playerController.isExpanded,
+                playerController.isEnded
+            ) {
                 val keepAwake = playerController.activeItem != null &&
-                    (playerController.isPlaying || playerController.isBuffering)
+                    !playerController.isEnded &&
+                    (playerController.isPlaying || playerController.isBuffering || playerController.isExpanded)
                 if (keepAwake) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {

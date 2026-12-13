@@ -50,16 +50,6 @@ object YouTubeExtractor {
 
         val clients = listOf(
             Triple(
-                "ANDROID",
-                ANDROID_UA,
-                JSONObject()
-                    .put("clientName", "ANDROID")
-                    .put("clientVersion", "20.10.38")
-                    .put("androidSdkVersion", 34)
-                    .put("osName", "Android")
-                    .put("osVersion", "14")
-            ),
-            Triple(
                 "IOS",
                 IOS_UA,
                 JSONObject()
@@ -81,6 +71,16 @@ object YouTubeExtractor {
                     .put("deviceModel", "Quest 3")
                     .put("osName", "Android")
                     .put("osVersion", "12L")
+            ),
+            Triple(
+                "ANDROID",
+                ANDROID_UA,
+                JSONObject()
+                    .put("clientName", "ANDROID")
+                    .put("clientVersion", "20.10.38")
+                    .put("androidSdkVersion", 34)
+                    .put("osName", "Android")
+                    .put("osVersion", "14")
             )
         )
 
@@ -89,14 +89,21 @@ object YouTubeExtractor {
         var bestHeight = 0
         for ((_, ua, clientJson) in clients) {
             try {
-                // Fast non-blocking muxed metadata lookup (never stall with dozens of tail probes)
                 val res = queryInnerTubeClient(videoId, ua, clientJson, probeAdaptive = false)
-                fallbackMuxedUrl = res.muxedFallbackUrl ?: res.videoUrl
-                fallbackUa = res.userAgent
-                bestHeight = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
-                if (!fallbackMuxedUrl.isNullOrBlank()) break
+                val candidateUrl = res.muxedFallbackUrl ?: res.videoUrl
+                if (fallbackMuxedUrl.isNullOrBlank() && candidateUrl.isNotBlank()) {
+                    fallbackMuxedUrl = candidateUrl
+                    fallbackUa = res.userAgent
+                    bestHeight = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
+                }
+                if (candidateUrl.isNotBlank() && quickHeadRangeOk(candidateUrl, res.userAgent)) {
+                    fallbackMuxedUrl = candidateUrl
+                    fallbackUa = res.userAgent
+                    bestHeight = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
+                    break
+                }
             } catch (_: Throwable) {
-                // Continue to next InnerTube client or hand straight off to Web-HD engine
+                // Continue to next InnerTube client
             }
         }
         return ExtractedYouTubeStreams(
@@ -127,6 +134,21 @@ object YouTubeExtractor {
         val queryLen = Regex("""[?&]clen=(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull()
         if (queryLen != null && queryLen > 0L) return queryLen
         return 0L
+    }
+
+    private fun quickHeadRangeOk(url: String, userAgent: String): Boolean {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-1023")
+            .build()
+        return runCatching {
+            LuminaNetwork.getClient().newCall(req).execute().use { res ->
+                res.isSuccessful || res.code == 206
+            }
+        }.getOrDefault(false)
     }
 
     private fun tailProbe206(url: String, knownLength: Long, userAgent: String): Boolean {

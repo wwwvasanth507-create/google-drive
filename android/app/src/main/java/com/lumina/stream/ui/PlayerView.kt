@@ -133,8 +133,10 @@ fun LuminaVideoSurface(
     controller: LuminaPlayerController,
     modifier: Modifier = Modifier
 ) {
+    val keepScreenOn = controller.activeItem != null &&
+        !controller.isEnded &&
+        (controller.isPlaying || controller.isBuffering || controller.isExpanded)
     if (controller.isWebHdMode) {
-        val keepScreenOn = controller.isPlaying || controller.isBuffering
         Box(modifier = modifier.background(Color.Black)) {
             AndroidView(
                 factory = { ctx ->
@@ -165,7 +167,6 @@ fun LuminaVideoSurface(
         }
     } else {
         val exo = controller.getOrCreatePlayer()
-        val keepScreenOn = controller.isPlaying || controller.isBuffering
         AndroidView(
             factory = { ctx ->
                 NonInteractiveVideoHost(ctx).apply {
