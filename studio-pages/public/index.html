@@ -544,7 +544,7 @@ function showAuthView(missingVars = []) {
   document.getElementById('authView').classList.remove('hidden');
   const notice = document.getElementById('setupNotice');
   if (missingVars.length > 0) {
-    notice.textContent = 'Missing Cloudflare Pages Environment Variables: ' + missingVars.join(', ') + '. Add them in Cloudflare Dashboard -> Settings -> Environment Variables and redeploy.';
+    notice.textContent = 'Missing Cloudflare Environment Variables: ' + missingVars.join(', ') + '. Add them in Cloudflare Dashboard -> Settings -> Variables and Secrets and redeploy.';
     notice.className = 'toast err';
     notice.classList.remove('hidden');
   } else {
