@@ -1,0 +1,16 @@
+{
+  "name": "lumina-studio-pages",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler pages dev ./public --port 4177",
+    "deploy": "wrangler pages deploy ./public --project-name lumina-studio",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "typescript": "^5.8.3",
+    "wrangler": "^4.16.1"
+  }
+}

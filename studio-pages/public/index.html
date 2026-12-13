@@ -1,0 +1,1202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LUMINA Cloud Studio — Platform Control Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #08090c;
+    --surface: #111318;
+    --surface2: #181b22;
+    --line: #242934;
+    --line-strong: #343b4a;
+    --ink: #f4f5f7;
+    --muted: #8e95a5;
+    --gold: #e5b869;
+    --gold-deep: #b8862d;
+    --teal: #5eead4;
+    --teal-deep: #0f766e;
+    --red: #f43f5e;
+    --red-deep: #be123c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 { font-family: 'Outfit', system-ui, sans-serif; margin: 0; letter-spacing: -0.02em; }
+  code, pre { font-family: 'JetBrains Mono', monospace; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 18px 16px 64px; }
+  .hidden { display: none !important; }
+
+  .topbar {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+    padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+    margin-bottom: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo-mark {
+    width: 40px; height: 40px; border-radius: 12px;
+    background: linear-gradient(135deg, #c28e36, #8c5e14);
+    display: grid; place-items: center; font-family: 'Outfit', sans-serif; font-weight: 800; font-size: 18px; color: #fff;
+  }
+  .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .live-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-radius: 999px; background: rgba(94, 234, 212, 0.1); border: 1px solid rgba(94, 234, 212, 0.3);
+    color: var(--teal); font-size: 11px; font-weight: 700;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+
+  .stats-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 16px;
+  }
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;
+  }
+  .stat-val { font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 800; color: var(--ink); }
+  .stat-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 2px; }
+
+  .nav-tabs {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 6px;
+  }
+  .nav-tab {
+    flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 10px; border: 0;
+    background: transparent; color: var(--muted); font-weight: 700; font-size: 13px; cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .nav-tab.active {
+    background: linear-gradient(135deg, #c28e36, #96681b);
+    color: #fff;
+  }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin-bottom: 16px;
+  }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; font-weight: 600; }
+  input, select, textarea {
+    width: 100%; background: var(--surface2); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--gold); }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center; }
+
+  button {
+    border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 13px;
+    cursor: pointer; font-family: inherit; transition: opacity 0.15s;
+  }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-gold { background: linear-gradient(135deg, #c28e36, #96681b); color: #fff; }
+  .btn-teal { background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff; }
+  .btn-sec { background: var(--surface2); color: var(--ink); border: 1px solid var(--line-strong); }
+  .btn-red { background: linear-gradient(135deg, #e11d48, #9f1239); color: #fff; }
+
+  .toast {
+    padding: 11px 14px; border-radius: 12px; font-size: 13px; margin-top: 12px;
+    background: var(--surface2); border: 1px solid var(--line-strong); color: var(--ink);
+  }
+  .toast.ok { border-color: rgba(94, 234, 212, 0.45); color: var(--teal); }
+  .toast.err { border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+
+  .preview-box {
+    display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start;
+    padding: 14px; background: var(--surface2); border: 1px solid var(--line); border-radius: 14px; margin-top: 14px;
+  }
+  .thumb {
+    width: 180px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px;
+    border: 1px solid var(--line-strong); background: #000;
+  }
+  pre {
+    background: #06070a; border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+    overflow: auto; max-height: 220px; font-size: 12px; color: #cbd5e1; margin: 10px 0 0;
+  }
+
+  .catalog-list {
+    border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden;
+  }
+  .cat-row {
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+    border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  }
+  .cat-row:last-child { border-bottom: 0; }
+  .cat-thumb {
+    width: 76px; height: 44px; object-fit: cover; border-radius: 8px; background: #000; flex-shrink: 0;
+    border: 1px solid var(--line);
+  }
+  .cat-info { flex: 1; min-width: 180px; }
+  .cat-title { font-weight: 700; font-size: 14px; color: var(--ink); }
+  .cat-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .badge {
+    display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 700;
+    background: var(--surface2); border: 1px solid var(--line-strong); color: var(--gold); margin-right: 5px;
+  }
+
+  .hero-item {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px;
+  }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(4, 5, 8, 0.84); backdrop-filter: blur(6px);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+  }
+  .modal {
+    width: 100%; max-width: 760px; max-height: 92vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: 20px; padding: 20px;
+  }
+  .auth-wrap {
+    max-width: 460px; margin: 60px auto; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 20px; padding: 26px;
+  }
+  .check-inline { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--ink); cursor: pointer; }
+  .check-inline input { width: auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Auth / Setup View -->
+  <div id="authView" class="auth-wrap hidden">
+    <div class="brand" style="margin-bottom:14px;">
+      <div class="logo-mark">L</div>
+      <div>
+        <h2>LUMINA Cloud Studio</h2>
+        <p class="sub">Global CMS for Website & Android App</p>
+      </div>
+    </div>
+    <div id="setupNotice" class="toast hidden"></div>
+    <div id="loginBox">
+      <label for="passcodeInput">Admin Passcode</label>
+      <input id="passcodeInput" type="password" placeholder="Enter STUDIO_PASSCODE..." onkeydown="if(event.key==='Enter')doLogin()" />
+      <div class="btns">
+        <button class="btn-gold" style="width:100%;" onclick="doLogin()">Unlock Studio</button>
+      </div>
+      <div id="loginMsg" class="toast err hidden"></div>
+    </div>
+  </div>
+
+  <!-- Main Studio App -->
+  <div id="appView" class="hidden">
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo-mark">L</div>
+        <div>
+          <h1 style="font-size:20px;">LUMINA Cloud Studio</h1>
+          <p class="sub">Changes go live automatically on both LUMINA Website & Android App (~30s)</p>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span class="live-pill"><span class="dot"></span><span id="repoBadge">Synced</span></span>
+        <button class="btn-sec" onclick="refreshState()">Refresh</button>
+        <button class="btn-sec" onclick="doLogout()">Lock</button>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card"><div class="stat-val" id="stTotal">-</div><div class="stat-lbl">Total Items</div></div>
+      <div class="stat-card"><div class="stat-val" id="stMovies">-</div><div class="stat-lbl">Movies</div></div>
+      <div class="stat-card"><div class="stat-val" id="stMusic">-</div><div class="stat-lbl">Music Cinema</div></div>
+      <div class="stat-card"><div class="stat-val" id="stAnime">-</div><div class="stat-lbl">Anime / Series</div></div>
+      <div class="stat-card"><div class="stat-val" id="stKidsComedy">-</div><div class="stat-lbl">Kids & Comedy</div></div>
+      <div class="stat-card"><div class="stat-val" id="stVersion">-</div><div class="stat-lbl">Catalog Version</div></div>
+    </div>
+
+    <div class="nav-tabs">
+      <button class="nav-tab active" data-tab="add" onclick="switchTab('add')">+ Add Media</button>
+      <button class="nav-tab" data-tab="manage" onclick="switchTab('manage')">Manage Catalog</button>
+      <button class="nav-tab" data-tab="hero" onclick="switchTab('hero')">Top Banner</button>
+      <button class="nav-tab" data-tab="health" onclick="switchTab('health')">Platform & Backup</button>
+    </div>
+
+    <!-- TAB 1: ADD MEDIA -->
+    <section id="tab-add">
+      <div class="card">
+        <h3 style="margin-bottom:4px;">Add Songs, Movies, Anime Episodes, Kids or Comedy</h3>
+        <p class="sub">Supports YouTube, Google Drive, Cloudflare R2 URLs, or R2 bucket keys.</p>
+
+        <div class="row">
+          <div>
+            <label>Content Mode</label>
+            <select id="addMode" onchange="toggleSeriesFields()">
+              <option value="single">Single Movie / Song / Video</option>
+              <option value="series">Series / Anime Episodes (Batch)</option>
+            </select>
+          </div>
+          <div>
+            <label>Category</label>
+            <select id="addCategory">
+              <option>Music Cinema</option>
+              <option>Movies</option>
+              <option>Anime Series</option>
+              <option>Kids</option>
+              <option>Comedy</option>
+            </select>
+          </div>
+          <div>
+            <label>Poster Storage</label>
+            <select id="addPosterStorage">
+              <option value="external">External URL (R2 / Drive / YouTube CDN)</option>
+              <option value="repo">Commit Poster File to GitHub public/posters/</option>
+            </select>
+          </div>
+          <div>
+            <label>Year</label>
+            <input id="addYear" value="2026" />
+          </div>
+        </div>
+
+        <label>Paste YouTube / Google Drive / R2 Link(s) (comma or newline separated for series episodes)</label>
+        <textarea id="addLinks" rows="3" placeholder="https://youtu.be/... or https://drive.google.com/file/d/.../view or https://media.example.com/movie.mp4"></textarea>
+
+        <div class="row">
+          <div>
+            <label>Title / Series Title (blank = auto-extract from YouTube)</label>
+            <input id="addTitle" placeholder="Optional override..." />
+          </div>
+          <div>
+            <label>Subtitle (Artist / Language / Cast)</label>
+            <input id="addSubtitle" placeholder="e.g. Tamil • 4K Feature" />
+          </div>
+          <div>
+            <label>Custom Poster URL (Optional)</label>
+            <input id="addPosterUrl" placeholder="https://... or Google Drive image link" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Or Upload Poster Image Directly (JPG/PNG)</label>
+            <input id="addPosterFile" type="file" accept="image/*" />
+          </div>
+          <div>
+            <label>Tags (comma separated, optional)</label>
+            <input id="addTags" placeholder="Tamil, Action, 2026" />
+          </div>
+          <div>
+            <label>Custom Slug (optional)</label>
+            <input id="addSlug" placeholder="auto-generated-from-title" />
+          </div>
+        </div>
+
+        <div id="addSeriesRow" class="row hidden">
+          <div><label>Season Number</label><input id="addSeason" type="number" value="1" /></div>
+          <div><label>Starting Episode Number</label><input id="addStartEp" type="number" value="1" /></div>
+        </div>
+
+        <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:6px;">
+          <label class="check-inline"><input id="addToHero" type="checkbox" /> <span>Also feature in Top Hero Carousel</span></label>
+          <label class="check-inline"><input id="addDirectR2" type="checkbox" /> <span>Play R2 URL directly (bypass Worker proxy)</span></label>
+        </div>
+
+        <div class="btns">
+          <button class="btn-sec" onclick="extractPreview()">1. Extract Details & Preview</button>
+          <button class="btn-gold" id="publishBtn" onclick="publishExtracted()" disabled>2. Publish Live Now</button>
+        </div>
+        <div id="addStatus" class="toast hidden"></div>
+
+        <div id="extractPreview" class="hidden">
+          <div class="preview-box">
+            <img id="extThumb" class="thumb hidden" alt="Preview" />
+            <div style="flex:1; min-width:220px;">
+              <div id="extSummary" style="font-weight:700; font-size:15px;"></div>
+              <div id="extMeta" class="sub" style="margin-top:4px;"></div>
+            </div>
+          </div>
+          <pre id="extJsonPreview"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MANAGE CATALOG -->
+    <section id="tab-manage" class="hidden">
+      <div class="card">
+        <div class="row">
+          <div>
+            <label style="margin-top:0;">Search Catalog</label>
+            <input id="mgrSearch" placeholder="Search title, slug, series, or tag..." oninput="renderCatalog()" />
+          </div>
+          <div>
+            <label style="margin-top:0;">Filter Category</label>
+            <select id="mgrCatFilter" onchange="renderCatalog()">
+              <option value="ALL">All Categories</option>
+            </select>
+          </div>
+          <div>
+            <label style="margin-top:0;">Filter Source</label>
+            <select id="mgrSrcFilter" onchange="renderCatalog()">
+              <option value="ALL">All Sources</option>
+              <option value="youtube">YouTube</option>
+              <option value="drive">Google Drive</option>
+              <option value="r2">Cloudflare R2 / Direct</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="btns">
+          <button class="btn-sec" onclick="toggleSelectAllVisible()">Select / Unselect Visible</button>
+          <button class="btn-red" id="bulkDelBtn" onclick="deleteSelectedBulk()" disabled>Delete Selected (0)</button>
+          <span id="mgrCountLbl" class="sub" style="margin-left:auto;"></span>
+        </div>
+        <div id="mgrStatus" class="toast hidden"></div>
+
+        <div id="catalogList" class="catalog-list" style="margin-top:14px;"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TOP HERO BANNER -->
+    <section id="tab-hero" class="hidden">
+      <div class="card">
+        <h3>Top Hero Carousel Manager</h3>
+        <p class="sub">Changes appear live on Home Carousel in both LUMINA Website & Android App.</p>
+
+        <div class="row" style="margin-top:10px;">
+          <div>
+            <label>Banner Heading</label>
+            <input id="heroTitleInput" placeholder="Today Special" />
+          </div>
+          <div>
+            <label>Add Show / Song to Banner</label>
+            <div style="display:flex; gap:8px;">
+              <select id="heroAddSelect"></select>
+              <button class="btn-sec" onclick="addSelectedToHero()" style="white-space:nowrap;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <label>Current Top Carousel Order</label>
+        <div id="heroOrderList"></div>
+
+        <div class="btns">
+          <button class="btn-gold" onclick="saveHeroBanner()">Save Top Banner Live</button>
+        </div>
+        <div id="heroStatus" class="toast hidden"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PLATFORM HEALTH & BACKUP -->
+    <section id="tab-health" class="hidden">
+      <div class="card">
+        <h3>Catalog & Vault Integrity</h3>
+        <p class="sub" id="healthSummary">Checking sync status...</p>
+        <div class="btns">
+          <button class="btn-teal" onclick="cleanOrphanVault()">Clean Orphan Vault Entries</button>
+          <button class="btn-sec" onclick="downloadBackup()">Download Full JSON Backup</button>
+        </div>
+        <div id="healthStatus" class="toast hidden"></div>
+        <pre id="healthDetails"></pre>
+      </div>
+
+      <div class="card">
+        <h3>Restore Full Backup JSON</h3>
+        <p class="sub">Upload a previously exported LUMINA backup JSON (<code>{ "catalog": ..., "vault": ... }</code>) to restore both files atomically.</p>
+        <input id="restoreFile" type="file" accept="application/json" style="margin-top:10px;" />
+        <div class="btns">
+          <button class="btn-red" onclick="restoreBackupNow()">Restore & Commit Live</button>
+        </div>
+        <div id="restoreStatus" class="toast hidden"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- FULL EDIT MODAL -->
+<div id="editModal" class="modal-backdrop hidden">
+  <div class="modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <h3 id="editModalHeading">Edit Media Item</h3>
+      <button class="btn-sec" onclick="closeEditModal()">Close</button>
+    </div>
+
+    <div class="row">
+      <div><label>Title</label><input id="edTitle" /></div>
+      <div><label>Slug (unique ID)</label><input id="edSlug" /></div>
+    </div>
+    <div class="row">
+      <div><label>Subtitle</label><input id="edSubtitle" /></div>
+      <div><label>Category</label><input id="edCategory" list="catSuggestions" /></div>
+      <datalist id="catSuggestions">
+        <option value="Music Cinema"></option>
+        <option value="Movies"></option>
+        <option value="Anime Series"></option>
+        <option value="Kids"></option>
+        <option value="Comedy"></option>
+      </datalist>
+    </div>
+    <label>Description</label>
+    <textarea id="edDescription" rows="2"></textarea>
+
+    <div class="row">
+      <div><label>Badge</label><input id="edBadge" /></div>
+      <div><label>Year</label><input id="edYear" /></div>
+      <div><label>Duration</label><input id="edDuration" /></div>
+      <div><label>Quality</label><input id="edQuality" /></div>
+    </div>
+
+    <div class="row">
+      <div><label>Size Label</label><input id="edSize" /></div>
+      <div><label>Tags (comma separated)</label><input id="edTags" /></div>
+      <div><label>Direct URL (optional)</label><input id="edDirectUrl" /></div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>Poster URL</label>
+        <input id="edPoster" />
+      </div>
+      <div>
+        <label>Banner URL</label>
+        <input id="edBanner" />
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Or Upload New Poster Image</label>
+        <input id="edPosterFile" type="file" accept="image/*" />
+      </div>
+      <div style="display:flex; align-items:flex-end; gap:8px;">
+        <button class="btn-sec" id="edYtThumbBtn" onclick="fetchYtThumbInModal()">Auto-Fetch YouTube HD Thumb</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div><label>Series ID (optional)</label><input id="edSeriesId" /></div>
+      <div><label>Series Title</label><input id="edSeriesTitle" /></div>
+      <div><label>Season #</label><input id="edSeason" type="number" /></div>
+      <div><label>Episode #</label><input id="edEpisode" type="number" /></div>
+    </div>
+
+    <label class="check-inline"><input id="edApplySeries" type="checkbox" /> <span>Apply Poster & Banner to all episodes in this Series</span></label>
+
+    <hr style="border:0; border-top:1px solid var(--line); margin:16px 0;" />
+    <h3 style="font-size:16px; margin-bottom:4px;">Vault Source Configuration</h3>
+    <p class="sub">Change the underlying YouTube ID, Google Drive ID, or Cloudflare R2 URL.</p>
+
+    <div class="row">
+      <div><label>YouTube Video ID (11 chars)</label><input id="edVaultYt" /></div>
+      <div><label>Google Drive File ID</label><input id="edVaultDrive" /></div>
+      <div><label>Cloudflare R2 URL</label><input id="edVaultR2Url" /></div>
+    </div>
+    <div class="row">
+      <div><label>R2 Bucket Key</label><input id="edVaultR2Key" /></div>
+      <div><label>MIME Type</label><input id="edVaultMime" placeholder="video/mp4" /></div>
+      <div><label>Extension</label><input id="edVaultExt" placeholder="mp4" /></div>
+    </div>
+
+    <div id="editStatus" class="toast hidden"></div>
+    <div class="btns" style="justify-content:space-between;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn-red" onclick="deleteFromEditModal()">Delete This Item</button>
+        <button class="btn-red hidden" id="edDeleteSeriesBtn" onclick="deleteSeriesFromEditModal()">Delete Whole Series</button>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button class="btn-sec" onclick="closeEditModal()">Cancel</button>
+        <button class="btn-gold" onclick="saveEditModal()">Save Changes Live</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let state = { catalog: { version: '', heroTitle: '', heroSlugs: [], items: [] }, vault: {}, diagnostics: {} };
+let extractedPayload = null;
+let selectedSlugs = new Set();
+let editingOriginalSlug = '';
+let heroOrderDraft = [];
+
+function showToast(id, msg, kind = '') {
+  const el = document.getElementById(id);
+  el.textContent = msg;
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  el.classList.remove('hidden');
+}
+
+function hideToast(id) {
+  document.getElementById(id).classList.add('hidden');
+}
+
+async function apiJson(url, opts = {}) {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...opts,
+    headers: {
+      ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(opts.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) showAuthView();
+    throw new Error(data.error || ('HTTP ' + res.status));
+  }
+  return data;
+}
+
+function showAuthView(missingVars = []) {
+  document.getElementById('appView').classList.add('hidden');
+  document.getElementById('authView').classList.remove('hidden');
+  const notice = document.getElementById('setupNotice');
+  if (missingVars.length > 0) {
+    notice.textContent = 'Missing Cloudflare Pages Environment Variables: ' + missingVars.join(', ') + '. Add them in Cloudflare Dashboard -> Settings -> Environment Variables and redeploy.';
+    notice.className = 'toast err';
+    notice.classList.remove('hidden');
+  } else {
+    notice.classList.add('hidden');
+  }
+}
+
+async function boot() {
+  try {
+    const h = await apiJson('/api/health');
+    if (!h.configured) {
+      showAuthView(h.missing || []);
+      return;
+    }
+    if (!h.authenticated) {
+      showAuthView([]);
+      return;
+    }
+    document.getElementById('authView').classList.add('hidden');
+    document.getElementById('appView').classList.remove('hidden');
+    document.getElementById('repoBadge').textContent = (h.owner || '') + '/' + (h.repo || '') + ' (' + (h.branch || 'main') + ')';
+    await refreshState();
+  } catch (err) {
+    showAuthView([]);
+  }
+}
+
+async function doLogin() {
+  const passcode = document.getElementById('passcodeInput').value;
+  try {
+    hideToast('loginMsg');
+    await apiJson('/api/auth/login', { method: 'POST', body: JSON.stringify({ passcode }) });
+    document.getElementById('passcodeInput').value = '';
+    await boot();
+  } catch (err) {
+    showToast('loginMsg', err.message, 'err');
+  }
+}
+
+async function doLogout() {
+  await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  showAuthView([]);
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === name);
+  });
+  ['add', 'manage', 'hero', 'health'].forEach((t) => {
+    document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+  });
+}
+
+function toggleSeriesFields() {
+  document.getElementById('addSeriesRow').classList.toggle('hidden', document.getElementById('addMode').value !== 'series');
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function refreshState() {
+  try {
+    state = await apiJson('/api/state');
+    const items = state.catalog.items || [];
+    document.getElementById('stTotal').textContent = items.length;
+    document.getElementById('stMovies').textContent = items.filter((i) => i.category === 'Movies').length;
+    document.getElementById('stMusic').textContent = items.filter((i) => i.category === 'Music Cinema').length;
+    document.getElementById('stAnime').textContent = items.filter((i) => i.category === 'Anime Series').length;
+    document.getElementById('stKidsComedy').textContent = items.filter((i) => i.category === 'Kids' || i.category === 'Comedy').length;
+    document.getElementById('stVersion').textContent = state.catalog.version || '-';
+
+    populateCategoryFilter();
+    renderCatalog();
+    renderHeroTab();
+    renderHealthTab();
+  } catch (err) {
+    showToast('mgrStatus', 'Failed to sync state: ' + err.message, 'err');
+  }
+}
+
+function populateCategoryFilter() {
+  const sel = document.getElementById('mgrCatFilter');
+  const prev = sel.value;
+  const cats = Array.from(new Set((state.catalog.items || []).map((i) => i.category).filter(Boolean)));
+  sel.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = 'ALL';
+  allOpt.textContent = 'All Categories';
+  sel.appendChild(allOpt);
+  for (const c of cats) {
+    const o = document.createElement('option');
+    o.value = c;
+    o.textContent = c;
+    sel.appendChild(o);
+  }
+  if (cats.includes(prev)) sel.value = prev;
+}
+
+function detectSourceKindClient(item) {
+  const v = state.vault[item.slug] || {};
+  if (v.youtubeId || (item.directUrl || '').includes('youtu')) return 'youtube';
+  if (v.sourceId || (item.directUrl || '').includes('drive.google')) return 'drive';
+  return 'r2';
+}
+
+function getFilteredCatalog() {
+  const q = (document.getElementById('mgrSearch').value || '').trim().toLowerCase();
+  const cat = document.getElementById('mgrCatFilter').value;
+  const src = document.getElementById('mgrSrcFilter').value;
+  return (state.catalog.items || []).filter((it) => {
+    if (cat !== 'ALL' && it.category !== cat) return false;
+    if (src !== 'ALL' && detectSourceKindClient(it) !== src) return false;
+    if (!q) return true;
+    return (
+      (it.title || '').toLowerCase().includes(q) ||
+      (it.slug || '').toLowerCase().includes(q) ||
+      (it.seriesTitle || '').toLowerCase().includes(q) ||
+      (it.tags || []).some((t) => t.toLowerCase().includes(q))
+    );
+  });
+}
+
+function updateBulkBtn() {
+  const btn = document.getElementById('bulkDelBtn');
+  btn.disabled = selectedSlugs.size === 0;
+  btn.textContent = 'Delete Selected (' + selectedSlugs.size + ')';
+}
+
+function toggleSelectAllVisible() {
+  const visible = getFilteredCatalog();
+  const allSelected = visible.length > 0 && visible.every((it) => selectedSlugs.has(it.slug));
+  for (const it of visible) {
+    if (allSelected) selectedSlugs.delete(it.slug);
+    else selectedSlugs.add(it.slug);
+  }
+  renderCatalog();
+}
+
+function renderCatalog() {
+  const listEl = document.getElementById('catalogList');
+  const filtered = getFilteredCatalog();
+  document.getElementById('mgrCountLbl').textContent = filtered.length + ' of ' + (state.catalog.items || []).length + ' items';
+  updateBulkBtn();
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'padding:24px;text-align:center;color:var(--muted);font-size:13px;';
+    empty.textContent = 'No matching media items found.';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const it of filtered) {
+    const row = document.createElement('div');
+    row.className = 'cat-row';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.style.width = 'auto';
+    cb.checked = selectedSlugs.has(it.slug);
+    cb.onchange = () => {
+      if (cb.checked) selectedSlugs.add(it.slug);
+      else selectedSlugs.delete(it.slug);
+      updateBulkBtn();
+    };
+
+    const img = document.createElement('img');
+    img.className = 'cat-thumb';
+    img.loading = 'lazy';
+    img.src = it.poster || '';
+
+    const info = document.createElement('div');
+    info.className = 'cat-info';
+    const title = document.createElement('div');
+    title.className = 'cat-title';
+    title.textContent = it.title;
+    const meta = document.createElement('div');
+    meta.className = 'cat-meta';
+    const srcBadge = document.createElement('span');
+    srcBadge.className = 'badge';
+    srcBadge.textContent = detectSourceKindClient(it).toUpperCase();
+    const metaText = document.createElement('span');
+    metaText.textContent = it.category + ' • ' + (it.quality || 'HD') + ' • ' + it.slug;
+    meta.appendChild(srcBadge);
+    meta.appendChild(metaText);
+    info.appendChild(title);
+    info.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:8px;';
+    const editBtn = document.createElement('button');
+    editBtn.className = 'btn-sec';
+    editBtn.textContent = 'Edit';
+    editBtn.onclick = () => openEditModal(it.slug);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn-red';
+    delBtn.textContent = 'Delete';
+    delBtn.onclick = () => deleteSlugs([it.slug], it.title);
+
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+
+    row.appendChild(cb);
+    row.appendChild(img);
+    row.appendChild(info);
+    row.appendChild(actions);
+    listEl.appendChild(row);
+  }
+}
+
+async function extractPreview() {
+  try {
+    showToast('addStatus', 'Extracting metadata & probing stream...');
+    document.getElementById('publishBtn').disabled = true;
+    const body = {
+      mode: document.getElementById('addMode').value,
+      category: document.getElementById('addCategory').value,
+      posterStorage: document.getElementById('addPosterStorage').value,
+      year: document.getElementById('addYear').value,
+      links: document.getElementById('addLinks').value,
+      title: document.getElementById('addTitle').value,
+      subtitle: document.getElementById('addSubtitle').value,
+      poster: document.getElementById('addPosterUrl').value,
+      tags: document.getElementById('addTags').value,
+      slug: document.getElementById('addSlug').value,
+      season: Number(document.getElementById('addSeason').value || 1),
+      startEp: Number(document.getElementById('addStartEp').value || 1),
+      directR2: document.getElementById('addDirectR2').checked,
+    };
+    extractedPayload = await apiJson('/api/extract', { method: 'POST', body: JSON.stringify(body) });
+
+    const first = extractedPayload.items[0];
+    document.getElementById('extSummary').textContent =
+      extractedPayload.items.length > 1
+        ? `${first.seriesTitle} — ${extractedPayload.items.length} Episodes Ready`
+        : `${first.title} (${first.category})`;
+    document.getElementById('extMeta').textContent =
+      `Slug: ${first.slug} • Quality: ${first.quality} • Duration: ${first.durationLabel} • Size: ${first.sizeLabel} • Next Version: ${extractedPayload.nextVersion}`;
+
+    const thumb = document.getElementById('extThumb');
+    if (extractedPayload.previewThumbUrl) {
+      thumb.src = extractedPayload.previewThumbUrl;
+      thumb.classList.remove('hidden');
+    } else {
+      thumb.classList.add('hidden');
+    }
+    document.getElementById('extJsonPreview').textContent = JSON.stringify(
+      { items: extractedPayload.items, vaultEntries: extractedPayload.vaultEntries },
+      null,
+      2
+    );
+    document.getElementById('extractPreview').classList.remove('hidden');
+    document.getElementById('publishBtn').disabled = false;
+    showToast('addStatus', 'Metadata extracted! Click "2. Publish Live Now" to push to GitHub.', 'ok');
+  } catch (err) {
+    showToast('addStatus', 'Extraction failed: ' + err.message, 'err');
+  }
+}
+
+async function publishExtracted() {
+  if (!extractedPayload) return;
+  try {
+    document.getElementById('publishBtn').disabled = true;
+    showToast('addStatus', 'Publishing to GitHub (updating Website & Android App)...');
+
+    const fileInput = document.getElementById('addPosterFile');
+    let posterUpload = null;
+    if (fileInput.files && fileInput.files[0]) {
+      const f = fileInput.files[0];
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      const baseSlug = extractedPayload.items[0].seriesId || extractedPayload.items[0].slug;
+      posterUpload = {
+        filename: `${baseSlug}-${Date.now()}.${ext}`,
+        base64: await fileToBase64(f),
+      };
+    }
+
+    const res = await apiJson('/api/media/add', {
+      method: 'POST',
+      body: JSON.stringify({
+        items: extractedPayload.items,
+        vaultEntries: extractedPayload.vaultEntries,
+        addToHero: document.getElementById('addToHero').checked,
+        posterStorage: document.getElementById('addPosterStorage').value,
+        previewThumbUrl: extractedPayload.previewThumbUrl,
+        suggestedPosterFile: extractedPayload.suggestedPosterFile,
+        posterUpload,
+      }),
+    });
+
+    showToast(
+      'addStatus',
+      `Published LIVE! Version ${res.version} • Total ${res.totalItems} items • Commit ${res.commitSha.slice(0, 7)}. Website & Android Apps sync in ~30s.`,
+      'ok'
+    );
+    extractedPayload = null;
+    document.getElementById('addLinks').value = '';
+    document.getElementById('addTitle').value = '';
+    document.getElementById('addSubtitle').value = '';
+    document.getElementById('addPosterUrl').value = '';
+    document.getElementById('addPosterFile').value = '';
+    document.getElementById('addSlug').value = '';
+    await refreshState();
+  } catch (err) {
+    document.getElementById('publishBtn').disabled = false;
+    showToast('addStatus', 'Publish failed: ' + err.message, 'err');
+  }
+}
+
+function openEditModal(slug) {
+  const item = (state.catalog.items || []).find((x) => x.slug === slug);
+  if (!item) return;
+  const v = state.vault[slug] || { mimeType: 'video/mp4', ext: 'mp4' };
+  editingOriginalSlug = slug;
+  hideToast('editStatus');
+
+  document.getElementById('editModalHeading').textContent = 'Edit: ' + item.title;
+  document.getElementById('edTitle').value = item.title || '';
+  document.getElementById('edSlug').value = item.slug || '';
+  document.getElementById('edSubtitle').value = item.subtitle || '';
+  document.getElementById('edCategory').value = item.category || '';
+  document.getElementById('edDescription').value = item.description || '';
+  document.getElementById('edBadge').value = item.badge || '';
+  document.getElementById('edYear').value = item.year || '';
+  document.getElementById('edDuration').value = item.durationLabel || '';
+  document.getElementById('edQuality').value = item.quality || '';
+  document.getElementById('edSize').value = item.sizeLabel || '';
+  document.getElementById('edTags').value = (item.tags || []).join(', ');
+  document.getElementById('edDirectUrl').value = item.directUrl || '';
+  document.getElementById('edPoster').value = item.poster || '';
+  document.getElementById('edBanner').value = item.banner || '';
+  document.getElementById('edPosterFile').value = '';
+  document.getElementById('edSeriesId').value = item.seriesId || '';
+  document.getElementById('edSeriesTitle').value = item.seriesTitle || '';
+  document.getElementById('edSeason').value = item.season || '';
+  document.getElementById('edEpisode').value = item.episode || '';
+  document.getElementById('edApplySeries').checked = Boolean(item.seriesId);
+
+  document.getElementById('edVaultYt').value = v.youtubeId || '';
+  document.getElementById('edVaultDrive').value = v.sourceId || '';
+  document.getElementById('edVaultR2Url').value = v.r2Url || '';
+  document.getElementById('edVaultR2Key').value = v.r2Key || '';
+  document.getElementById('edVaultMime').value = v.mimeType || 'video/mp4';
+  document.getElementById('edVaultExt').value = v.ext || 'mp4';
+
+  document.getElementById('edYtThumbBtn').classList.toggle('hidden', !v.youtubeId);
+  document.getElementById('edDeleteSeriesBtn').classList.toggle('hidden', !item.seriesId);
+  document.getElementById('editModal').classList.remove('hidden');
+}
+
+function closeEditModal() {
+  document.getElementById('editModal').classList.add('hidden');
+}
+
+async function fetchYtThumbInModal() {
+  const ytId = document.getElementById('edVaultYt').value.trim();
+  if (!ytId) return;
+  try {
+    const res = await apiJson('/api/yt-thumb?id=' + encodeURIComponent(ytId));
+    document.getElementById('edPoster').value = res.thumbnailUrl;
+    document.getElementById('edBanner').value = res.thumbnailUrl;
+    showToast('editStatus', 'Fetched YouTube HD thumbnail URL.', 'ok');
+  } catch (err) {
+    showToast('editStatus', err.message, 'err');
+  }
+}
+
+async function saveEditModal() {
+  try {
+    showToast('editStatus', 'Saving changes live to GitHub...');
+    const oldItem = (state.catalog.items || []).find((x) => x.slug === editingOriginalSlug) || {};
+    const newSlug = document.getElementById('edSlug').value.trim() || editingOriginalSlug;
+    const seasonVal = document.getElementById('edSeason').value.trim();
+    const epVal = document.getElementById('edEpisode').value.trim();
+
+    const updatedItem = {
+      ...oldItem,
+      slug: newSlug,
+      title: document.getElementById('edTitle').value.trim(),
+      subtitle: document.getElementById('edSubtitle').value.trim(),
+      description: document.getElementById('edDescription').value.trim(),
+      category: document.getElementById('edCategory').value.trim(),
+      badge: document.getElementById('edBadge').value.trim(),
+      year: document.getElementById('edYear').value.trim(),
+      durationLabel: document.getElementById('edDuration').value.trim(),
+      quality: document.getElementById('edQuality').value.trim(),
+      sizeLabel: document.getElementById('edSize').value.trim(),
+      directUrl: document.getElementById('edDirectUrl').value.trim(),
+      poster: document.getElementById('edPoster').value.trim(),
+      banner: document.getElementById('edBanner').value.trim() || document.getElementById('edPoster').value.trim(),
+      tags: document.getElementById('edTags').value.split(',').map((t) => t.trim()).filter(Boolean),
+    };
+    const sid = document.getElementById('edSeriesId').value.trim();
+    const stitle = document.getElementById('edSeriesTitle').value.trim();
+    if (sid) updatedItem.seriesId = sid; else delete updatedItem.seriesId;
+    if (stitle) updatedItem.seriesTitle = stitle; else delete updatedItem.seriesTitle;
+    if (seasonVal) updatedItem.season = Number(seasonVal); else delete updatedItem.season;
+    if (epVal) updatedItem.episode = Number(epVal); else delete updatedItem.episode;
+
+    const vaultEntry = {
+      r2Key: document.getElementById('edVaultR2Key').value.trim() || `${newSlug}.mp4`,
+      r2Url: document.getElementById('edVaultR2Url').value.trim(),
+      youtubeId: document.getElementById('edVaultYt').value.trim(),
+      sourceId: document.getElementById('edVaultDrive').value.trim(),
+      mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
+      ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
+    };
+    if (!vaultEntry.youtubeId) delete vaultEntry.youtubeId;
+
+    const fileInput = document.getElementById('edPosterFile');
+    let posterUpload = null;
+    if (fileInput.files && fileInput.files[0]) {
+      const f = fileInput.files[0];
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      posterUpload = {
+        filename: `${newSlug}-${Date.now()}.${ext}`,
+        base64: await fileToBase64(f),
+      };
+    }
+
+    const res = await apiJson('/api/media/update', {
+      method: 'POST',
+      body: JSON.stringify({
+        originalSlug: editingOriginalSlug,
+        item: updatedItem,
+        vaultEntry,
+        applyPosterToSeries: document.getElementById('edApplySeries').checked,
+        posterUpload,
+      }),
+    });
+
+    closeEditModal();
+    showToast('mgrStatus', `Updated "${updatedItem.title}" live (v${res.version})!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('editStatus', 'Update failed: ' + err.message, 'err');
+  }
+}
+
+async function deleteFromEditModal() {
+  const title = document.getElementById('edTitle').value || editingOriginalSlug;
+  closeEditModal();
+  await deleteSlugs([editingOriginalSlug], title);
+}
+
+async function deleteSeriesFromEditModal() {
+  const seriesId = document.getElementById('edSeriesId').value.trim();
+  const seriesTitle = document.getElementById('edSeriesTitle').value.trim() || seriesId;
+  if (!seriesId) return;
+  if (!confirm(`Delete ALL episodes in series "${seriesTitle}"?`)) return;
+  closeEditModal();
+  try {
+    showToast('mgrStatus', 'Deleting series from GitHub...');
+    const res = await apiJson('/api/media/delete', {
+      method: 'POST',
+      body: JSON.stringify({ seriesId }),
+    });
+    showToast('mgrStatus', `Deleted series "${seriesTitle}" (${res.removedCount} episodes removed, v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('mgrStatus', 'Series delete failed: ' + err.message, 'err');
+  }
+}
+
+async function deleteSelectedBulk() {
+  const arr = Array.from(selectedSlugs);
+  if (!arr.length) return;
+  await deleteSlugs(arr, arr.length + ' selected items');
+}
+
+async function deleteSlugs(slugs, label) {
+  if (!confirm(`Delete "${label}" from catalog & vault? Both Website and Android App will update live.`)) return;
+  try {
+    showToast('mgrStatus', 'Deleting from GitHub...');
+    const res = await apiJson('/api/media/delete', {
+      method: 'POST',
+      body: JSON.stringify({ slugs }),
+    });
+    for (const s of slugs) selectedSlugs.delete(s);
+    showToast('mgrStatus', `Deleted ${res.removedCount} item(s). Remaining: ${res.remainingItems} (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('mgrStatus', 'Delete failed: ' + err.message, 'err');
+  }
+}
+
+function getAllShowChoices() {
+  const map = new Map();
+  for (const it of state.catalog.items || []) {
+    const id = it.seriesId || it.slug;
+    if (!map.has(id)) {
+      map.set(id, { id, title: it.seriesTitle || it.title, category: it.category });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function renderHeroTab() {
+  document.getElementById('heroTitleInput').value = state.catalog.heroTitle || 'Today Special';
+  heroOrderDraft = [...(state.catalog.heroSlugs || [])];
+
+  const choices = getAllShowChoices();
+  const sel = document.getElementById('heroAddSelect');
+  sel.innerHTML = '';
+  for (const c of choices) {
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = `${c.title} [${c.category}]`;
+    sel.appendChild(o);
+  }
+  renderHeroOrderList();
+}
+
+function renderHeroOrderList() {
+  const box = document.getElementById('heroOrderList');
+  box.innerHTML = '';
+  const choices = getAllShowChoices();
+  if (heroOrderDraft.length === 0) {
+    box.innerHTML = '<p class="sub">No featured items selected. App will fall back to default items.</p>';
+    return;
+  }
+  heroOrderDraft.forEach((id, idx) => {
+    const match = choices.find((c) => c.id === id);
+    const row = document.createElement('div');
+    row.className = 'hero-item';
+    const txt = document.createElement('div');
+    txt.style.flex = '1';
+    txt.textContent = `${idx + 1}. ${match ? match.title : id}`;
+    const up = document.createElement('button');
+    up.className = 'btn-sec';
+    up.textContent = 'Up';
+    up.disabled = idx === 0;
+    up.onclick = () => {
+      [heroOrderDraft[idx - 1], heroOrderDraft[idx]] = [heroOrderDraft[idx], heroOrderDraft[idx - 1]];
+      renderHeroOrderList();
+    };
+    const dn = document.createElement('button');
+    dn.className = 'btn-sec';
+    dn.textContent = 'Down';
+    dn.disabled = idx === heroOrderDraft.length - 1;
+    dn.onclick = () => {
+      [heroOrderDraft[idx + 1], heroOrderDraft[idx]] = [heroOrderDraft[idx], heroOrderDraft[idx + 1]];
+      renderHeroOrderList();
+    };
+    const rm = document.createElement('button');
+    rm.className = 'btn-red';
+    rm.textContent = 'Remove';
+    rm.onclick = () => {
+      heroOrderDraft.splice(idx, 1);
+      renderHeroOrderList();
+    };
+    row.appendChild(txt);
+    row.appendChild(up);
+    row.appendChild(dn);
+    row.appendChild(rm);
+    box.appendChild(row);
+  });
+}
+
+function addSelectedToHero() {
+  const id = document.getElementById('heroAddSelect').value;
+  if (id && !heroOrderDraft.includes(id)) {
+    heroOrderDraft.push(id);
+    renderHeroOrderList();
+  }
+}
+
+async function saveHeroBanner() {
+  try {
+    showToast('heroStatus', 'Saving Top Hero Banner...');
+    const heroTitle = document.getElementById('heroTitleInput').value.trim() || 'Today Special';
+    const res = await apiJson('/api/hero', {
+      method: 'POST',
+      body: JSON.stringify({ heroTitle, heroSlugs: heroOrderDraft }),
+    });
+    showToast('heroStatus', `Saved "${res.heroTitle}" (${res.heroSlugs.length} items, v${res.version}) live!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('heroStatus', err.message, 'err');
+  }
+}
+
+function renderHealthTab() {
+  const d = state.diagnostics || {};
+  document.getElementById('healthSummary').textContent =
+    `Catalog items: ${d.totalItems || 0} | Vault entries: ${d.vaultEntries || 0} | Latest Commit: ${(state.headSha || '').slice(0, 7)}`;
+  document.getElementById('healthDetails').textContent = JSON.stringify(
+    {
+      orphanVaultSlugs: d.orphanVaultSlugs || [],
+      missingVaultSlugs: d.missingVaultSlugs || [],
+      lastCommitMessage: state.commitMessage || '',
+      lastCommitDate: state.commitDate || '',
+    },
+    null,
+    2
+  );
+}
+
+async function cleanOrphanVault() {
+  try {
+    const res = await apiJson('/api/maintenance/clean-vault', { method: 'POST' });
+    showToast('healthStatus', `Cleaned ${res.cleaned} orphan vault entry/entries (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('healthStatus', err.message, 'err');
+  }
+}
+
+function downloadBackup() {
+  const blob = new Blob([JSON.stringify({ catalog: state.catalog, vault: state.vault }, null, 2)], {
+    type: 'application/json',
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `lumina-backup-${state.catalog.version || Date.now()}.json`;
+  a.click();
+}
+
+async function restoreBackupNow() {
+  const input = document.getElementById('restoreFile');
+  if (!input.files || !input.files[0]) {
+    showToast('restoreStatus', 'Please choose a backup JSON file first.', 'err');
+    return;
+  }
+  if (!confirm('Overwrite live catalog.json and vault.json from this backup?')) return;
+  try {
+    const text = await input.files[0].text();
+    const parsed = JSON.parse(text);
+    const res = await apiJson('/api/maintenance/restore', {
+      method: 'POST',
+      body: JSON.stringify(parsed),
+    });
+    showToast('restoreStatus', `Restored ${res.totalItems} items live (v${res.version})!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('restoreStatus', 'Restore failed: ' + err.message, 'err');
+  }
+}
+
+boot();
+</script>
+</body>
+</html>

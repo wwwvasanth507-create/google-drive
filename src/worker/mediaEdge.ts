@@ -18,9 +18,6 @@ const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/go
 let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> } | null = null;
 
 async function resolveVaultSource(slug: string): Promise<VaultMediaSource | undefined> {
-  if (MEDIA_VAULT[slug]) {
-    return MEDIA_VAULT[slug];
-  }
   const now = Date.now();
   if (liveVaultCache && now < liveVaultCache.expiresAt) {
     return liveVaultCache.data[slug];
@@ -37,7 +34,10 @@ async function resolveVaultSource(slug: string): Promise<VaultMediaSource | unde
   } catch {
     // Fallback cleanly if GitHub raw is temporarily unreachable
   }
-  return liveVaultCache?.data[slug];
+  if (liveVaultCache) {
+    return liveVaultCache.data[slug];
+  }
+  return MEDIA_VAULT[slug];
 }
 
 // 4 MB blocks start rapidly on slow mobile networks and stay safe for large 1.6GB+ movies
@@ -438,6 +438,16 @@ async function fetchUpstreamBlock(
   };
 }
 
+function sourceFingerprint(source: VaultMediaSource): string {
+  const raw = `${source.youtubeId || ''}|${source.sourceId || ''}|${source.r2Url || ''}|${source.r2Key || ''}`;
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 async function getOrFetchBlock(
   slug: string,
   source: VaultMediaSource,
@@ -447,7 +457,8 @@ async function getOrFetchBlock(
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
-  const variant = source.youtubeId ? `v5/${tier}/${track}` : 'v5';
+  const sig = sourceFingerprint(source);
+  const variant = source.youtubeId ? `v6/${sig}/${tier}/${track}` : `v6/${sig}`;
   const cacheUrl = `https://lumina-edge-cache.internal/${variant}/${encodeURIComponent(slug)}/b/${blockIndex}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = getEdgeCache();
