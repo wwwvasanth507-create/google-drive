@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.13.2",
+  "version": "2026.12.14.1",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -22,10 +22,7 @@
       "poster": "https://pub-81be97fe7a844c4f96a3d374cde663a0.r2.dev/posters/varisu-tamil.jpg",
       "directUrl": "",
       "tags": [
-        "Tamil",
-        "Family Drama",
-        "Action",
-        "1080p"
+        "Tamil"
       ],
       "chapters": [
         {
