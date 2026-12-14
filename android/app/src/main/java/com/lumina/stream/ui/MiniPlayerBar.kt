@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -38,9 +39,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import com.lumina.stream.player.LuminaPlayerController
 import com.lumina.stream.ui.theme.LuminaGradients
@@ -56,7 +60,9 @@ fun MiniPlayerBar(
     onNext: () -> Unit = {},
     onExpand: () -> Unit,
     onEnterPip: () -> Unit = {},
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onVideoSlotPositioned: (IntRect) -> Unit = {},
+    onVideoSlotCleared: () -> Unit = {}
 ) {
     val item = controller.activeItem ?: return
     val scope = rememberCoroutineScope()
@@ -68,12 +74,16 @@ fun MiniPlayerBar(
         0f
     }
 
+    DisposableEffect(item.slug) {
+        onDispose { onVideoSlotCleared() }
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .offset { IntOffset(dragX.value.roundToInt(), dragY.value.roundToInt()) }
             .padding(horizontal = 10.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .pointerInput(item.slug) {
                 detectDragGestures(
                     onDrag = { change, dragAmount ->
@@ -84,7 +94,7 @@ fun MiniPlayerBar(
                         }
                     },
                     onDragEnd = {
-                        if (dragY.value < -260f) {
+                        if (dragY.value < -240f) {
                             onExpand()
                         }
                         scope.launch {
@@ -97,27 +107,37 @@ fun MiniPlayerBar(
             .clickable { onExpand() },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
+                    .padding(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Slot filled seamlessly by the persistent single LuminaVideoSurface
                 Box(
                     modifier = Modifier
-                        .width(104.dp)
-                        .height(58.dp)
+                        .width(112.dp)
+                        .height(62.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black)
-                ) {
-                    LuminaVideoSurface(
-                        controller = controller,
-                        modifier = Modifier.matchParentSize()
-                    )
-                }
+                        .background(Color(0xFF0A0B0F))
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            val sz = coords.size
+                            if (sz.width > 0 && sz.height > 0) {
+                                onVideoSlotPositioned(
+                                    IntRect(
+                                        pos.x.roundToInt(),
+                                        pos.y.roundToInt(),
+                                        pos.x.roundToInt() + sz.width,
+                                        pos.y.roundToInt() + sz.height
+                                    )
+                                )
+                            }
+                        }
+                )
 
                 Spacer(modifier = Modifier.width(10.dp))
 
@@ -126,30 +146,38 @@ fun MiniPlayerBar(
                         text = item.title,
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val subLabel = buildString {
+                        if (item.badge.isNotBlank()) append(item.badge)
+                        else append(item.category.ifBlank { "YouTube" })
+                        append(" • ")
+                        append(if (controller.isPlaying) controller.activeQualityLabel else "Paused")
+                    }
                     Text(
-                        text = if (controller.isPlaying) "${controller.activeQualityLabel} • Tap or drag up" else "Paused • Tap to resume",
+                        text = subLabel,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 if (hasPrevious) {
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
-                IconButton(onClick = { controller.togglePlayPause() }, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = { controller.togglePlayPause() }, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
@@ -159,47 +187,46 @@ fun MiniPlayerBar(
                 }
 
                 if (hasNext) {
-                    IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Up Next",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
-                IconButton(onClick = onEnterPip, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onEnterPip, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.PictureInPictureAlt,
-                        contentDescription = "System PiP",
+                        contentDescription = "PiP",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
-                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close Mini Player",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
 
-            // Thin colorful progress bar at bottom edge of mini player
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
+                    .height(2.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress)
-                        .height(3.dp)
-                        .background(LuminaGradients.Prism)
+                        .height(2.dp)
+                        .background(LuminaGradients.YouTubeCrimson)
                 )
             }
         }

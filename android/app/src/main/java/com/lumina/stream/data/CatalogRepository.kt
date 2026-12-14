@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.CacheControl
 import okhttp3.Request
 import org.json.JSONObject
@@ -61,6 +62,45 @@ class CatalogRepository(private val context: Context) {
         }
     }
 
+    private suspend fun resolveYouTubeStream(
+        ytId: String,
+        preferDataSaver: Boolean
+    ): ResolvedStream {
+        val serverFallback = if (LuminaLocalServer.isRunning && ytId.isNotBlank()) {
+            LuminaLocalServer.buildYouTubeProxyUrl(ytId)
+        } else {
+            null
+        }
+        val yt = withTimeoutOrNull(3_200L) {
+            YouTubeExtractor.resolveDirectStreams(ytId, preferDataSaver)
+        }
+        if (yt != null && !yt.preferWebHdEngine && yt.videoUrl.isNotBlank()) {
+            return ResolvedStream(
+                videoUrl = yt.videoUrl,
+                audioUrl = yt.audioUrl,
+                mimeType = yt.mimeType,
+                userAgent = yt.userAgent,
+                fallbackVideoUrl = yt.muxedFallbackUrl ?: serverFallback,
+                fallbackAudioUrl = null,
+                qualityLabel = yt.primaryQualityLabel,
+                isYouTube = true,
+                youtubeId = ytId,
+                preferWebHdEngine = false
+            )
+        }
+        return ResolvedStream(
+            videoUrl = serverFallback.orEmpty(),
+            audioUrl = null,
+            userAgent = PLAYER_USER_AGENT,
+            fallbackVideoUrl = serverFallback,
+            fallbackAudioUrl = null,
+            qualityLabel = "Auto HD",
+            isYouTube = true,
+            youtubeId = ytId,
+            preferWebHdEngine = true
+        )
+    }
+
     suspend fun resolveStandaloneStreamUrl(
         item: MediaItem,
         vault: Map<String, VaultSource>,
@@ -72,22 +112,7 @@ class CatalogRepository(private val context: Context) {
                 if (YouTubeExtractor.isYouTubeUrl(direct)) {
                     val ytId = YouTubeExtractor.extractVideoId(direct)
                         ?: throw IllegalArgumentException("Invalid YouTube reference")
-                    val serverFallback = if (LuminaLocalServer.isRunning) {
-                        LuminaLocalServer.buildYouTubeProxyUrl(ytId)
-                    } else {
-                        null
-                    }
-                    return@runCatching ResolvedStream(
-                        videoUrl = serverFallback.orEmpty(),
-                        audioUrl = null,
-                        userAgent = PLAYER_USER_AGENT,
-                        fallbackVideoUrl = serverFallback,
-                        fallbackAudioUrl = null,
-                        qualityLabel = "Auto HD",
-                        isYouTube = true,
-                        youtubeId = ytId,
-                        preferWebHdEngine = true
-                    )
+                    return@runCatching resolveYouTubeStream(ytId, preferDataSaver)
                 }
                 val driveId = if (direct.contains("drive.google.com", ignoreCase = true) ||
                     direct.contains("drive.usercontent.google.com", ignoreCase = true)
@@ -147,22 +172,7 @@ class CatalogRepository(private val context: Context) {
 
             if (entry.youtubeId.isNotBlank()) {
                 val ytId = YouTubeExtractor.extractVideoId(entry.youtubeId) ?: entry.youtubeId.trim()
-                val serverFallback = if (LuminaLocalServer.isRunning && ytId.isNotBlank()) {
-                    LuminaLocalServer.buildYouTubeProxyUrl(ytId)
-                } else {
-                    null
-                }
-                return@runCatching ResolvedStream(
-                    videoUrl = serverFallback.orEmpty(),
-                    audioUrl = null,
-                    userAgent = PLAYER_USER_AGENT,
-                    fallbackVideoUrl = serverFallback,
-                    fallbackAudioUrl = null,
-                    qualityLabel = "Auto HD",
-                    isYouTube = true,
-                    youtubeId = ytId,
-                    preferWebHdEngine = true
-                )
+                return@runCatching resolveYouTubeStream(ytId, preferDataSaver)
             }
 
             if (entry.sourceId.isBlank()) {

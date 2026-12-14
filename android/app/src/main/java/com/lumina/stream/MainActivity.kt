@@ -24,21 +24,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +71,10 @@ import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.RecommendationEngine
 import com.lumina.stream.data.RecommendedItem
 import com.lumina.stream.data.UserPreferencesStore
+import com.lumina.stream.data.YouTubeBrowseEngine
 import com.lumina.stream.data.YouTubeExtractor
 import com.lumina.stream.data.YouTubeVideoItem
+import com.lumina.stream.data.YouTubeWatchDetails
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.player.LuminaPlayerController
@@ -74,7 +86,9 @@ import com.lumina.stream.ui.LuminaVideoSurface
 import com.lumina.stream.ui.MiniPlayerBar
 import com.lumina.stream.ui.MusicTab
 import com.lumina.stream.ui.ProfileTab
-import com.lumina.stream.ui.StreamPlayerScreen
+import com.lumina.stream.ui.StreamPlayerVideoHud
+import com.lumina.stream.ui.StreamPlayerWatchBody
+import com.lumina.stream.ui.StreamSystemUiEffect
 import com.lumina.stream.ui.YouTubeTab
 import com.lumina.stream.ui.components.FloatingNavDock
 import com.lumina.stream.ui.components.ServerConsoleSheet
@@ -532,7 +546,9 @@ class MainActivity : ComponentActivity() {
             }
 
             BackHandler(enabled = playerController.isExpanded || selectedTab != 0) {
-                if (playerController.isExpanded) {
+                if (playerController.isExpanded && playerController.isFullscreen) {
+                    playerController.setFullscreenMode(false)
+                } else if (playerController.isExpanded) {
                     playerController.minimizeToMiniPlayer()
                 } else {
                     selectedTab = 0
@@ -705,7 +721,24 @@ class MainActivity : ComponentActivity() {
                     autoPlayNext
                 ) {
                     val finishedSlug = playingItem?.slug ?: return@LaunchedEffect
-                    val nextCandidate = autoNextItem
+                    val isYtPlaying = finishedSlug.startsWith("yt-") ||
+                        playingItem.let { YouTubeExtractor.isYouTubeUrl(it.directUrl) }
+                    val nextCandidate = if (isYtPlaying) {
+                        val vid = if (finishedSlug.startsWith("yt-") && finishedSlug.length >= 14) {
+                            finishedSlug.removePrefix("yt-")
+                        } else {
+                            YouTubeExtractor.extractVideoId(playingItem.directUrl).orEmpty()
+                        }
+                        if (vid.isNotBlank()) {
+                            YouTubeBrowseEngine.fetchRelatedAndMeta(vid).getOrNull()
+                                ?.relatedVideos?.firstOrNull()?.toMediaItem("YouTube")
+                                ?: autoNextItem
+                        } else {
+                            autoNextItem
+                        }
+                    } else {
+                        autoNextItem
+                    }
                     if (
                         playerController.isEnded &&
                         (!playerController.isExpanded || isInPipMode) &&
@@ -725,301 +758,415 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (isInPipMode && playingItem != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black)
-                    ) {
-                        LuminaVideoSurface(
-                            controller = playerController,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else if (playingItem != null && playerController.isExpanded) {
-                    StreamPlayerScreen(
-                        item = playingItem,
-                        seriesShow = activeShow,
-                        prevEpisode = prevEp,
-                        recentPrevious = recentPrevious3,
-                        nextEpisode = autoNextItem,
-                        autoPlayNext = autoPlayNext,
-                        recommendedNext = nextRecs,
-                        activeQueueLabel = activeQueueLabel,
-                        likedSlugs = likedSlugs,
-                        savedSlugs = savedSlugs,
-                        onToggleAutoPlayNext = {
-                            val next = !autoPlayNext
-                            autoPlayNext = next
-                            userStore.setAutoPlayNextEnabled(next)
-                        },
-                        onSelectEpisode = { ep ->
-                            stepForwardTo(ep, restartRound = sessionPlayedSlugs.contains(ep.slug))
-                        },
-                        onPreviousClick = { stepBackPrevious(playingItem) },
-                        onNextClick = {
-                            autoNextItem?.let { stepForwardTo(it, restartRound = isExhaustedRound) }
-                        },
-                        onPlayShow = { chosenShow ->
-                            val target = chosenShow.episodes.firstOrNull {
-                                !sessionPlayedSlugs.contains(it.slug)
-                            } ?: chosenShow.primaryItem
-                            stepForwardTo(target, restartRound = isExhaustedRound)
-                        },
-                        onToggleLike = { handleToggleLike(playingItem) },
-                        onToggleSave = { handleToggleSave(playingItem) },
-                        onToggleShowLike = { handleToggleLike(it) },
-                        onToggleShowSave = { handleToggleSave(it) },
-                        onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() },
-                        onEnterPip = { enterSystemPipIfPlaying() },
-                        controller = playerController
-                    )
-                } else {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        when (selectedTab) {
-                            0 -> HomeTab(
-                                shows = shows,
-                                heroTitle = catalog.heroTitle,
-                                heroSlugs = catalog.heroSlugs,
-                                recommendations = recommendations,
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                history = watchHistory,
-                                isBusy = isBusy,
-                                isDarkTheme = isDarkTheme,
-                                onOpenServerConsole = { showServerConsole = true },
-                                onOpenYouTubeTab = { selectedTab = 1 },
-                                onSearchSignal = { q ->
-                                    userStore.recordSearchSignal(q, catalog.items)
-                                    catWeights = userStore.getCategoryWeights()
-                                    tagWeights = userStore.getTagWeights()
-                                },
-                                onReshuffle = { shuffleSeed = System.currentTimeMillis() },
-                                onToggleTheme = {
-                                    val next = !isDarkTheme
-                                    isDarkTheme = next
-                                    userStore.setDarkMode(next)
-                                },
-                                onRefreshCatalog = {
-                                    shuffleSeed = System.currentTimeMillis()
-                                    syncLiveCatalog(silent = false)
-                                },
-                                onPlayShow = { openShow(it) },
-                                onToggleLike = { handleToggleLike(it) },
-                                onToggleSave = { handleToggleSave(it) }
-                            )
-                            1 -> YouTubeTab(
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                onOpenServerConsole = { showServerConsole = true },
-                                onPlayYouTubeVideo = { yt, feed -> playYouTubeInApp(yt, feed) },
-                                onToggleLike = { handleToggleLike(it) },
-                                onToggleSave = { handleToggleSave(it) }
-                            )
-                            2 -> MusicTab(
-                                shows = shows,
-                                allItems = catalog.items,
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                history = watchHistory,
-                                categoryWeights = catWeights,
-                                tagWeights = tagWeights,
-                                personalSeed = shuffleSeed,
-                                activePlayingSlug = playingItem?.slug,
-                                onSearchSignal = { q ->
-                                    userStore.recordSearchSignal(q, catalog.items)
-                                    catWeights = userStore.getCategoryWeights()
-                                    tagWeights = userStore.getTagWeights()
-                                },
-                                onReshuffle = { shuffleSeed = System.currentTimeMillis() },
-                                onPlaySong = { openShow(it) },
-                                onPlayQueue = { title, list -> openPlayQueue(title, list) }
-                            )
-                            3 -> KidsTab(
-                                shows = shows,
-                                allItems = catalog.items,
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                history = watchHistory,
-                                categoryWeights = catWeights,
-                                tagWeights = tagWeights,
-                                personalSeed = shuffleSeed,
-                                activePlayingSlug = playingItem?.slug,
-                                onSearchSignal = { q ->
-                                    userStore.recordSearchSignal(q, catalog.items)
-                                    catWeights = userStore.getCategoryWeights()
-                                    tagWeights = userStore.getTagWeights()
-                                },
-                                onReshuffle = { shuffleSeed = System.currentTimeMillis() },
-                                onPlayKidsShow = { openShow(it) },
-                                onPlayQueue = { title, list -> openPlayQueue(title, list) }
-                            )
-                            4 -> ProfileTab(
-                                profileName = profileName,
-                                catalog = catalog,
-                                shows = shows,
-                                allItems = catalog.items,
-                                likedSlugs = likedSlugs,
-                                savedSlugs = savedSlugs,
-                                lastSyncedLabel = lastSyncedLabel,
-                                autoSyncEnabled = autoSyncEnabled,
-                                isDarkTheme = isDarkTheme,
-                                likedCount = likedSlugs.size,
-                                savedCount = savedSlugs.size,
-                                history = watchHistory,
-                                categoryWeights = catWeights,
-                                tagWeights = tagWeights,
-                                onPlayShow = { openShow(it) },
-                                onPlayQueue = { title, list -> openPlayQueue(title, list) },
-                                onToggleLike = { handleToggleLike(it) },
-                                onToggleSave = { handleToggleSave(it) },
-                                onUpdateProfileName = { name ->
-                                    userStore.setProfileName(name)
-                                    profileName = userStore.getProfileName()
-                                },
-                                onToggleAutoSync = { enabled ->
-                                    autoSyncEnabled = enabled
-                                    userStore.setAutoSyncEnabled(enabled)
-                                },
-                                onToggleTheme = { enabled ->
-                                    isDarkTheme = enabled
-                                    userStore.setDarkMode(enabled)
-                                },
-                                onSyncNow = { syncLiveCatalog(silent = false) },
-                                cacheSizeLabel = remember(selectedTab, liveBanner) {
-                                    LuminaCacheManager.getTotalCacheMbLabel(applicationContext)
-                                },
-                                onClearCache = {
-                                    playerController.closePlayer()
-                                    LuminaCacheManager.clearAllSeparatedCaches(applicationContext)
-                                    liveBanner = "Media, poster & player caches cleared"
-                                },
-                                onOpenServerConsole = { showServerConsole = true },
-                                onToggleLanServer = { enableLan ->
-                                    if (enableLan) {
-                                        LuminaServerService.startLanServer(applicationContext)
-                                    } else {
-                                        LuminaServerService.stopLanServer(applicationContext)
-                                    }
-                                },
-                                onResetLearning = {
-                                    userStore.clearLearningAndHistory()
-                                    watchHistory = emptyMap()
-                                    catWeights = emptyMap()
-                                    tagWeights = emptyMap()
-                                    liveBanner = "History and recommendations reset"
-                                }
-                            )
-                        }
+                var ytWatchDetails by remember(playingItem?.slug) { mutableStateOf<YouTubeWatchDetails?>(null) }
+                val isPlayingYouTube = playingItem != null &&
+                    (playingItem.slug.startsWith("yt-") || YouTubeExtractor.isYouTubeUrl(playingItem.directUrl))
 
-                        Column(
+                LaunchedEffect(playingItem?.slug) {
+                    ytWatchDetails = null
+                    val current = playingItem ?: return@LaunchedEffect
+                    if (isPlayingYouTube) {
+                        val vid = if (current.slug.startsWith("yt-") && current.slug.length >= 14) {
+                            current.slug.removePrefix("yt-")
+                        } else {
+                            YouTubeExtractor.extractVideoId(current.directUrl).orEmpty()
+                        }
+                        if (vid.isNotBlank()) {
+                            YouTubeBrowseEngine.fetchRelatedAndMeta(vid).onSuccess { details ->
+                                ytWatchDetails = details
+                            }
+                        }
+                    }
+                }
+
+                val isPlayingVideo = playingItem != null
+                val isExpandedPlayer = isPlayingVideo && playerController.isExpanded
+                val isFullscreenPlayer = isExpandedPlayer && playerController.isFullscreen
+                var miniVideoBounds by remember { mutableStateOf<IntRect?>(null) }
+
+                StreamSystemUiEffect(isFullscreen = isFullscreenPlayer && !isInPipMode)
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Layer 1: Background tabs / watch page / MiniPlayer card
+                    if (isInPipMode && playingItem != null) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.BottomCenter)
-                        ) {
-                            AnimatedVisibility(
-                                visible = playingItem != null && !playerController.isExpanded,
-                                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                            ) {
-                                MiniPlayerBar(
-                                    controller = playerController,
-                                    hasPrevious = prevEp != null,
-                                    hasNext = autoNextItem != null,
-                                    onPrevious = {
-                                        playingItem?.let { stepBackPrevious(it) }
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        )
+                    } else if (isExpandedPlayer && playingItem != null && !isFullscreenPlayer) {
+                        StreamPlayerWatchBody(
+                            item = playingItem,
+                            seriesShow = activeShow,
+                            prevEpisode = prevEp,
+                            nextEpisode = autoNextItem,
+                            autoPlayNext = autoPlayNext,
+                            recommendedNext = nextRecs,
+                            activeQueueLabel = activeQueueLabel,
+                            ytWatchDetails = ytWatchDetails,
+                            likedSlugs = likedSlugs,
+                            savedSlugs = savedSlugs,
+                            onToggleAutoPlayNext = {
+                                val next = !autoPlayNext
+                                autoPlayNext = next
+                                userStore.setAutoPlayNextEnabled(next)
+                            },
+                            onSelectEpisode = { ep ->
+                                stepForwardTo(ep, restartRound = sessionPlayedSlugs.contains(ep.slug))
+                            },
+                            onPreviousClick = { stepBackPrevious(playingItem) },
+                            onNextClick = {
+                                autoNextItem?.let { stepForwardTo(it, restartRound = isExhaustedRound) }
+                            },
+                            onPlayShow = { chosenShow ->
+                                val target = chosenShow.episodes.firstOrNull {
+                                    !sessionPlayedSlugs.contains(it.slug)
+                                } ?: chosenShow.primaryItem
+                                stepForwardTo(target, restartRound = isExhaustedRound)
+                            },
+                            onToggleLike = { handleToggleLike(playingItem) },
+                            onToggleSave = { handleToggleSave(playingItem) },
+                            controller = playerController
+                        )
+                    } else if (isFullscreenPlayer) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            when (selectedTab) {
+                                0 -> HomeTab(
+                                    shows = shows,
+                                    heroTitle = catalog.heroTitle,
+                                    heroSlugs = catalog.heroSlugs,
+                                    recommendations = recommendations,
+                                    likedSlugs = likedSlugs,
+                                    savedSlugs = savedSlugs,
+                                    history = watchHistory,
+                                    isBusy = isBusy,
+                                    isDarkTheme = isDarkTheme,
+                                    onOpenServerConsole = { showServerConsole = true },
+                                    onOpenYouTubeTab = { selectedTab = 1 },
+                                    onSearchSignal = { q ->
+                                        userStore.recordSearchSignal(q, catalog.items)
+                                        catWeights = userStore.getCategoryWeights()
+                                        tagWeights = userStore.getTagWeights()
                                     },
-                                    onNext = {
-                                        autoNextItem?.let { stepForwardTo(it, restartRound = isExhaustedRound) }
+                                    onReshuffle = { shuffleSeed = System.currentTimeMillis() },
+                                    onToggleTheme = {
+                                        val next = !isDarkTheme
+                                        isDarkTheme = next
+                                        userStore.setDarkMode(next)
                                     },
-                                    onExpand = { playerController.expandFromMiniPlayer() },
-                                    onEnterPip = { enterSystemPipIfPlaying() },
-                                    onClose = {
-                                        activeQueueLabel = null
-                                        activeQueueItems = emptyList()
+                                    onRefreshCatalog = {
+                                        shuffleSeed = System.currentTimeMillis()
+                                        syncLiveCatalog(silent = false)
+                                    },
+                                    onPlayShow = { openShow(it) },
+                                    onToggleLike = { handleToggleLike(it) },
+                                    onToggleSave = { handleToggleSave(it) }
+                                )
+                                1 -> YouTubeTab(
+                                    likedSlugs = likedSlugs,
+                                    savedSlugs = savedSlugs,
+                                    onOpenServerConsole = { showServerConsole = true },
+                                    onPlayYouTubeVideo = { yt, feed -> playYouTubeInApp(yt, feed) },
+                                    onToggleLike = { handleToggleLike(it) },
+                                    onToggleSave = { handleToggleSave(it) }
+                                )
+                                2 -> MusicTab(
+                                    shows = shows,
+                                    allItems = catalog.items,
+                                    likedSlugs = likedSlugs,
+                                    savedSlugs = savedSlugs,
+                                    history = watchHistory,
+                                    categoryWeights = catWeights,
+                                    tagWeights = tagWeights,
+                                    personalSeed = shuffleSeed,
+                                    activePlayingSlug = playingItem?.slug,
+                                    onSearchSignal = { q ->
+                                        userStore.recordSearchSignal(q, catalog.items)
+                                        catWeights = userStore.getCategoryWeights()
+                                        tagWeights = userStore.getTagWeights()
+                                    },
+                                    onReshuffle = { shuffleSeed = System.currentTimeMillis() },
+                                    onPlaySong = { openShow(it) },
+                                    onPlayQueue = { title, list -> openPlayQueue(title, list) }
+                                )
+                                3 -> KidsTab(
+                                    shows = shows,
+                                    allItems = catalog.items,
+                                    likedSlugs = likedSlugs,
+                                    savedSlugs = savedSlugs,
+                                    history = watchHistory,
+                                    categoryWeights = catWeights,
+                                    tagWeights = tagWeights,
+                                    personalSeed = shuffleSeed,
+                                    activePlayingSlug = playingItem?.slug,
+                                    onSearchSignal = { q ->
+                                        userStore.recordSearchSignal(q, catalog.items)
+                                        catWeights = userStore.getCategoryWeights()
+                                        tagWeights = userStore.getTagWeights()
+                                    },
+                                    onReshuffle = { shuffleSeed = System.currentTimeMillis() },
+                                    onPlayKidsShow = { openShow(it) },
+                                    onPlayQueue = { title, list -> openPlayQueue(title, list) }
+                                )
+                                4 -> ProfileTab(
+                                    profileName = profileName,
+                                    catalog = catalog,
+                                    shows = shows,
+                                    allItems = catalog.items,
+                                    likedSlugs = likedSlugs,
+                                    savedSlugs = savedSlugs,
+                                    lastSyncedLabel = lastSyncedLabel,
+                                    autoSyncEnabled = autoSyncEnabled,
+                                    isDarkTheme = isDarkTheme,
+                                    likedCount = likedSlugs.size,
+                                    savedCount = savedSlugs.size,
+                                    history = watchHistory,
+                                    categoryWeights = catWeights,
+                                    tagWeights = tagWeights,
+                                    onPlayShow = { openShow(it) },
+                                    onPlayQueue = { title, list -> openPlayQueue(title, list) },
+                                    onToggleLike = { handleToggleLike(it) },
+                                    onToggleSave = { handleToggleSave(it) },
+                                    onUpdateProfileName = { name ->
+                                        userStore.setProfileName(name)
+                                        profileName = userStore.getProfileName()
+                                    },
+                                    onToggleAutoSync = { enabled ->
+                                        autoSyncEnabled = enabled
+                                        userStore.setAutoSyncEnabled(enabled)
+                                    },
+                                    onToggleTheme = { enabled ->
+                                        isDarkTheme = enabled
+                                        userStore.setDarkMode(enabled)
+                                    },
+                                    onSyncNow = { syncLiveCatalog(silent = false) },
+                                    cacheSizeLabel = remember(selectedTab, liveBanner) {
+                                        LuminaCacheManager.getTotalCacheMbLabel(applicationContext)
+                                    },
+                                    onClearCache = {
                                         playerController.closePlayer()
+                                        LuminaCacheManager.clearAllSeparatedCaches(applicationContext)
+                                        liveBanner = "Media, poster & player caches cleared"
+                                    },
+                                    onOpenServerConsole = { showServerConsole = true },
+                                    onToggleLanServer = { enableLan ->
+                                        if (enableLan) {
+                                            LuminaServerService.startLanServer(applicationContext)
+                                        } else {
+                                            LuminaServerService.stopLanServer(applicationContext)
+                                        }
+                                    },
+                                    onResetLearning = {
+                                        userStore.clearLearningAndHistory()
+                                        watchHistory = emptyMap()
+                                        catWeights = emptyMap()
+                                        tagWeights = emptyMap()
+                                        liveBanner = "History and recommendations reset"
                                     }
                                 )
                             }
-                            FloatingNavDock(
-                                selectedTab = selectedTab,
-                                onSelectTab = { selectedTab = it }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomCenter)
+                            ) {
+                                if (playingItem != null && !playerController.isExpanded) {
+                                    MiniPlayerBar(
+                                        controller = playerController,
+                                        hasPrevious = prevEp != null,
+                                        hasNext = autoNextItem != null,
+                                        onPrevious = {
+                                            playingItem.let { stepBackPrevious(it) }
+                                        },
+                                        onNext = {
+                                            autoNextItem?.let { stepForwardTo(it, restartRound = isExhaustedRound) }
+                                        },
+                                        onExpand = { playerController.expandFromMiniPlayer() },
+                                        onEnterPip = { enterSystemPipIfPlaying() },
+                                        onClose = {
+                                            activeQueueLabel = null
+                                            activeQueueItems = emptyList()
+                                            miniVideoBounds = null
+                                            playerController.closePlayer()
+                                        },
+                                        onVideoSlotPositioned = { rect -> miniVideoBounds = rect },
+                                        onVideoSlotCleared = { miniVideoBounds = null }
+                                    )
+                                }
+                                FloatingNavDock(
+                                    selectedTab = selectedTab,
+                                    onSelectTab = { selectedTab = it }
+                                )
+                            }
+                        }
+                    }
+
+                    // Layer 2: Single persistent video surface (zero detach/recreate across Portrait, Fullscreen, MiniPlayer & PiP)
+                    key("persistent_video_surface") {
+                        if (isPlayingVideo) {
+                            val density = LocalDensity.current
+                            val activeMiniRect = miniVideoBounds
+                            val surfaceModifier = when {
+                                isInPipMode || isFullscreenPlayer -> Modifier.fillMaxSize()
+                                isExpandedPlayer -> Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .aspectRatio(16f / 9f)
+                                activeMiniRect != null -> Modifier
+                                    .offset { IntOffset(activeMiniRect.left, activeMiniRect.top) }
+                                    .size(
+                                        width = with(density) { activeMiniRect.width.toDp() },
+                                        height = with(density) { activeMiniRect.height.toDp() }
+                                    )
+                                    .clip(RoundedCornerShape(10.dp))
+                                else -> Modifier
+                                    .size(1.dp)
+                                    .alpha(0f)
+                            }
+                            LuminaVideoSurface(
+                                controller = playerController,
+                                modifier = surfaceModifier
                             )
                         }
+                    }
 
-                        AnimatedVisibility(
-                            visible = liveBanner != null,
-                            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
+                    // Layer 3: Interactive controls HUD (Portrait/Fullscreen) or MiniPlayer video thumbnail tap target
+                    if (!isInPipMode && isExpandedPlayer && playingItem != null) {
+                        val hudModifier = if (isFullscreenPlayer) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                shadowElevation = 10.dp,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = liveBanner.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                .aspectRatio(16f / 9f)
+                        }
+                        StreamPlayerVideoHud(
+                            item = playingItem,
+                            seriesShow = activeShow,
+                            prevEpisode = prevEp,
+                            recentPrevious = recentPrevious3,
+                            nextEpisode = autoNextItem,
+                            autoPlayNext = autoPlayNext,
+                            recommendedNext = nextRecs,
+                            activeQueueLabel = activeQueueLabel,
+                            ytWatchDetails = ytWatchDetails,
+                            likedSlugs = likedSlugs,
+                            savedSlugs = savedSlugs,
+                            onSelectEpisode = { ep ->
+                                stepForwardTo(ep, restartRound = sessionPlayedSlugs.contains(ep.slug))
+                            },
+                            onPreviousClick = { stepBackPrevious(playingItem) },
+                            onNextClick = {
+                                autoNextItem?.let { stepForwardTo(it, restartRound = isExhaustedRound) }
+                            },
+                            onPlayShow = { chosenShow ->
+                                val target = chosenShow.episodes.firstOrNull {
+                                    !sessionPlayedSlugs.contains(it.slug)
+                                } ?: chosenShow.primaryItem
+                                stepForwardTo(target, restartRound = isExhaustedRound)
+                            },
+                            onToggleLike = { handleToggleLike(playingItem) },
+                            onToggleSave = { handleToggleSave(playingItem) },
+                            onMinimizeToMiniPlayer = { playerController.minimizeToMiniPlayer() },
+                            onEnterPip = { enterSystemPipIfPlaying() },
+                            controller = playerController,
+                            modifier = hudModifier
+                        )
+                    } else if (!isInPipMode && isPlayingVideo && !isExpandedPlayer) {
+                        miniVideoBounds?.let { rect ->
+                            val density = LocalDensity.current
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(rect.left, rect.top) }
+                                    .size(
+                                        width = with(density) { rect.width.toDp() },
+                                        height = with(density) { rect.height.toDp() }
                                     )
-                                    val retryTarget = failedStreamItem
-                                    if (retryTarget != null) {
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = "RETRY",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.clickable {
-                                                liveBanner = null
-                                                failedStreamItem = null
-                                                startPlaybackDirect(retryTarget, restartRoundIfNeeded = false)
-                                            }
-                                        )
-                                    }
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { playerController.expandFromMiniPlayer() }
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = liveBanner != null && !isInPipMode,
+                        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = liveBanner.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val retryTarget = failedStreamItem
+                                if (retryTarget != null) {
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = "DISMISS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = "RETRY",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.clickable {
                                             liveBanner = null
                                             failedStreamItem = null
+                                            startPlaybackDirect(retryTarget, restartRoundIfNeeded = false)
                                         }
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "DISMISS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.clickable {
+                                        liveBanner = null
+                                        failedStreamItem = null
+                                    }
+                                )
                             }
                         }
+                    }
 
-                        if (showServerConsole) {
-                            ServerConsoleSheet(
-                                onToggleLanMode = { enableLan ->
-                                    if (enableLan) {
-                                        LuminaServerService.startLanServer(applicationContext)
-                                    } else {
-                                        LuminaServerService.stopLanServer(applicationContext)
-                                    }
-                                },
-                                onRestartLocal = {
-                                    LuminaLocalServer.start(applicationContext, enableLan = LuminaLocalServer.lanEnabled)
-                                },
-                                onDismiss = { showServerConsole = false }
-                            )
-                        }
+                    if (showServerConsole) {
+                        ServerConsoleSheet(
+                            onToggleLanMode = { enableLan ->
+                                if (enableLan) {
+                                    LuminaServerService.startLanServer(applicationContext)
+                                } else {
+                                    LuminaServerService.stopLanServer(applicationContext)
+                                }
+                            },
+                            onRestartLocal = {
+                                LuminaLocalServer.start(applicationContext, enableLan = LuminaLocalServer.lanEnabled)
+                            },
+                            onDismiss = { showServerConsole = false }
+                        )
                     }
                 }
             }

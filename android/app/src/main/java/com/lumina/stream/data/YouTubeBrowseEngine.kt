@@ -82,14 +82,16 @@ object YouTubeBrowseEngine {
     private const val FEED_CACHE_TTL_MS = 3 * 60 * 1000L
 
     val FEED_CATEGORIES = listOf(
+        "All",
+        "Shorts",
         "Trending",
         "Tamil",
         "Music",
         "Movies",
-        "Anime",
-        "Tech",
         "Gaming",
         "Live",
+        "Tech",
+        "Anime",
         "Podcasts"
     )
 
@@ -166,7 +168,7 @@ object YouTubeBrowseEngine {
     suspend fun fetchFeed(category: String, forceRefresh: Boolean = false): Result<List<YouTubeVideoItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val key = category.trim().ifBlank { "Trending" }
+                val key = category.trim().ifBlank { "All" }
                 if (!forceRefresh) {
                     val cached = feedCache[key]
                     if (cached != null && (System.currentTimeMillis() - cached.first) < FEED_CACHE_TTL_MS) {
@@ -175,6 +177,35 @@ object YouTubeBrowseEngine {
                 }
 
                 val list = when (key.lowercase()) {
+                    "all" -> {
+                        val homeItems = runCatching {
+                            val json = postInnerTube("browse", JSONObject().put("browseId", "FEwhat_to_watch"))
+                            extractVideosFromTree(json)
+                        }.getOrElse { emptyList() }
+                        val trendingItems = if (homeItems.size < 8) {
+                            runCatching {
+                                val json = postInnerTube("browse", JSONObject().put("browseId", "FEtrending"))
+                                extractVideosFromTree(json)
+                            }.getOrElse { emptyList() }
+                        } else {
+                            emptyList()
+                        }
+                        val combined = (homeItems + trendingItems).ifEmpty {
+                            searchInnerTube("trending official music movies 2026")
+                        }
+                        val hasShorts = combined.any { it.isShort }
+                        if (!hasShorts) {
+                            val shorts = runCatching {
+                                searchInnerTube("#shorts trending viral india").take(6).map { it.copy(isShort = true) }
+                            }.getOrElse { emptyList() }
+                            combined + shorts
+                        } else {
+                            combined
+                        }
+                    }
+                    "shorts" -> {
+                        searchInnerTube("#shorts trending viral music tamil").map { it.copy(isShort = true) }
+                    }
                     "trending" -> {
                         val browseItems = runCatching {
                             val json = postInnerTube("browse", JSONObject().put("browseId", "FEtrending"))
@@ -338,10 +369,23 @@ object YouTubeBrowseEngine {
                 node.optJSONObject("gridVideoRenderer")?.let { gvr ->
                     parseVideoRenderer(gvr)?.let { out.add(it) }
                 }
+                node.optJSONObject("reelItemRenderer")?.let { rr ->
+                    parseReelRenderer(rr)?.let { out.add(it) }
+                }
+                node.optJSONObject("shortsLockupViewModel")?.let { sl ->
+                    parseShortsLockup(sl)?.let { out.add(it) }
+                }
                 val keys = node.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
-                    if (k == "videoRenderer" || k == "compactVideoRenderer" || k == "gridVideoRenderer") continue
+                    if (k == "videoRenderer" ||
+                        k == "compactVideoRenderer" ||
+                        k == "gridVideoRenderer" ||
+                        k == "reelItemRenderer" ||
+                        k == "shortsLockupViewModel"
+                    ) {
+                        continue
+                    }
                     walkJson(node.opt(k), out)
                 }
             }
@@ -401,6 +445,9 @@ object YouTubeBrowseEngine {
             ?.optJSONObject(0)
             ?.optJSONObject("snippetText"))
 
+        val isShort = title.contains("#shorts", ignoreCase = true) ||
+            vr.optJSONObject("navigationEndpoint")?.has("reelWatchEndpoint") == true
+
         return YouTubeVideoItem(
             videoId = videoId,
             title = title,
@@ -411,7 +458,61 @@ object YouTubeBrowseEngine {
             publishedText = published,
             thumbnailUrl = bestThumb.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
             isLive = isLive,
+            isShort = isShort,
             description = snippet
+        )
+    }
+
+    private fun parseReelRenderer(rr: JSONObject): YouTubeVideoItem? {
+        val videoId = rr.optString("videoId", "").trim()
+        if (videoId.length != 11) return null
+        val title = readText(rr.optJSONObject("headline")).ifBlank { "Short Video" }
+        val views = readText(rr.optJSONObject("viewCountText"))
+        val thumbs = rr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val thumb = if (thumbs != null && thumbs.length() > 0) {
+            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "")
+                ?.let { if (it.startsWith("//")) "https:$it" else it }
+                .orEmpty()
+        } else {
+            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        }
+        return YouTubeVideoItem(
+            videoId = videoId,
+            title = title,
+            channelName = "Shorts",
+            viewCountText = views,
+            durationText = "SHORTS",
+            thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            isShort = true
+        )
+    }
+
+    private fun parseShortsLockup(sl: JSONObject): YouTubeVideoItem? {
+        val videoId = sl.optJSONObject("onTap")
+            ?.optJSONObject("innertubeCommand")
+            ?.optJSONObject("reelWatchEndpoint")
+            ?.optString("videoId", "")
+            ?.trim()
+            .orEmpty()
+        if (videoId.length != 11) return null
+        val meta = sl.optJSONObject("overlayMetadata")
+        val title = meta?.optJSONObject("primaryText")?.optString("content", "")?.trim().orEmpty()
+            .ifBlank { "YouTube Short" }
+        val views = meta?.optJSONObject("secondaryText")?.optString("content", "")?.trim().orEmpty()
+        val thumb = sl.optJSONObject("thumbnail")
+            ?.optJSONArray("sources")
+            ?.optJSONObject(0)
+            ?.optString("url", "")
+            ?.let { if (it.startsWith("//")) "https:$it" else it }
+            .orEmpty()
+        return YouTubeVideoItem(
+            videoId = videoId,
+            title = title,
+            channelName = "Shorts",
+            viewCountText = views,
+            durationText = "SHORTS",
+            thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            isShort = true
         )
     }
 

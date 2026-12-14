@@ -1,13 +1,17 @@
 package com.lumina.stream.data
 
+import androidx.media3.common.MimeTypes
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 data class ExtractedYouTubeStreams(
     val videoUrl: String,
     val audioUrl: String?,
+    val mimeType: String? = null,
     val muxedFallbackUrl: String? = null,
     val fallbackVideoUrl: String? = null,
     val primaryQualityLabel: String = "HD",
@@ -27,6 +31,14 @@ object YouTubeExtractor {
         "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
     private val YT_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
+
+    private val probeClient: OkHttpClient by lazy {
+        LuminaNetwork.getClient().newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun extractVideoId(input: String): String? {
         val trimmed = input.trim()
@@ -51,8 +63,8 @@ object YouTubeExtractor {
         val clients = listOf(
             Triple(
                 "IOS",
-                IOS_UA,
-                JSONObject()
+                false,
+                IOS_UA to JSONObject()
                     .put("clientName", "IOS")
                     .put("clientVersion", "20.11.6")
                     .put("deviceMake", "Apple")
@@ -62,8 +74,8 @@ object YouTubeExtractor {
             ),
             Triple(
                 "ANDROID_VR",
-                VR_UA,
-                JSONObject()
+                true,
+                VR_UA to JSONObject()
                     .put("clientName", "ANDROID_VR")
                     .put("clientVersion", "1.62.27")
                     .put("androidSdkVersion", 32)
@@ -74,8 +86,8 @@ object YouTubeExtractor {
             ),
             Triple(
                 "ANDROID",
-                ANDROID_UA,
-                JSONObject()
+                false,
+                ANDROID_UA to JSONObject()
                     .put("clientName", "ANDROID")
                     .put("clientVersion", "20.10.38")
                     .put("androidSdkVersion", 34)
@@ -87,20 +99,24 @@ object YouTubeExtractor {
         var fallbackMuxedUrl: String? = null
         var fallbackUa: String = ANDROID_UA
         var bestHeight = 0
-        for ((_, ua, clientJson) in clients) {
+        for ((_, probeAdaptive, uaAndClient) in clients) {
+            val (ua, clientJson) = uaAndClient
             try {
-                val res = queryInnerTubeClient(videoId, ua, clientJson, probeAdaptive = false)
+                val res = queryInnerTubeClient(
+                    videoId = videoId,
+                    userAgent = ua,
+                    clientJson = clientJson,
+                    probeAdaptive = probeAdaptive,
+                    preferDataSaver = preferDataSaver
+                )
+                if (!res.preferWebHdEngine && res.videoUrl.isNotBlank()) {
+                    return res
+                }
                 val candidateUrl = res.muxedFallbackUrl ?: res.videoUrl
                 if (fallbackMuxedUrl.isNullOrBlank() && candidateUrl.isNotBlank()) {
                     fallbackMuxedUrl = candidateUrl
                     fallbackUa = res.userAgent
                     bestHeight = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
-                }
-                if (candidateUrl.isNotBlank() && quickHeadRangeOk(candidateUrl, res.userAgent)) {
-                    fallbackMuxedUrl = candidateUrl
-                    fallbackUa = res.userAgent
-                    bestHeight = res.primaryQualityLabel.removeSuffix("p").toIntOrNull() ?: 0
-                    break
                 }
             } catch (_: Throwable) {
                 // Continue to next InnerTube client
@@ -109,6 +125,7 @@ object YouTubeExtractor {
         return ExtractedYouTubeStreams(
             videoUrl = fallbackMuxedUrl.orEmpty(),
             audioUrl = null,
+            mimeType = null,
             muxedFallbackUrl = fallbackMuxedUrl,
             fallbackVideoUrl = fallbackMuxedUrl,
             primaryQualityLabel = if (bestHeight >= 720) "${bestHeight}p" else "Auto HD",
@@ -136,6 +153,21 @@ object YouTubeExtractor {
         return 0L
     }
 
+    private fun quickManifestOk(url: String, userAgent: String): Boolean {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "*/*")
+            .build()
+        return runCatching {
+            probeClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use false
+                val firstLine = res.body?.source()?.readUtf8Line().orEmpty()
+                firstLine.contains("#EXTM3U")
+            }
+        }.getOrDefault(false)
+    }
+
     private fun quickHeadRangeOk(url: String, userAgent: String): Boolean {
         val req = Request.Builder()
             .url(url)
@@ -145,41 +177,7 @@ object YouTubeExtractor {
             .header("Range", "bytes=0-1023")
             .build()
         return runCatching {
-            LuminaNetwork.getClient().newCall(req).execute().use { res ->
-                res.isSuccessful || res.code == 206
-            }
-        }.getOrDefault(false)
-    }
-
-    private fun tailProbe206(url: String, knownLength: Long, userAgent: String): Boolean {
-        var length = knownLength
-        if (length <= 0L) {
-            val probeReq = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent)
-                .header("Accept", "*/*")
-                .header("Accept-Encoding", "identity")
-                .header("Range", "bytes=0-0")
-                .build()
-            length = runCatching {
-                LuminaNetwork.getClient().newCall(probeReq).execute().use { res ->
-                    val cr = res.header("Content-Range").orEmpty()
-                    Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
-                        .find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-                }
-            }.getOrDefault(0L)
-        }
-        val tailStart = if (length > 2048L) length - 1024L else 0L
-        val tailEnd = if (length > 1L) length - 1L else 1023L
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .header("Accept", "*/*")
-            .header("Accept-Encoding", "identity")
-            .header("Range", "bytes=$tailStart-$tailEnd")
-            .build()
-        return runCatching {
-            LuminaNetwork.getClient().newCall(req).execute().use { res ->
+            probeClient.newCall(req).execute().use { res ->
                 res.isSuccessful || res.code == 206
             }
         }.getOrDefault(false)
@@ -189,7 +187,8 @@ object YouTubeExtractor {
         videoId: String,
         userAgent: String,
         clientJson: JSONObject,
-        probeAdaptive: Boolean = false
+        probeAdaptive: Boolean = false,
+        preferDataSaver: Boolean = false
     ): ExtractedYouTubeStreams {
         val payload = JSONObject().apply {
             put("videoId", videoId)
@@ -203,7 +202,7 @@ object YouTubeExtractor {
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        LuminaNetwork.getClient().newCall(request).execute().use { res ->
+        probeClient.newCall(request).execute().use { res ->
             if (!res.isSuccessful) {
                 throw IllegalStateException("Resolver HTTP ${res.code}")
             }
@@ -216,6 +215,22 @@ object YouTubeExtractor {
             val streamingData = json.optJSONObject("streamingData")
                 ?: throw IllegalStateException("Missing streamingData")
 
+            val hlsManifestUrl = streamingData.optString("hlsManifestUrl", "")
+            if (hlsManifestUrl.isNotBlank() && quickManifestOk(hlsManifestUrl, userAgent)) {
+                return ExtractedYouTubeStreams(
+                    videoUrl = hlsManifestUrl,
+                    audioUrl = null,
+                    mimeType = MimeTypes.APPLICATION_M3U8,
+                    muxedFallbackUrl = null,
+                    fallbackVideoUrl = null,
+                    primaryQualityLabel = "Auto HD",
+                    fallbackQualityLabel = "360p",
+                    userAgent = userAgent,
+                    videoId = videoId,
+                    preferWebHdEngine = false
+                )
+            }
+
             val muxed = mutableListOf<Pair<Int, String>>()
             val formats = streamingData.optJSONArray("formats")
             if (formats != null) {
@@ -226,7 +241,6 @@ object YouTubeExtractor {
                     if (url.isNotBlank()) muxed.add(height to url)
                 }
             }
-            val bestMuxed = muxed.maxByOrNull { it.first }?.second
 
             val adaptiveVideos = mutableListOf<AdaptiveCandidate>()
             val adaptiveAudios = mutableListOf<Triple<Int, Long, String>>()
@@ -256,13 +270,13 @@ object YouTubeExtractor {
                     } else if (mime.startsWith("audio/mp4") || mime.startsWith("audio/webm")) {
                         val bitrate = f.optInt("bitrate", 0)
                         val clen = extractContentLength(f, url)
-                        // Prefer AAC MP4 slightly when close in bitrate for universal hardware HAL support
                         val audioScore = if (mime.startsWith("audio/mp4")) bitrate + 30_000 else bitrate
                         adaptiveAudios.add(Triple(audioScore, clen, url))
                     }
                 }
             }
 
+            val capHeight = if (preferDataSaver) 480 else 1080
             val topByTier = adaptiveVideos
                 .groupBy { it.height }
                 .values
@@ -280,42 +294,45 @@ object YouTubeExtractor {
             val top1Muxed = muxedSorted.getOrNull(0)
             val top2Muxed = muxedSorted.getOrNull(1)
 
-            // Verify highest available adaptive tiers when direct ExoPlayer adaptive probing is requested
+            // Fast single-range verify (at most 2 candidates) so startup stays well under 3s
             if (probeAdaptive && topByTier.isNotEmpty() && bestAudio != null) {
-                val audioOk = tailProbe206(bestAudio.third, bestAudio.second, userAgent)
-                if (audioOk) {
-                    val workingCandidates = topByTier.filter { it.height >= 480 }
-                    for (idx in workingCandidates.indices) {
-                        val cand = workingCandidates[idx]
-                        if (tailProbe206(cand.url, cand.contentLength, userAgent)) {
-                            val nextCand = workingCandidates.getOrNull(idx + 1)
+                if (quickHeadRangeOk(bestAudio.third, userAgent)) {
+                    val capped = topByTier.filter { it.height in 480..capHeight }.ifEmpty { topByTier }
+                    for (cand in capped.take(2)) {
+                        if (quickHeadRangeOk(cand.url, userAgent)) {
                             return ExtractedYouTubeStreams(
                                 videoUrl = cand.url,
                                 audioUrl = bestAudio.third,
+                                mimeType = null,
                                 muxedFallbackUrl = top1Muxed?.second,
-                                fallbackVideoUrl = nextCand?.url,
+                                fallbackVideoUrl = top1Muxed?.second,
                                 primaryQualityLabel = "${cand.height}p",
-                                fallbackQualityLabel = "${nextCand?.height ?: top1Muxed?.first ?: cand.height}p",
-                                userAgent = userAgent
+                                fallbackQualityLabel = "${top1Muxed?.first ?: 360}p",
+                                userAgent = userAgent,
+                                videoId = videoId,
+                                preferWebHdEngine = false
                             )
                         }
                     }
                 }
             }
 
-            if (top1Muxed != null) {
+            if (top1Muxed != null && quickHeadRangeOk(top1Muxed.second, userAgent)) {
                 return ExtractedYouTubeStreams(
                     videoUrl = top1Muxed.second,
                     audioUrl = null,
+                    mimeType = null,
                     muxedFallbackUrl = top2Muxed?.second,
                     fallbackVideoUrl = top2Muxed?.second,
                     primaryQualityLabel = "${top1Muxed.first}p",
                     fallbackQualityLabel = "${(top2Muxed ?: top1Muxed).first}p",
-                    userAgent = userAgent
+                    userAgent = userAgent,
+                    videoId = videoId,
+                    preferWebHdEngine = false
                 )
             }
 
-            throw IllegalStateException("No playable stream found")
+            throw IllegalStateException("No playable native stream found")
         }
     }
 }

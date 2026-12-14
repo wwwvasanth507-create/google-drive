@@ -71,6 +71,8 @@ class LuminaPlayerController(
         private set
     var isExpanded by mutableStateOf(false)
         private set
+    var isFullscreen by mutableStateOf(false)
+        private set
     var isPlaying by mutableStateOf(false)
         private set
     var isBuffering by mutableStateOf(false)
@@ -282,6 +284,13 @@ class LuminaPlayerController(
                             LuminaStreamDataSource.clearCachedUrlState()
                         }
 
+                        val fallback = pendingFallbackStream
+                        if (fallback != null && fallback.preferWebHdEngine && currentItem != null) {
+                            pendingFallbackStream = null
+                            startStream(currentItem, fallback, resumeAt)
+                            return
+                        }
+
                         if (!streamRefreshAttempted && currentItem != null && onRefreshStream != null &&
                             (httpCode == 403 || httpCode == 410 || httpCode == 429 || transientRetryCount >= 3)
                         ) {
@@ -292,7 +301,6 @@ class LuminaPlayerController(
                             return
                         }
 
-                        val fallback = pendingFallbackStream
                         if (fallback != null && currentItem != null) {
                             pendingFallbackStream = null
                             startStream(currentItem, fallback, resumeAt)
@@ -452,18 +460,32 @@ class LuminaPlayerController(
         } else if (pictureMode == PictureMode.HDR_BOOST) {
             pictureMode = PictureMode.CRISP_HD
         }
-        pendingFallbackStream = stream.fallbackVideoUrl
-            ?.takeIf { it.isNotBlank() && (stream.preferWebHdEngine || it != stream.videoUrl) }
-            ?.let {
-                ResolvedStream(
-                    videoUrl = it,
-                    audioUrl = stream.fallbackAudioUrl,
-                    mimeType = stream.fallbackMimeType,
-                    userAgent = stream.userAgent,
-                    qualityLabel = if (stream.isYouTube) "360p" else "Fallback",
-                    isYouTube = stream.isYouTube
-                )
-            }
+        pendingFallbackStream = if (stream.isYouTube && !stream.preferWebHdEngine && !stream.youtubeId.isNullOrBlank()) {
+            ResolvedStream(
+                videoUrl = stream.fallbackVideoUrl ?: stream.videoUrl,
+                audioUrl = null,
+                mimeType = null,
+                userAgent = stream.userAgent,
+                qualityLabel = "Auto HD",
+                isYouTube = true,
+                youtubeId = stream.youtubeId,
+                preferWebHdEngine = true
+            )
+        } else {
+            stream.fallbackVideoUrl
+                ?.takeIf { it.isNotBlank() && (stream.preferWebHdEngine || it != stream.videoUrl) }
+                ?.let {
+                    ResolvedStream(
+                        videoUrl = it,
+                        audioUrl = stream.fallbackAudioUrl,
+                        mimeType = stream.fallbackMimeType,
+                        userAgent = stream.userAgent,
+                        qualityLabel = if (stream.isYouTube) "360p" else "Fallback",
+                        isYouTube = stream.isYouTube,
+                        youtubeId = stream.youtubeId
+                    )
+                }
+        }
 
         if (stream.preferWebHdEngine && !stream.youtubeId.isNullOrBlank()) {
             streamOriginLabel = "IN-APP YT HD"
@@ -499,8 +521,9 @@ class LuminaPlayerController(
         isWebHdMode = false
         streamOriginLabel = when {
             stream.videoUrl.startsWith("http://127.0.0.1:") -> "LOCAL SERVER"
+            stream.isYouTube && stream.mimeType?.contains("mpegurl", ignoreCase = true) == true -> "AD-FREE HLS"
+            stream.isYouTube -> "AD-FREE HD"
             stream.mimeType?.contains("mpegurl", ignoreCase = true) == true -> "HLS ADAPTIVE"
-            stream.isYouTube -> "YT SERVER PROXY"
             else -> "DIRECT HD"
         }
         webEngine?.stop()
@@ -682,12 +705,20 @@ class LuminaPlayerController(
         exo.playWhenReady = true
     }
 
+    fun setFullscreenMode(enable: Boolean) {
+        isFullscreen = enable
+    }
+
     fun minimizeToMiniPlayer() {
+        isFullscreen = false
         isExpanded = false
     }
 
     fun expandFromMiniPlayer() {
-        if (activeItem != null) isExpanded = true
+        if (activeItem != null) {
+            isFullscreen = false
+            isExpanded = true
+        }
     }
 
     fun pauseOnLeaveApp() {
@@ -720,6 +751,7 @@ class LuminaPlayerController(
         activeItem = null
         currentStreamKey = null
         isExpanded = false
+        isFullscreen = false
         isPlaying = false
         isEnded = false
         player?.stop()

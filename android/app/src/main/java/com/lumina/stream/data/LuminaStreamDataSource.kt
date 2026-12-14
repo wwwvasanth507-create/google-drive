@@ -122,6 +122,7 @@ class LuminaStreamDataSource(
             lowerUrl.contains("hls_playlist") ||
             host.contains("manifest.googlevideo.com") ||
             lowerUrl.contains("/seg.ts") ||
+            lowerUrl.contains("/sq/") ||
             (lowerUrl.contains("/videoplayback") && lowerUrl.contains("/begin/"))
 
         isYouTubeProgressive = host.contains("googlevideo.com") && !isPlaylistOrSegment

@@ -463,7 +463,7 @@ object LuminaLocalServer {
             CachedResolvedUrl(
                 url = url,
                 userAgent = yt.userAgent,
-                mimeType = "video/mp4",
+                mimeType = yt.mimeType ?: if (url.contains(".m3u8", ignoreCase = true)) "application/vnd.apple.mpegurl" else "video/mp4",
                 expiresAtMs = System.currentTimeMillis() + 18 * 60 * 1000L
             ).also { resolvedStreamCache[cacheKey] = it }
         }.getOrElse {
