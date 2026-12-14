@@ -1,10 +1,10 @@
 {
-  "version": "2026.12.14.1",
+  "version": "2026.12.14.2",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
-    "project-hail-mary",
-    "interstellar"
+    "interstellar",
+    "project-hail-mary"
   ],
   "items": [
     {
