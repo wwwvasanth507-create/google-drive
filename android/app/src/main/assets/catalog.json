@@ -1,10 +1,11 @@
 {
-  "version": "2026.12.14.2",
+  "version": "2026.12.20.1",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
     "interstellar",
-    "project-hail-mary"
+    "project-hail-mary",
+    "ramayana-rise-of-a-legend"
   ],
   "items": [
     {
@@ -2673,6 +2674,39 @@
           "timeSeconds": 60,
           "description": "Core showcase",
           "tint": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "slug": "ramayana-rise-of-a-legend",
+      "title": "Ramayana: Rise of A Legend",
+      "subtitle": "Ramayana: Rise of a Legend (released in India as Ramayana / Ramayana – Part I) is a 2026 Indian mythological action-adventure epic directed by Nitesh Tiwari, starring Ranbir Kapoor as Rama, Sai Pallavi as Sita, and Yash as Ravana. The first part of a planned two-part adaptation, it hit theaters globally on November 5, 2026 and has since moved into its streaming window as an extended cut.",
+      "description": "Ramayana: Rise of A Legend in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "3.61 GB",
+      "poster": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/RAMAYANA%202026%20POSTER.jpg",
+      "banner": "https://pub-3110d1094dad4145971bae1312619e07.r2.dev/RAMAYANA%202026%20POSTER.jpg",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
         }
       ]
     }
