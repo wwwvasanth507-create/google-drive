@@ -1,12 +1,9 @@
 {
-  "version": "2026.12.22.5",
+  "version": "2026.12.22.6",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
-    "interstellar",
-    "project-hail-mary",
-    "ramayana-rise-of-a-legend",
-    "killer"
+    "varisu-tamil"
   ],
   "siteConfig": {
     "siteUrl": "https://vk.720725115113.workers.dev",
