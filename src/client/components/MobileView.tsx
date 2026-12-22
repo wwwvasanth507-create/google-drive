@@ -11,12 +11,13 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import type { CatalogShow, MediaItem } from '../../shared/catalog';
+import type { CatalogShow, MediaItem, SiteConfig } from '../../shared/catalog';
 import type { ThemeMode, UpNextRecommendation, WatchProgressEntry } from '../data/preferences';
 import { CinemaPlayer } from './CinemaPlayer';
 
 interface MobileViewProps {
   shows: CatalogShow[];
+  categories: string[];
   heroTitle: string;
   featuredShows: CatalogShow[];
   filteredShows: CatalogShow[];
@@ -30,6 +31,8 @@ interface MobileViewProps {
   activeCategory: string;
   searchQuery: string;
   theme: ThemeMode;
+  siteConfig: SiteConfig;
+  streamBaseUrl: string;
   watchProgress: Record<string, WatchProgressEntry>;
   playRequestNonce: number;
   requestedStartAt: number;
@@ -54,7 +57,8 @@ function formatClock(seconds: number): string {
 }
 
 export function MobileView({
-  shows,
+  shows: _shows,
+  categories,
   heroTitle,
   featuredShows,
   filteredShows,
@@ -68,6 +72,8 @@ export function MobileView({
   activeCategory,
   searchQuery,
   theme,
+  siteConfig,
+  streamBaseUrl,
   watchProgress,
   playRequestNonce,
   requestedStartAt,
@@ -84,7 +90,13 @@ export function MobileView({
   const [activeTab, setActiveTab] = useState<'home' | 'episodes' | 'library'>('home');
   const [selectedSeason, setSelectedSeason] = useState<number>(activeItem.season || 1);
   const resumeTime = watchProgress[activeItem.slug]?.currentTime || 0;
-  const categories = ['All', ...Array.from(new Set(shows.map((s) => s.category)))];
+  const brandName = siteConfig.brandName || 'LUMINA';
+  const logoUrl = siteConfig.logoUrl || '/logo.jpg';
+  const searchPlaceholder = siteConfig.searchPlaceholder || 'Search or tap a poster below...';
+  const exploreHeading = siteConfig.exploreHeading || 'Explore';
+  const showAnnouncement = Boolean(
+    siteConfig.announcementEnabled && siteConfig.announcementText?.trim()
+  );
 
   useEffect(() => {
     if (activeItem.season) {
@@ -101,8 +113,8 @@ export function MobileView({
     <div className="mob-shell">
       <header className="mob-header">
         <div className="mob-brand">
-          <img src="/logo.jpg" alt="LUMINA" className="lm-brand-logo mob-logo-sm" />
-          <strong>LUMINA</strong>
+          <img src={logoUrl} alt={brandName} className="lm-brand-logo mob-logo-sm" />
+          <strong>{brandName}</strong>
         </div>
 
         <div className="mob-header-actions">
@@ -140,14 +152,21 @@ export function MobileView({
             autoFocus
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search or tap a poster below..."
+            placeholder={searchPlaceholder}
           />
+        </div>
+      )}
+
+      {showAnnouncement && (
+        <div className={`lm-announce lm-announce-${siteConfig.announcementColor || 'blue'}`}>
+          {siteConfig.announcementText}
         </div>
       )}
 
       <section id="mob-player" className="mob-player-wrap">
         <CinemaPlayer
           item={activeItem}
+          streamBaseUrl={streamBaseUrl}
           prevEpisode={prevEpisode}
           nextEpisode={nextEpisode}
           autoPlayNext={autoPlayNext}
@@ -296,6 +315,10 @@ export function MobileView({
 
       {/* JioHotstar Pure Poster Grid (Zero Text Clutter!) */}
       <section id="mob-library" className="mob-section">
+        <div className="mob-section-head">
+          <h2>{exploreHeading}</h2>
+          <span>{filteredShows.length}</span>
+        </div>
         <div className="lm-poster-grid-mobile">
           {filteredShows.map((show) => {
             const isActive = show.episodes.some((e) => e.slug === activeItem.slug);
@@ -320,6 +343,10 @@ export function MobileView({
           })}
         </div>
       </section>
+
+      {siteConfig.footerText?.trim() && (
+        <footer className="lm-footer lm-footer-mob">{siteConfig.footerText}</footer>
+      )}
 
       <nav className="mob-bottom-nav" aria-label="Mobile navigation">
         <button

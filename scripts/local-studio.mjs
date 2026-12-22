@@ -19,7 +19,6 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const CATALOG_PATH = path.join(ROOT_DIR, 'public', 'data', 'catalog.json');
 const VAULT_PATH = path.join(ROOT_DIR, 'src', 'worker', 'vault.json');
 const POSTERS_DIR = path.join(ROOT_DIR, 'public', 'posters');
-const ANDROID_ASSETS_DIR = path.join(ROOT_DIR, 'android', 'app', 'src', 'main', 'assets');
 
 const PORT = 4177;
 const BROWSER_UA =
@@ -201,8 +200,8 @@ async function probeDriveMeta(sourceId) {
           sizeLabel: formatSize(total),
           quality: hasHevc ? '1080p HEVC' : 'HD MKV',
           formatNote: hasHevc
-            ? 'MKV HEVC • Best in Chrome / Edge / Android App'
-            : 'MKV • Best in Chrome / Edge / Android App',
+            ? 'MKV HEVC • Best in Chrome / Edge'
+            : 'MKV • Best in Chrome / Edge',
         }
       : {
           mimeType: ct.startsWith('video/') ? ct : 'video/mp4',
@@ -430,10 +429,6 @@ async function applyToRepo(payload) {
 
   fs.writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2) + '\n', 'utf8');
   fs.writeFileSync(VAULT_PATH, JSON.stringify(vault, null, 2) + '\n', 'utf8');
-  if (fs.existsSync(ANDROID_ASSETS_DIR)) {
-    fs.copyFileSync(CATALOG_PATH, path.join(ANDROID_ASSETS_DIR, 'catalog.json'));
-    fs.copyFileSync(VAULT_PATH, path.join(ANDROID_ASSETS_DIR, 'vault.json'));
-  }
   return { totalItems: catalog.items.length, version: catalog.version };
 }
 
@@ -531,7 +526,7 @@ const STUDIO_HTML = `<!doctype html>
 
   <div class="card">
     <h3 style="margin-top:0">Live Top Banner Manager ("This Week Special" / "Top") — Zero App Rebuild</h3>
-    <p class="sub" style="margin-bottom:10px">Choose a custom title and tick ONLY the shows/videos you want in the top carousel. Push <code>public/data/catalog.json</code> to update installed Android apps live.</p>
+    <p class="sub" style="margin-bottom:10px">Choose a custom title and tick ONLY the shows/videos you want in the top carousel. Push <code>public/data/catalog.json</code> to update the live website.</p>
     <div class="row">
       <div>
         <label>Top Banner Title (e.g. This Week Special, Top, Trending)</label>
@@ -613,7 +608,7 @@ const STUDIO_HTML = `<!doctype html>
 
     <div class="card">
       <h3>Step 3: Push Live (No App Rebuild Needed!)</h3>
-      <pre id="gitBox">git add public/data/catalog.json src/worker/vault.json android/app/src/main/assets
+      <pre id="gitBox">git add public/data/catalog.json src/worker/vault.json
 git commit -m "Update cinema catalog"
 git push origin main</pre>
     </div>
@@ -934,9 +929,6 @@ const server = http.createServer(async (req, res) => {
         : [];
       catalog.version = bumpCatalogVersion(catalog.version);
       fs.writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2) + '\n', 'utf8');
-      if (fs.existsSync(ANDROID_ASSETS_DIR)) {
-        fs.copyFileSync(CATALOG_PATH, path.join(ANDROID_ASSETS_DIR, 'catalog.json'));
-      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -1004,9 +996,6 @@ const server = http.createServer(async (req, res) => {
       catalog.version = bumpCatalogVersion(catalog.version);
       const outJson = JSON.stringify(catalog, null, 2) + '\n';
       fs.writeFileSync(CATALOG_PATH, outJson, 'utf8');
-      if (fs.existsSync(ANDROID_ASSETS_DIR)) {
-        fs.writeFileSync(path.join(ANDROID_ASSETS_DIR, 'catalog.json'), outJson, 'utf8');
-      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ updatedCount, poster, version: catalog.version }));
       return;
@@ -1036,10 +1025,6 @@ const server = http.createServer(async (req, res) => {
       const outVault = JSON.stringify(vault, null, 2) + '\n';
       fs.writeFileSync(CATALOG_PATH, outCatalog, 'utf8');
       fs.writeFileSync(VAULT_PATH, outVault, 'utf8');
-      if (fs.existsSync(ANDROID_ASSETS_DIR)) {
-        fs.writeFileSync(path.join(ANDROID_ASSETS_DIR, 'catalog.json'), outCatalog, 'utf8');
-        fs.writeFileSync(path.join(ANDROID_ASSETS_DIR, 'vault.json'), outVault, 'utf8');
-      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({

@@ -639,5 +639,25 @@ export async function handleApiRequest(request: Request, env?: MediaEnv): Promis
     return handleMediaStream(request, mediaMatch[1], env);
   }
 
+  if (path === '/api/health') {
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        service: 'lumina-stream',
+        edgeTime: new Date().toISOString(),
+        hasR2Binding: Boolean(env?.MEDIA_BUCKET),
+        bundledVaultEntries: Object.keys(MEDIA_VAULT).length,
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...BASE_CORS_HEADERS,
+        },
+      }
+    );
+  }
+
   return jsonError('Not found', 404);
 }

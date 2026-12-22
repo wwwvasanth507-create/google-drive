@@ -28,6 +28,7 @@ import { applyAudioPreset, type AudioPreset } from '../utils/audioEnhancer';
 
 interface CinemaPlayerProps {
   item: MediaItem;
+  streamBaseUrl?: string;
   prevEpisode?: MediaItem | null;
   nextEpisode?: MediaItem | null;
   autoPlayNext?: boolean;
@@ -68,6 +69,7 @@ function formatTime(seconds: number): string {
 
 export function CinemaPlayer({
   item,
+  streamBaseUrl = '',
   prevEpisode = null,
   nextEpisode = null,
   autoPlayNext = true,
@@ -111,7 +113,9 @@ export function CinemaPlayer({
   const [hoverPreview, setHoverPreview] = useState<{ pct: number; sec: number } | null>(null);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
-  const mediaSrc = item.directUrl || `/api/v/${encodeURIComponent(item.slug)}`;
+  const normalizedStreamBase = streamBaseUrl.trim().replace(/\/+$/, '');
+  const mediaSrc =
+    item.directUrl || `${normalizedStreamBase}/api/v/${encodeURIComponent(item.slug)}`;
   const fullStreamUrl =
     typeof window !== 'undefined' ? new URL(mediaSrc, window.location.origin).toString() : mediaSrc;
 
@@ -511,7 +515,7 @@ export function CinemaPlayer({
 
             setStreamError(
               mediaErr === 4 || mediaErr === 3
-                ? 'This HD codec cannot be decoded in the current browser tab. Tap Retry, open in LUMINA Android App, or open the stream in VLC.'
+                ? 'This HD codec cannot be decoded in the current browser tab. Tap Retry, switch to Chrome / Edge, or open the stream in VLC.'
                 : 'Connection interrupted. Check your signal and tap retry to resume from where you left off.'
             );
           }}

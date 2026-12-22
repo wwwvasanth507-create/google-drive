@@ -3,173 +3,318 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>LUMINA Cloud Studio — Platform Control Center</title>
+<title>LUMINA Cloud Studio — Cloudflare Web Control Center</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #08090c;
-    --surface: #111318;
-    --surface2: #181b22;
-    --line: #242934;
-    --line-strong: #343b4a;
-    --ink: #f4f5f7;
-    --muted: #8e95a5;
-    --gold: #e5b869;
+    --bg: #07090d;
+    --surface: #10131a;
+    --surface2: #171b24;
+    --surface3: #1e2330;
+    --line: #242a37;
+    --line-strong: #353e52;
+    --ink: #f4f6fa;
+    --muted: #8f97a8;
+    --gold: #eab967;
     --gold-deep: #b8862d;
     --teal: #5eead4;
     --teal-deep: #0f766e;
-    --red: #f43f5e;
+    --blue: #60a5fa;
+    --red: #fb7185;
     --red-deep: #be123c;
+    --amber: #fbbf24;
+    --radius: 16px;
   }
   * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
   body {
-    margin: 0;
-    background: var(--bg);
+    background: radial-gradient(circle at 10% 0%, rgba(234,185,103,0.06), transparent 36%),
+                radial-gradient(circle at 90% 10%, rgba(94,234,212,0.05), transparent 32%),
+                var(--bg);
     color: var(--ink);
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
   }
-  h1, h2, h3 { font-family: 'Outfit', system-ui, sans-serif; margin: 0; letter-spacing: -0.02em; }
-  code, pre { font-family: 'JetBrains Mono', monospace; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 18px 16px 64px; }
+  h1, h2, h3, h4 { font-family: 'Outfit', system-ui, sans-serif; margin: 0; letter-spacing: -0.02em; }
+  code, pre, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 16px 14px 72px; }
   .hidden { display: none !important; }
 
+  /* Topbar */
   .topbar {
     display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
     padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
   .brand { display: flex; align-items: center; gap: 12px; }
   .logo-mark {
-    width: 40px; height: 40px; border-radius: 12px;
-    background: linear-gradient(135deg, #c28e36, #8c5e14);
-    display: grid; place-items: center; font-family: 'Outfit', sans-serif; font-weight: 800; font-size: 18px; color: #fff;
+    width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
+    background: linear-gradient(135deg, #d89f3b, #8b5c10);
+    display: grid; place-items: center; font-family: 'Outfit', sans-serif; font-weight: 800; font-size: 20px; color: #fff;
+    box-shadow: 0 6px 20px rgba(216,159,59,0.28);
   }
-  .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .sub { color: var(--muted); font-size: 12.5px; margin: 2px 0 0; line-height: 1.4; }
+  .top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .live-pill {
-    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
-    border-radius: 999px; background: rgba(94, 234, 212, 0.1); border: 1px solid rgba(94, 234, 212, 0.3);
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px;
+    border-radius: 999px; background: rgba(94, 234, 212, 0.08); border: 1px solid rgba(94, 234, 212, 0.3);
     color: var(--teal); font-size: 11px; font-weight: 700;
   }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+  .dot.warn { background: var(--amber); }
 
+  /* Stats */
   .stats-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 16px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; margin-bottom: 14px;
   }
   .stat-card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 11px 13px;
   }
-  .stat-val { font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 800; color: var(--ink); }
-  .stat-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 2px; }
+  .stat-val { font-family: 'Outfit', sans-serif; font-size: 20px; font-weight: 800; color: var(--ink); line-height: 1.15; }
+  .stat-val.gold { color: var(--gold); }
+  .stat-val.teal { color: var(--teal); }
+  .stat-val.amber { color: var(--amber); }
+  .stat-val.red { color: var(--red); }
+  .stat-lbl { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 3px; }
 
+  /* Nav Tabs */
   .nav-tabs {
-    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 6px;
+    display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 5px;
+    position: sticky; top: 8px; z-index: 20; backdrop-filter: blur(12px);
   }
   .nav-tab {
-    flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 10px; border: 0;
-    background: transparent; color: var(--muted); font-weight: 700; font-size: 13px; cursor: pointer;
-    transition: all 0.15s ease;
+    flex: 1; min-width: 110px; padding: 9px 12px; border-radius: 10px; border: 0;
+    background: transparent; color: var(--muted); font-weight: 700; font-size: 12.5px; cursor: pointer;
+    transition: all 0.14s ease; white-space: nowrap;
   }
-  .nav-tab.active {
-    background: linear-gradient(135deg, #c28e36, #96681b);
-    color: #fff;
-  }
+  .nav-tab:hover { color: var(--ink); background: var(--surface2); }
+  .nav-tab.active { background: linear-gradient(135deg, #c28e36, #96681b); color: #fff; }
 
+  /* Cards & Forms */
   .card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin-bottom: 16px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin-bottom: 14px;
   }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; font-weight: 600; }
+  .card-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px;
+  }
+  label { display: block; font-size: 11.5px; color: var(--muted); margin: 11px 0 5px; font-weight: 600; }
   input, select, textarea {
     width: 100%; background: var(--surface2); color: var(--ink); border: 1px solid var(--line);
-    border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none;
+    border-radius: 10px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; outline: none;
+    transition: border-color 0.15s;
   }
+  textarea { resize: vertical; line-height: 1.45; }
   input:focus, select:focus, textarea:focus { border-color: var(--gold); }
-  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-  .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 11px; }
+  .row-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .row-tight { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 13px; align-items: center; }
+  .hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 
   button {
-    border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 13px;
-    cursor: pointer; font-family: inherit; transition: opacity 0.15s;
+    border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 700; font-size: 12.5px;
+    cursor: pointer; font-family: inherit; transition: opacity 0.14s, transform 0.1s;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn-gold { background: linear-gradient(135deg, #c28e36, #96681b); color: #fff; }
+  button:hover:not(:disabled) { opacity: 0.92; }
+  button:active:not(:disabled) { transform: scale(0.98); }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 8px; }
+  .btn-gold { background: linear-gradient(135deg, #c8943a, #96681b); color: #fff; }
   .btn-teal { background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff; }
+  .btn-blue { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; }
   .btn-sec { background: var(--surface2); color: var(--ink); border: 1px solid var(--line-strong); }
   .btn-red { background: linear-gradient(135deg, #e11d48, #9f1239); color: #fff; }
+  .btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .btn-ghost:hover:not(:disabled) { color: var(--ink); border-color: var(--line-strong); }
 
   .toast {
-    padding: 11px 14px; border-radius: 12px; font-size: 13px; margin-top: 12px;
-    background: var(--surface2); border: 1px solid var(--line-strong); color: var(--ink);
+    padding: 10px 13px; border-radius: 11px; font-size: 12.5px; margin-top: 11px;
+    background: var(--surface2); border: 1px solid var(--line-strong); color: var(--ink); line-height: 1.4;
   }
-  .toast.ok { border-color: rgba(94, 234, 212, 0.45); color: var(--teal); }
-  .toast.err { border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+  .toast.ok { border-color: rgba(94, 234, 212, 0.45); color: var(--teal); background: rgba(20,184,166,0.08); }
+  .toast.err { border-color: rgba(251, 113, 133, 0.55); color: #fda4af; background: rgba(225,29,72,0.1); }
+  .toast.warn { border-color: rgba(251, 191, 36, 0.5); color: var(--amber); background: rgba(245,158,11,0.08); }
 
+  /* Preview & Code */
   .preview-box {
-    display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start;
-    padding: 14px; background: var(--surface2); border: 1px solid var(--line); border-radius: 14px; margin-top: 14px;
+    display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start;
+    padding: 13px; background: var(--surface2); border: 1px solid var(--line); border-radius: 13px; margin-top: 12px;
   }
   .thumb {
-    width: 180px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px;
+    width: 190px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px;
     border: 1px solid var(--line-strong); background: #000;
   }
+  .art-preview {
+    width: 100%; max-height: 170px; aspect-ratio: 16 / 10; object-fit: cover;
+    border-radius: 11px; border: 1px solid var(--line-strong); background: #06070a; margin-top: 8px;
+  }
+  .art-preview-sm {
+    width: 66px; height: 42px; object-fit: cover; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: #06070a; flex-shrink: 0;
+  }
   pre {
-    background: #06070a; border: 1px solid var(--line); border-radius: 10px; padding: 12px;
-    overflow: auto; max-height: 220px; font-size: 12px; color: #cbd5e1; margin: 10px 0 0;
+    background: #05070b; border: 1px solid var(--line); border-radius: 11px; padding: 12px;
+    overflow: auto; max-height: 260px; font-size: 11.5px; color: #cbd5e1; margin: 10px 0 0;
+    line-height: 1.45;
+  }
+  textarea.code-area {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px;
+    background: #05070b; color: #e2e8f0; min-height: 360px; line-height: 1.5;
   }
 
+  /* Badges */
+  .badge {
+    display: inline-flex; align-items: center; padding: 2px 6.5px; border-radius: 6px;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
+    background: var(--surface3); border: 1px solid var(--line-strong); color: var(--gold); margin-right: 4px;
+  }
+  .badge.yt { color: #fda4af; border-color: rgba(251,113,133,0.4); }
+  .badge.drive { color: #93c5fd; border-color: rgba(96,165,250,0.4); }
+  .badge.r2 { color: var(--teal); border-color: rgba(94,234,212,0.4); }
+  .badge.direct { color: #c4b5fd; border-color: rgba(167,139,250,0.4); }
+  .badge.hero { color: #fde68a; background: rgba(217,119,6,0.2); border-color: rgba(245,158,11,0.5); }
+  .badge.hidden-b { color: #fda4af; background: rgba(190,18,60,0.2); border-color: rgba(251,113,133,0.45); }
+  .badge.feat { color: #a7f3d0; background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.4); }
+  .badge.err-b { color: #fecdd3; background: rgba(225,29,72,0.28); border-color: rgba(244,63,94,0.6); }
+
+  /* Catalog List */
   .catalog-list {
-    border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden;
+    border: 1px solid var(--line); border-radius: 14px; background: #090b10; overflow: hidden;
   }
   .cat-row {
-    display: flex; align-items: center; gap: 12px; padding: 10px 12px;
-    border-bottom: 1px solid var(--line); flex-wrap: wrap;
+    display: flex; align-items: center; gap: 11px; padding: 10px 12px;
+    border-bottom: 1px solid var(--line); flex-wrap: wrap; transition: background 0.12s;
   }
+  .cat-row:hover { background: rgba(255,255,255,0.02); }
   .cat-row:last-child { border-bottom: 0; }
+  .cat-row.is-hidden { opacity: 0.62; }
   .cat-thumb {
-    width: 76px; height: 44px; object-fit: cover; border-radius: 8px; background: #000; flex-shrink: 0;
+    width: 78px; height: 48px; object-fit: cover; border-radius: 8px; background: #000; flex-shrink: 0;
     border: 1px solid var(--line);
   }
-  .cat-info { flex: 1; min-width: 180px; }
-  .cat-title { font-weight: 700; font-size: 14px; color: var(--ink); }
-  .cat-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
-  .badge {
-    display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 700;
-    background: var(--surface2); border: 1px solid var(--line-strong); color: var(--gold); margin-right: 5px;
-  }
+  .cat-info { flex: 1; min-width: 210px; }
+  .cat-title { font-weight: 700; font-size: 13.5px; color: var(--ink); display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  .cat-meta { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+  .cat-actions { display: flex; gap: 5px; flex-wrap: wrap; }
 
-  .hero-item {
-    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  /* Hero & Series */
+  .hero-item, .series-row, .chapter-row, .cat-mgr-row {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; flex-wrap: wrap;
     background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px;
   }
+  .hero-strip {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 10px; margin-top: 10px;
+  }
+  .hero-preview-card {
+    position: relative; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--line-strong); background: #000;
+  }
+  .hero-preview-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hero-preview-badge {
+    position: absolute; top: 7px; left: 7px; padding: 3px 7px; border-radius: 6px;
+    background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; font-size: 9.5px; font-weight: 800;
+  }
+  .hero-preview-title {
+    position: absolute; inset: auto 0 0 0; padding: 16px 8px 7px; font-size: 11px; font-weight: 700;
+    background: linear-gradient(180deg, transparent, rgba(0,0,0,0.88)); color: #fff;
+  }
 
+  /* Chapters */
+  .chapter-row { align-items: flex-end; gap: 8px; }
+  .chapter-row .ch-col-label { flex: 2; min-width: 150px; }
+  .chapter-row .ch-col-time { width: 105px; }
+  .chapter-row .ch-col-desc { flex: 2.2; min-width: 160px; }
+  .chapter-row .ch-col-tint { width: 64px; }
+  .chapter-row input[type="color"] { padding: 3px; height: 36px; cursor: pointer; }
+  .chapter-row label { margin: 0 0 4px; font-size: 10.5px; }
+
+  /* Live Preview Box (Site Settings) */
+  .site-preview-box {
+    border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; background: #fff; color: #0f172a;
+    margin-top: 12px;
+  }
+  .site-preview-box.dark { background: #0b0f19; color: #f8fafc; }
+  .site-preview-head {
+    display: flex; align-items: center; justify-content: space-between; padding: 11px 14px;
+    border-bottom: 1px solid rgba(128,128,128,0.2);
+  }
+  .site-preview-announce { padding: 8px 12px; font-size: 12px; font-weight: 600; text-align: center; }
+  .ann-blue { background: rgba(26,115,232,0.14); color: #2563eb; }
+  .ann-amber { background: rgba(217,119,6,0.16); color: #d97706; }
+  .ann-rose { background: rgba(234,67,53,0.16); color: #e11d48; }
+  .ann-green { background: rgba(22,163,74,0.16); color: #16a34a; }
+
+  /* Modals */
   .modal-backdrop {
-    position: fixed; inset: 0; background: rgba(4, 5, 8, 0.84); backdrop-filter: blur(6px);
-    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    position: fixed; inset: 0; background: rgba(4, 6, 10, 0.86); backdrop-filter: blur(6px);
+    display: flex; align-items: center; justify-content: center; padding: 14px; z-index: 60;
   }
   .modal {
-    width: 100%; max-width: 760px; max-height: 92vh; overflow-y: auto;
-    background: var(--surface); border: 1px solid var(--line-strong); border-radius: 20px; padding: 20px;
+    width: 100%; max-width: 860px; max-height: 92vh; display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: 20px; overflow: hidden;
   }
+  .modal-sm { max-width: 640px; }
+  .modal-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 14px 18px; background: var(--surface2); border-bottom: 1px solid var(--line);
+  }
+  .modal-tabs {
+    display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 18px;
+    background: #0c0f15; border-bottom: 1px solid var(--line);
+  }
+  .modal-tab {
+    padding: 6px 12px; border-radius: 8px; background: transparent; color: var(--muted);
+    font-size: 12px; font-weight: 700; border: 1px solid transparent;
+  }
+  .modal-tab.active { background: var(--surface2); color: var(--gold); border-color: var(--line-strong); }
+  .modal-body { padding: 16px 18px; overflow-y: auto; flex: 1; }
+  .modal-foot {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 12px 18px; background: var(--surface2); border-top: 1px solid var(--line);
+  }
+
+  /* Auth */
   .auth-wrap {
-    max-width: 460px; margin: 60px auto; background: var(--surface); border: 1px solid var(--line);
-    border-radius: 20px; padding: 26px;
+    max-width: 460px; margin: 70px auto; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 20px; padding: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.45);
   }
-  .check-inline { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--ink); cursor: pointer; }
-  .check-inline input { width: auto; }
+  .check-inline {
+    display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; font-size: 12.5px; color: var(--ink);
+    cursor: pointer; user-select: none;
+  }
+  .check-inline input { width: auto; accent-color: var(--gold); }
+
+  /* Table */
+  .data-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+  .data-table th, .data-table td {
+    text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top;
+  }
+  .data-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .data-table a { color: var(--gold); text-decoration: none; }
+  .data-table a:hover { text-decoration: underline; }
+  .diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; margin: 12px 0; }
+  .diag-box { background: var(--surface2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .diag-box strong { display: block; font-size: 17px; font-family: 'Outfit', sans-serif; }
+  .diag-box span { font-size: 11px; color: var(--muted); }
+  .probe-inline { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+  .probe-inline > div { flex: 1; min-width: 220px; }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <!-- Auth / Setup View -->
+  <!-- Auth View -->
   <div id="authView" class="auth-wrap hidden">
     <div class="brand" style="margin-bottom:14px;">
       <div class="logo-mark">L</div>
       <div>
         <h2>LUMINA Cloud Studio</h2>
-        <p class="sub">Global CMS for Website & Android App</p>
+        <p class="sub">Cloudflare Workers Web Control Center</p>
       </div>
     </div>
     <div id="setupNotice" class="toast hidden"></div>
@@ -183,44 +328,54 @@
     </div>
   </div>
 
-  <!-- Main Studio App -->
+  <!-- Main App View -->
   <div id="appView" class="hidden">
     <div class="topbar">
       <div class="brand">
         <div class="logo-mark">L</div>
         <div>
           <h1 style="font-size:20px;">LUMINA Cloud Studio</h1>
-          <p class="sub">Changes go live automatically on both LUMINA Website & Android App (~30s)</p>
+          <p class="sub">Full Cloudflare control center for LUMINA Website — edits go live automatically (~30s)</p>
         </div>
       </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <span class="live-pill"><span class="dot"></span><span id="repoBadge">Synced</span></span>
-        <button class="btn-sec" onclick="refreshState()">Refresh</button>
-        <button class="btn-sec" onclick="doLogout()">Lock</button>
+      <div class="top-actions">
+        <span class="live-pill"><span class="dot" id="syncDot"></span><span id="repoBadge">Synced</span></span>
+        <a id="openSiteLink" class="hidden" target="_blank" rel="noopener"><button class="btn-sec btn-sm" type="button">Open Website</button></a>
+        <button class="btn-sec btn-sm" onclick="refreshState()">Refresh</button>
+        <button class="btn-sec btn-sm" onclick="doLogout()">Lock</button>
       </div>
     </div>
 
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-val" id="stTotal">-</div><div class="stat-lbl">Total Items</div></div>
+      <div class="stat-card"><div class="stat-val teal" id="stShows">-</div><div class="stat-lbl">Shows / Cards</div></div>
       <div class="stat-card"><div class="stat-val" id="stMovies">-</div><div class="stat-lbl">Movies</div></div>
       <div class="stat-card"><div class="stat-val" id="stMusic">-</div><div class="stat-lbl">Music Cinema</div></div>
       <div class="stat-card"><div class="stat-val" id="stAnime">-</div><div class="stat-lbl">Anime / Series</div></div>
-      <div class="stat-card"><div class="stat-val" id="stKidsComedy">-</div><div class="stat-lbl">Kids & Comedy</div></div>
-      <div class="stat-card"><div class="stat-val" id="stVersion">-</div><div class="stat-lbl">Catalog Version</div></div>
+      <div class="stat-card"><div class="stat-val amber" id="stHidden">-</div><div class="stat-lbl">Hidden Drafts</div></div>
+      <div class="stat-card"><div class="stat-val gold" id="stVersion" style="font-size:16px;">-</div><div class="stat-lbl">Catalog Version</div></div>
     </div>
 
-    <div class="nav-tabs">
+    <div class="nav-tabs" role="tablist">
       <button class="nav-tab active" data-tab="add" onclick="switchTab('add')">+ Add Media</button>
       <button class="nav-tab" data-tab="manage" onclick="switchTab('manage')">Manage Catalog</button>
+      <button class="nav-tab" data-tab="series" onclick="switchTab('series')">Series &amp; Categories</button>
       <button class="nav-tab" data-tab="hero" onclick="switchTab('hero')">Top Banner</button>
-      <button class="nav-tab" data-tab="health" onclick="switchTab('health')">Platform & Backup</button>
+      <button class="nav-tab" data-tab="site" onclick="switchTab('site')">Site Settings</button>
+      <button class="nav-tab" data-tab="raw" onclick="switchTab('raw')">Raw JSON &amp; History</button>
+      <button class="nav-tab" data-tab="health" onclick="switchTab('health')">Health &amp; Backup</button>
     </div>
 
     <!-- TAB 1: ADD MEDIA -->
     <section id="tab-add">
       <div class="card">
-        <h3 style="margin-bottom:4px;">Add Songs, Movies, Anime Episodes, Kids or Comedy</h3>
-        <p class="sub">Supports YouTube, Google Drive, Cloudflare R2 URLs, or R2 bucket keys.</p>
+        <div class="card-head">
+          <div>
+            <h3>Add Songs, Movies, Anime Episodes, Kids or Comedy</h3>
+            <p class="sub">Supports YouTube, Google Drive, Cloudflare R2 URLs, or R2 bucket keys with full metadata &amp; chapters.</p>
+          </div>
+          <button class="btn-ghost btn-sm" onclick="resetAddForm()">Reset Form</button>
+        </div>
 
         <div class="row">
           <div>
@@ -232,13 +387,7 @@
           </div>
           <div>
             <label>Category</label>
-            <select id="addCategory">
-              <option>Music Cinema</option>
-              <option>Movies</option>
-              <option>Anime Series</option>
-              <option>Kids</option>
-              <option>Comedy</option>
-            </select>
+            <input id="addCategory" list="catSuggestions" value="Movies" />
           </div>
           <div>
             <label>Poster Storage</label>
@@ -253,7 +402,7 @@
           </div>
         </div>
 
-        <label>Paste YouTube / Google Drive / R2 Link(s) (comma or newline separated for series episodes)</label>
+        <label>Paste YouTube / Google Drive / R2 Link(s) (comma or newline separated for series)</label>
         <textarea id="addLinks" rows="3" placeholder="https://youtu.be/... or https://drive.google.com/file/d/.../view or https://media.example.com/movie.mp4"></textarea>
 
         <div class="row">
@@ -263,22 +412,7 @@
           </div>
           <div>
             <label>Subtitle (Artist / Language / Cast)</label>
-            <input id="addSubtitle" placeholder="e.g. Tamil • 4K Feature" />
-          </div>
-          <div>
-            <label>Custom Poster URL (Optional)</label>
-            <input id="addPosterUrl" placeholder="https://... or Google Drive image link" />
-          </div>
-        </div>
-
-        <div class="row">
-          <div>
-            <label>Or Upload Poster Image Directly (JPG/PNG)</label>
-            <input id="addPosterFile" type="file" accept="image/*" />
-          </div>
-          <div>
-            <label>Tags (comma separated, optional)</label>
-            <input id="addTags" placeholder="Tamil, Action, 2026" />
+            <input id="addSubtitle" placeholder="e.g. 2026 • Tamil • 4K Feature" />
           </div>
           <div>
             <label>Custom Slug (optional)</label>
@@ -286,18 +420,63 @@
           </div>
         </div>
 
-        <div id="addSeriesRow" class="row hidden">
-          <div><label>Season Number</label><input id="addSeason" type="number" value="1" /></div>
-          <div><label>Starting Episode Number</label><input id="addStartEp" type="number" value="1" /></div>
+        <label>Description (optional)</label>
+        <textarea id="addDescription" rows="2" placeholder="Synopsis or short description shown under the player..."></textarea>
+
+        <div class="row-tight">
+          <div><label>Badge</label><input id="addBadge" placeholder="Auto (HD VIDEO / S1•E01)" /></div>
+          <div><label>Hero Badge</label><input id="addHeroBadge" placeholder="Optional (e.g. NEW)" /></div>
+          <div><label>Quality</label><input id="addQuality" placeholder="Auto (1080p MP4)" /></div>
+          <div><label>Duration</label><input id="addDuration" placeholder="Auto (e.g. 2h 18m)" /></div>
+          <div><label>Size Label</label><input id="addSize" placeholder="Auto (e.g. 1.6 GB)" /></div>
         </div>
 
-        <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:6px;">
-          <label class="check-inline"><input id="addToHero" type="checkbox" /> <span>Also feature in Top Hero Carousel</span></label>
+        <div class="row">
+          <div>
+            <label>Custom Poster URL (Optional)</label>
+            <input id="addPosterUrl" placeholder="https://... or Google Drive image link" oninput="updateImgPreview('addPosterPrev', this.value)" />
+            <img id="addPosterPrev" class="art-preview hidden" alt="Poster preview" />
+          </div>
+          <div>
+            <label>Custom Banner URL (Optional — defaults to Poster)</label>
+            <input id="addBannerUrl" placeholder="https://... or /posters/..." oninput="updateImgPreview('addBannerPrev', this.value)" />
+            <img id="addBannerPrev" class="art-preview hidden" alt="Banner preview" />
+          </div>
+          <div>
+            <label>Or Upload Poster Image Directly (JPG/PNG, max 4 MB)</label>
+            <input id="addPosterFile" type="file" accept="image/*" />
+            <label>Format Note (optional)</label>
+            <input id="addFormatNote" placeholder="e.g. MKV HEVC • Best in Chrome / Edge" />
+          </div>
+        </div>
+
+        <label>Tags (comma separated, optional)</label>
+        <input id="addTags" placeholder="Tamil, Action, 2026" />
+
+        <div id="addSeriesRow" class="row hidden">
+          <div><label>Season Number</label><input id="addSeason" type="number" min="1" value="1" /></div>
+          <div><label>Starting Episode Number</label><input id="addStartEp" type="number" min="1" value="1" /></div>
+        </div>
+
+        <div class="hr"></div>
+        <div class="card-head" style="margin-bottom:6px;">
+          <div>
+            <h4 style="font-size:14.5px;">Custom Chapters / Scenes (Optional)</h4>
+            <p class="sub">Leave empty to generate default Opening &amp; Highlight chapters automatically.</p>
+          </div>
+          <button class="btn-sec btn-sm" type="button" onclick="addChapterRow('addChaptersList')">+ Add Chapter</button>
+        </div>
+        <div id="addChaptersList"></div>
+
+        <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px;">
+          <label class="check-inline"><input id="addToHero" type="checkbox" /> <span>Feature in Top Hero Carousel</span></label>
+          <label class="check-inline"><input id="addFeatured" type="checkbox" /> <span>Mark as Featured</span></label>
+          <label class="check-inline"><input id="addHidden" type="checkbox" /> <span>Save as Hidden Draft</span></label>
           <label class="check-inline"><input id="addDirectR2" type="checkbox" /> <span>Play R2 URL directly (bypass Worker proxy)</span></label>
         </div>
 
         <div class="btns">
-          <button class="btn-sec" onclick="extractPreview()">1. Extract Details & Preview</button>
+          <button class="btn-sec" onclick="extractPreview()">1. Extract Details &amp; Preview</button>
           <button class="btn-gold" id="publishBtn" onclick="publishExtracted()" disabled>2. Publish Live Now</button>
         </div>
         <div id="addStatus" class="toast hidden"></div>
@@ -308,9 +487,11 @@
             <div style="flex:1; min-width:220px;">
               <div id="extSummary" style="font-weight:700; font-size:15px;"></div>
               <div id="extMeta" class="sub" style="margin-top:4px;"></div>
+              <p class="hint">Tip: You can review or fine-tune the exact JSON below before publishing.</p>
             </div>
           </div>
-          <pre id="extJsonPreview"></pre>
+          <label>Extracted Payload JSON (editable before publish)</label>
+          <textarea id="extJsonPreview" class="code-area" style="min-height:220px;"></textarea>
         </div>
       </div>
     </section>
@@ -321,49 +502,127 @@
         <div class="row">
           <div>
             <label style="margin-top:0;">Search Catalog</label>
-            <input id="mgrSearch" placeholder="Search title, slug, series, or tag..." oninput="renderCatalog()" />
+            <input id="mgrSearch" placeholder="Title, slug, subtitle, series, tag..." oninput="renderCatalog()" />
           </div>
           <div>
-            <label style="margin-top:0;">Filter Category</label>
-            <select id="mgrCatFilter" onchange="renderCatalog()">
-              <option value="ALL">All Categories</option>
-            </select>
+            <label style="margin-top:0;">Category</label>
+            <select id="mgrCatFilter" onchange="renderCatalog()"><option value="ALL">All Categories</option></select>
           </div>
           <div>
-            <label style="margin-top:0;">Filter Source</label>
+            <label style="margin-top:0;">Source</label>
             <select id="mgrSrcFilter" onchange="renderCatalog()">
               <option value="ALL">All Sources</option>
               <option value="youtube">YouTube</option>
               <option value="drive">Google Drive</option>
-              <option value="r2">Cloudflare R2 / Direct</option>
+              <option value="r2">Cloudflare R2</option>
+              <option value="direct">Direct URL</option>
+            </select>
+          </div>
+          <div>
+            <label style="margin-top:0;">Status Filter</label>
+            <select id="mgrStatusFilter" onchange="renderCatalog()">
+              <option value="ALL">All Statuses</option>
+              <option value="visible">Visible Only</option>
+              <option value="hidden">Hidden Drafts</option>
+              <option value="hero">In Top Hero</option>
+              <option value="featured">Featured Flag</option>
+              <option value="missing-vault">Missing Vault</option>
+              <option value="missing-poster">Missing Poster</option>
+              <option value="series">Series Episodes Only</option>
+            </select>
+          </div>
+          <div>
+            <label style="margin-top:0;">Sort By</label>
+            <select id="mgrSort" onchange="renderCatalog()">
+              <option value="default">Catalog Order</option>
+              <option value="title-asc">Title (A → Z)</option>
+              <option value="title-desc">Title (Z → A)</option>
+              <option value="year-desc">Year (Newest)</option>
+              <option value="category">Category</option>
+              <option value="series">Series / Episode</option>
+              <option value="source">Source Type</option>
             </select>
           </div>
         </div>
 
         <div class="btns">
-          <button class="btn-sec" onclick="toggleSelectAllVisible()">Select / Unselect Visible</button>
-          <button class="btn-red" id="bulkDelBtn" onclick="deleteSelectedBulk()" disabled>Delete Selected (0)</button>
+          <button class="btn-sec btn-sm" onclick="toggleSelectAllVisible()">Select / Unselect Visible</button>
+          <button class="btn-ghost btn-sm" onclick="clearSelection()">Clear Selection</button>
+          <button class="btn-blue btn-sm" id="bulkEditBtn" onclick="openBulkEditModal()" disabled>Bulk Edit (0)</button>
+          <button class="btn-red btn-sm" id="bulkDelBtn" onclick="deleteSelectedBulk()" disabled>Delete Selected (0)</button>
           <span id="mgrCountLbl" class="sub" style="margin-left:auto;"></span>
         </div>
         <div id="mgrStatus" class="toast hidden"></div>
 
-        <div id="catalogList" class="catalog-list" style="margin-top:14px;"></div>
+        <div id="catalogList" class="catalog-list" style="margin-top:12px;"></div>
       </div>
     </section>
 
-    <!-- TAB 3: TOP HERO BANNER -->
+    <!-- TAB 3: SERIES & CATEGORIES -->
+    <section id="tab-series" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Series &amp; Anime Manager</h3>
+            <p class="sub">Bulk edit title, category, poster, banner, tags, visibility, or delete a specific season in one click.</p>
+          </div>
+        </div>
+        <div id="seriesStatus" class="toast hidden"></div>
+        <div id="seriesList" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Category Order, Visibility &amp; Rename</h3>
+            <p class="sub">Control which category pills appear on the LUMINA website, their exact order, or rename/merge a category across all items.</p>
+          </div>
+        </div>
+        <div id="catOrderList"></div>
+        <div class="btns">
+          <button class="btn-gold" onclick="saveCategorySettings()">Save Category Order &amp; Visibility</button>
+        </div>
+
+        <div class="hr"></div>
+        <h4 style="font-size:14.5px; margin-bottom:4px;">Rename or Merge Category</h4>
+        <div class="row">
+          <div>
+            <label>From Existing Category</label>
+            <select id="catRenameFrom"></select>
+          </div>
+          <div>
+            <label>To New / Target Category Name</label>
+            <input id="catRenameTo" placeholder="e.g. Tamil Movies" />
+          </div>
+        </div>
+        <div class="btns">
+          <button class="btn-blue" onclick="renameCategoryLive()">Rename / Merge Live</button>
+        </div>
+        <div id="catMgrStatus" class="toast hidden"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TOP HERO BANNER -->
     <section id="tab-hero" class="hidden">
       <div class="card">
-        <h3>Top Hero Carousel Manager</h3>
-        <p class="sub">Changes appear live on Home Carousel in both LUMINA Website & Android App.</p>
+        <div class="card-head">
+          <div>
+            <h3>Top Hero Carousel Manager</h3>
+            <p class="sub">Changes appear live on both Desktop &amp; Mobile web views within ~30s.</p>
+          </div>
+          <label class="check-inline" style="margin:0;">
+            <input id="heroShowToggle" type="checkbox" checked />
+            <span>Show Hero Section on Website</span>
+          </label>
+        </div>
 
-        <div class="row" style="margin-top:10px;">
+        <div class="row">
           <div>
             <label>Banner Heading</label>
             <input id="heroTitleInput" placeholder="Today Special" />
           </div>
           <div>
-            <label>Add Show / Song to Banner</label>
+            <label>Add Show / Movie / Song to Banner</label>
             <div style="display:flex; gap:8px;">
               <select id="heroAddSelect"></select>
               <button class="btn-sec" onclick="addSelectedToHero()" style="white-space:nowrap;">+ Add</button>
@@ -371,8 +630,11 @@
           </div>
         </div>
 
-        <label>Current Top Carousel Order</label>
+        <label>Current Carousel Order &amp; Per-Item Hero Badge</label>
         <div id="heroOrderList"></div>
+
+        <label>Live Carousel Preview</label>
+        <div id="heroPreviewStrip" class="hero-strip"></div>
 
         <div class="btns">
           <button class="btn-gold" onclick="saveHeroBanner()">Save Top Banner Live</button>
@@ -381,13 +643,159 @@
       </div>
     </section>
 
-    <!-- TAB 4: PLATFORM HEALTH & BACKUP -->
+    <!-- TAB 5: SITE SETTINGS -->
+    <section id="tab-site" class="hidden">
+      <div class="card">
+        <h3>Live Website Controls</h3>
+        <p class="sub">Control branding, announcements, theme defaults, maintenance mode, footer, and live sync directly from Cloudflare Studio.</p>
+
+        <div class="row">
+          <div><label>Brand Name</label><input id="scBrandName" placeholder="LUMINA" oninput="renderSitePreview()" /></div>
+          <div><label>Sidebar Tagline</label><input id="scTagline" placeholder="Cinema Studio" oninput="renderSitePreview()" /></div>
+          <div>
+            <label>Custom Logo URL (blank = default /logo.jpg)</label>
+            <input id="scLogoUrl" placeholder="https://... or /logo.jpg" oninput="renderSitePreview()" />
+          </div>
+        </div>
+
+        <div class="hr"></div>
+        <h4 style="font-size:14.5px;">Top Announcement Banner</h4>
+        <div class="row">
+          <div>
+            <label>Announcement Text</label>
+            <input id="scAnnText" placeholder="e.g. New 4K releases added tonight!" oninput="renderSitePreview()" />
+          </div>
+          <div>
+            <label>Banner Color</label>
+            <select id="scAnnColor" onchange="renderSitePreview()">
+              <option value="blue">Blue</option>
+              <option value="amber">Amber</option>
+              <option value="green">Green</option>
+              <option value="rose">Rose</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <label class="check-inline" style="margin-bottom:9px;">
+              <input id="scAnnEnabled" type="checkbox" onchange="renderSitePreview()" />
+              <span>Show Announcement Banner</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="hr"></div>
+        <h4 style="font-size:14.5px;">Layout, Streaming &amp; Defaults</h4>
+        <div class="row">
+          <div>
+            <label>Default Theme (for new visitors)</label>
+            <select id="scDefaultTheme" onchange="renderSitePreview()">
+              <option value="light">Light Mode</option>
+              <option value="dark">Dark Mode</option>
+            </select>
+          </div>
+          <div>
+            <label>Explore Section Heading</label>
+            <input id="scExploreHeading" placeholder="Explore" />
+          </div>
+          <div>
+            <label>Search Bar Placeholder</label>
+            <input id="scSearchPlaceholder" placeholder="Search shows, movies, music..." />
+          </div>
+          <div>
+            <label>Live Auto-Sync Interval (sec, 0 = off)</label>
+            <input id="scLiveSync" type="number" min="0" max="3600" placeholder="60" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Stream Worker Base URL (optional override)</label>
+            <input id="scStreamBase" placeholder="blank = same origin (/api/v/...)" />
+          </div>
+          <div>
+            <label>Footer Text (optional)</label>
+            <input id="scFooterText" placeholder="e.g. © 2026 LUMINA Cinema" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px;">
+          <label class="check-inline"><input id="scAutoPlay" type="checkbox" checked /> <span>Auto-Play Next Episode by default</span></label>
+          <label class="check-inline"><input id="scShowHero" type="checkbox" checked /> <span>Show Top Hero Section</span></label>
+          <label class="check-inline"><input id="scMaintMode" type="checkbox" onchange="renderSitePreview()" /> <span style="color:var(--amber);">Enable Maintenance Mode</span></label>
+        </div>
+
+        <label>Maintenance Mode Message</label>
+        <input id="scMaintMsg" placeholder="We are updating the library. Please check back shortly." oninput="renderSitePreview()" />
+
+        <label>Live Website Header Preview</label>
+        <div id="sitePreviewBox" class="site-preview-box"></div>
+
+        <div class="btns">
+          <button class="btn-gold" onclick="saveSiteSettings()">Save Site Settings Live</button>
+        </div>
+        <div id="siteStatus" class="toast hidden"></div>
+      </div>
+    </section>
+
+    <!-- TAB 6: RAW JSON & HISTORY -->
+    <section id="tab-raw" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Direct JSON Editor (catalog.json &amp; vault.json)</h3>
+            <p class="sub">Power-edit the live repository files directly with syntax validation. Press <code>Ctrl+S</code> to save.</p>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-sec btn-sm" id="rawBtnCatalog" onclick="switchRawTarget('catalog')">catalog.json</button>
+            <button class="btn-ghost btn-sm" id="rawBtnVault" onclick="switchRawTarget('vault')">vault.json</button>
+          </div>
+        </div>
+        <textarea id="rawJsonEditor" class="code-area" spellcheck="false" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='s'){event.preventDefault();saveRawJson();}"></textarea>
+        <div class="row" style="margin-top:8px;">
+          <div>
+            <label style="margin-top:0;">Commit Message</label>
+            <input id="rawCommitMsg" value="Studio: raw JSON update" />
+          </div>
+        </div>
+        <div class="btns">
+          <button class="btn-sec btn-sm" onclick="formatRawJson()">Format / Validate</button>
+          <button class="btn-ghost btn-sm" onclick="reloadRawEditor()">Reload Current</button>
+          <button class="btn-gold" onclick="saveRawJson()">Save JSON Live</button>
+        </div>
+        <div id="rawStatus" class="toast hidden"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Recent GitHub Commits</h3>
+            <p class="sub">Audit trail of every Studio publish, edit, and maintenance action.</p>
+          </div>
+          <button class="btn-sec btn-sm" onclick="loadCommits()">Load Latest 20</button>
+        </div>
+        <div id="commitsStatus" class="toast hidden"></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr><th>Commit</th><th>Message</th><th>Author</th><th>Date</th></tr>
+            </thead>
+            <tbody id="commitsBody">
+              <tr><td colspan="4" style="color:var(--muted);">Click "Load Latest 20" to view history.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 7: HEALTH & BACKUP -->
     <section id="tab-health" class="hidden">
       <div class="card">
-        <h3>Catalog & Vault Integrity</h3>
+        <h3>Platform Diagnostics &amp; Integrity</h3>
         <p class="sub" id="healthSummary">Checking sync status...</p>
+        <div class="diag-grid" id="diagGrid"></div>
+
         <div class="btns">
           <button class="btn-teal" onclick="cleanOrphanVault()">Clean Orphan Vault Entries</button>
+          <button class="btn-blue" onclick="cleanLegacyNotes()">Clean Legacy Format Notes</button>
           <button class="btn-sec" onclick="downloadBackup()">Download Full JSON Backup</button>
         </div>
         <div id="healthStatus" class="toast hidden"></div>
@@ -395,11 +803,24 @@
       </div>
 
       <div class="card">
+        <h3>Live Website Worker Health Check</h3>
+        <p class="sub">Ping your deployed <code>lumina-stream</code> Cloudflare Worker <code>/api/health</code> endpoint.</p>
+        <div class="probe-inline" style="margin-top:8px;">
+          <div>
+            <label style="margin-top:0;">Worker / Website URL</label>
+            <input id="workerHealthUrl" placeholder="https://lumina-stream.your-subdomain.workers.dev" />
+          </div>
+          <button class="btn-sec" onclick="pingWebsiteWorker()">Test Worker Health</button>
+        </div>
+        <div id="workerHealthStatus" class="toast hidden"></div>
+      </div>
+
+      <div class="card">
         <h3>Restore Full Backup JSON</h3>
         <p class="sub">Upload a previously exported LUMINA backup JSON (<code>{ "catalog": ..., "vault": ... }</code>) to restore both files atomically.</p>
         <input id="restoreFile" type="file" accept="application/json" style="margin-top:10px;" />
         <div class="btns">
-          <button class="btn-red" onclick="restoreBackupNow()">Restore & Commit Live</button>
+          <button class="btn-red" onclick="restoreBackupNow()">Restore &amp; Commit Live</button>
         </div>
         <div id="restoreStatus" class="toast hidden"></div>
       </div>
@@ -407,96 +828,160 @@
   </div>
 </div>
 
-<!-- FULL EDIT MODAL -->
+<datalist id="catSuggestions">
+  <option value="Music Cinema"></option>
+  <option value="Movies"></option>
+  <option value="Anime Series"></option>
+  <option value="Kids"></option>
+  <option value="Comedy"></option>
+</datalist>
+
+<!-- FULL ITEM EDIT MODAL -->
 <div id="editModal" class="modal-backdrop hidden">
   <div class="modal">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-      <h3 id="editModalHeading">Edit Media Item</h3>
-      <button class="btn-sec" onclick="closeEditModal()">Close</button>
-    </div>
-
-    <div class="row">
-      <div><label>Title</label><input id="edTitle" /></div>
-      <div><label>Slug (unique ID)</label><input id="edSlug" /></div>
-    </div>
-    <div class="row">
-      <div><label>Subtitle</label><input id="edSubtitle" /></div>
-      <div><label>Category</label><input id="edCategory" list="catSuggestions" /></div>
-      <datalist id="catSuggestions">
-        <option value="Music Cinema"></option>
-        <option value="Movies"></option>
-        <option value="Anime Series"></option>
-        <option value="Kids"></option>
-        <option value="Comedy"></option>
-      </datalist>
-    </div>
-    <label>Description</label>
-    <textarea id="edDescription" rows="2"></textarea>
-
-    <div class="row">
-      <div><label>Badge</label><input id="edBadge" /></div>
-      <div><label>Year</label><input id="edYear" /></div>
-      <div><label>Duration</label><input id="edDuration" /></div>
-      <div><label>Quality</label><input id="edQuality" /></div>
-    </div>
-
-    <div class="row">
-      <div><label>Size Label</label><input id="edSize" /></div>
-      <div><label>Tags (comma separated)</label><input id="edTags" /></div>
-      <div><label>Direct URL (optional)</label><input id="edDirectUrl" /></div>
-    </div>
-
-    <div class="row">
-      <div>
-        <label>Poster URL</label>
-        <input id="edPoster" />
+    <div class="modal-head">
+      <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+        <img id="edHeadThumb" class="art-preview-sm hidden" alt="" />
+        <div style="min-width:0;">
+          <h3 id="editModalHeading" style="font-size:16.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Edit Media Item</h3>
+          <div class="sub" id="editModalSub"></div>
+        </div>
       </div>
-      <div>
-        <label>Banner URL</label>
-        <input id="edBanner" />
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn-ghost btn-sm" onclick="testStreamInModal()">Test Source</button>
+        <button class="btn-sec btn-sm" onclick="duplicateFromModal()">Duplicate</button>
+        <button class="btn-sec btn-sm" onclick="closeEditModal()">Close</button>
       </div>
     </div>
-    <div class="row">
-      <div>
-        <label>Or Upload New Poster Image</label>
+
+    <div class="modal-tabs">
+      <button class="modal-tab active" data-mtab="details" onclick="switchEditTab('details')">Details</button>
+      <button class="modal-tab" data-mtab="artwork" onclick="switchEditTab('artwork')">Artwork</button>
+      <button class="modal-tab" data-mtab="vault" onclick="switchEditTab('vault')">Source / Vault</button>
+      <button class="modal-tab" data-mtab="chapters" onclick="switchEditTab('chapters')">Chapters / Scenes</button>
+      <button class="modal-tab" data-mtab="json" onclick="switchEditTab('json')">Item JSON</button>
+    </div>
+
+    <div class="modal-body">
+      <!-- Details Tab -->
+      <div id="mtab-details">
+        <div class="row">
+          <div><label>Title</label><input id="edTitle" /></div>
+          <div><label>Slug (unique ID)</label><input id="edSlug" /></div>
+        </div>
+        <div class="row">
+          <div><label>Subtitle</label><input id="edSubtitle" /></div>
+          <div><label>Category</label><input id="edCategory" list="catSuggestions" /></div>
+        </div>
+        <label>Description</label>
+        <textarea id="edDescription" rows="3"></textarea>
+        <div class="row-tight">
+          <div><label>Badge</label><input id="edBadge" /></div>
+          <div><label>Hero Badge</label><input id="edHeroBadge" placeholder="Optional" /></div>
+          <div><label>Year</label><input id="edYear" /></div>
+          <div><label>Duration</label><input id="edDuration" /></div>
+          <div><label>Quality</label><input id="edQuality" /></div>
+          <div><label>Size Label</label><input id="edSize" /></div>
+        </div>
+        <div class="row">
+          <div><label>Tags (comma separated)</label><input id="edTags" /></div>
+          <div><label>Format Note</label><input id="edFormatNote" placeholder="e.g. MKV HEVC • Best in Chrome / Edge" /></div>
+          <div><label>Direct URL (bypass proxy)</label><input id="edDirectUrl" placeholder="Optional public R2 URL" /></div>
+        </div>
+        <div class="hr"></div>
+        <div class="row-tight">
+          <div><label>Series ID (optional)</label><input id="edSeriesId" /></div>
+          <div><label>Series Title</label><input id="edSeriesTitle" /></div>
+          <div><label>Season #</label><input id="edSeason" type="number" /></div>
+          <div><label>Episode #</label><input id="edEpisode" type="number" /></div>
+        </div>
+        <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:8px;">
+          <label class="check-inline"><input id="edFeatured" type="checkbox" /> <span>Featured</span></label>
+          <label class="check-inline"><input id="edHidden" type="checkbox" /> <span style="color:var(--amber);">Hidden Draft (hide from website)</span></label>
+          <label class="check-inline"><input id="edApplySeries" type="checkbox" /> <span>Apply Poster &amp; Banner to Series</span></label>
+          <label class="check-inline"><input id="edApplySeriesCat" type="checkbox" /> <span>Apply Category to Series</span></label>
+          <label class="check-inline"><input id="edApplySeriesTags" type="checkbox" /> <span>Apply Tags to Series</span></label>
+        </div>
+      </div>
+
+      <!-- Artwork Tab -->
+      <div id="mtab-artwork" class="hidden">
+        <div class="row-2">
+          <div>
+            <label>Poster URL</label>
+            <input id="edPoster" oninput="updateImgPreview('edPosterPrev', this.value); updateImgPreview('edHeadThumb', this.value);" />
+            <img id="edPosterPrev" class="art-preview" alt="Poster preview" />
+          </div>
+          <div>
+            <label>Banner URL</label>
+            <input id="edBanner" oninput="updateImgPreview('edBannerPrev', this.value)" />
+            <img id="edBannerPrev" class="art-preview" alt="Banner preview" />
+          </div>
+        </div>
+        <div class="btns">
+          <button class="btn-sec btn-sm" type="button" onclick="copyPosterToBanner()">Copy Poster → Banner</button>
+          <button class="btn-sec btn-sm" id="edYtThumbBtn" type="button" onclick="fetchYtThumbInModal()">Auto-Fetch YouTube HD Thumb</button>
+        </div>
+        <label>Or Upload New Poster Image (JPG/PNG, commits to public/posters/)</label>
         <input id="edPosterFile" type="file" accept="image/*" />
       </div>
-      <div style="display:flex; align-items:flex-end; gap:8px;">
-        <button class="btn-sec" id="edYtThumbBtn" onclick="fetchYtThumbInModal()">Auto-Fetch YouTube HD Thumb</button>
+
+      <!-- Vault Tab -->
+      <div id="mtab-vault" class="hidden">
+        <p class="sub">Paste any YouTube / Google Drive / Cloudflare R2 link to automatically detect &amp; fill the vault fields below.</p>
+        <div class="probe-inline" style="margin:8px 0 14px;">
+          <div>
+            <label style="margin-top:0;">Quick Paste New Video Link / R2 Key</label>
+            <input id="edProbeInput" placeholder="https://youtu.be/... or https://drive.google.com/file/d/.../view or https://..." />
+          </div>
+          <button class="btn-teal btn-sm" type="button" onclick="probeLinkInModal()">Probe &amp; Auto-Fill</button>
+        </div>
+        <div class="row">
+          <div><label>YouTube Video ID (11 chars)</label><input id="edVaultYt" /></div>
+          <div><label>Google Drive File ID</label><input id="edVaultDrive" /></div>
+          <div><label>Cloudflare R2 URL</label><input id="edVaultR2Url" /></div>
+        </div>
+        <div class="row">
+          <div><label>R2 Bucket Key</label><input id="edVaultR2Key" /></div>
+          <div><label>MIME Type</label><input id="edVaultMime" placeholder="video/mp4" /></div>
+          <div><label>Extension</label><input id="edVaultExt" placeholder="mp4" /></div>
+        </div>
+        <pre id="edProbeOut" class="hidden"></pre>
       </div>
-    </div>
 
-    <div class="row">
-      <div><label>Series ID (optional)</label><input id="edSeriesId" /></div>
-      <div><label>Series Title</label><input id="edSeriesTitle" /></div>
-      <div><label>Season #</label><input id="edSeason" type="number" /></div>
-      <div><label>Episode #</label><input id="edEpisode" type="number" /></div>
-    </div>
-
-    <label class="check-inline"><input id="edApplySeries" type="checkbox" /> <span>Apply Poster & Banner to all episodes in this Series</span></label>
-
-    <hr style="border:0; border-top:1px solid var(--line); margin:16px 0;" />
-    <h3 style="font-size:16px; margin-bottom:4px;">Vault Source Configuration</h3>
-    <p class="sub">Change the underlying YouTube ID, Google Drive ID, or Cloudflare R2 URL.</p>
-
-    <div class="row">
-      <div><label>YouTube Video ID (11 chars)</label><input id="edVaultYt" /></div>
-      <div><label>Google Drive File ID</label><input id="edVaultDrive" /></div>
-      <div><label>Cloudflare R2 URL</label><input id="edVaultR2Url" /></div>
-    </div>
-    <div class="row">
-      <div><label>R2 Bucket Key</label><input id="edVaultR2Key" /></div>
-      <div><label>MIME Type</label><input id="edVaultMime" placeholder="video/mp4" /></div>
-      <div><label>Extension</label><input id="edVaultExt" placeholder="mp4" /></div>
-    </div>
-
-    <div id="editStatus" class="toast hidden"></div>
-    <div class="btns" style="justify-content:space-between;">
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn-red" onclick="deleteFromEditModal()">Delete This Item</button>
-        <button class="btn-red hidden" id="edDeleteSeriesBtn" onclick="deleteSeriesFromEditModal()">Delete Whole Series</button>
+      <!-- Chapters Tab -->
+      <div id="mtab-chapters" class="hidden">
+        <div class="card-head">
+          <div>
+            <h4 style="font-size:15px;">Chapters / Scenes</h4>
+            <p class="sub">Shown in the Scenes panel on LUMINA Desktop Player for instant jumping.</p>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button class="btn-ghost btn-sm" type="button" onclick="sortModalChapters()">Sort by Time</button>
+            <button class="btn-sec btn-sm" type="button" onclick="addChapterRow('edChaptersList')">+ Add Chapter</button>
+          </div>
+        </div>
+        <div id="edChaptersList"></div>
       </div>
-      <div style="display:flex; gap:10px;">
+
+      <!-- Item JSON Tab -->
+      <div id="mtab-json" class="hidden">
+        <p class="sub">Edit this item's exact JSON &amp; vault entry. Click "Apply JSON to Form" or save directly.</p>
+        <textarea id="edRawJson" class="code-area" style="min-height:300px;" spellcheck="false"></textarea>
+        <div class="btns">
+          <button class="btn-sec btn-sm" type="button" onclick="applyModalJsonToForm()">Apply JSON to Form</button>
+        </div>
+      </div>
+
+      <div id="editStatus" class="toast hidden"></div>
+    </div>
+
+    <div class="modal-foot">
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn-red btn-sm" onclick="deleteFromEditModal()">Delete Item</button>
+        <button class="btn-red btn-sm hidden" id="edDeleteSeriesBtn" onclick="deleteSeriesFromEditModal()">Delete Whole Series</button>
+      </div>
+      <div style="display:flex; gap:8px;">
         <button class="btn-sec" onclick="closeEditModal()">Cancel</button>
         <button class="btn-gold" onclick="saveEditModal()">Save Changes Live</button>
       </div>
@@ -504,22 +989,149 @@
   </div>
 </div>
 
+<!-- BULK EDIT MODAL -->
+<div id="bulkModal" class="modal-backdrop hidden">
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <h3 id="bulkModalHeading">Bulk Edit Selected Items</h3>
+      <button class="btn-sec btn-sm" onclick="closeBulkModal()">Close</button>
+    </div>
+    <div class="modal-body">
+      <p class="sub">Leave any field blank to keep each item's current value.</p>
+      <div class="row">
+        <div><label>Set Category</label><input id="bkCategory" list="catSuggestions" placeholder="Unchanged" /></div>
+        <div><label>Set Quality</label><input id="bkQuality" placeholder="Unchanged" /></div>
+        <div><label>Set Year</label><input id="bkYear" placeholder="Unchanged" /></div>
+        <div><label>Set Badge</label><input id="bkBadge" placeholder="Unchanged" /></div>
+      </div>
+      <div class="row">
+        <div><label>Add Tags (comma separated)</label><input id="bkAddTags" placeholder="e.g. Tamil, 4K" /></div>
+        <div><label>Remove Tags (comma separated)</label><input id="bkRemoveTags" placeholder="e.g. Draft" /></div>
+      </div>
+      <div class="row">
+        <div><label>Set Poster URL</label><input id="bkPoster" placeholder="Unchanged" /></div>
+        <div><label>Set Banner URL</label><input id="bkBanner" placeholder="Unchanged" /></div>
+      </div>
+      <div class="row">
+        <div><label>Visibility</label>
+          <select id="bkHidden"><option value="">Unchanged</option><option value="false">Show (Visible)</option><option value="true">Hide (Draft)</option></select>
+        </div>
+        <div><label>Featured Flag</label>
+          <select id="bkFeatured"><option value="">Unchanged</option><option value="true">Mark Featured</option><option value="false">Unmark Featured</option></select>
+        </div>
+        <div><label>Top Hero Carousel</label>
+          <select id="bkHero"><option value="">Unchanged</option><option value="add">Add to Hero</option><option value="remove">Remove from Hero</option></select>
+        </div>
+      </div>
+      <div id="bulkStatus" class="toast hidden"></div>
+    </div>
+    <div class="modal-foot">
+      <span></span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-sec" onclick="closeBulkModal()">Cancel</button>
+        <button class="btn-gold" onclick="applyBulkEdit()">Apply to Selected</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SERIES EDIT MODAL -->
+<div id="seriesModal" class="modal-backdrop hidden">
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <h3 id="seriesModalHeading">Edit Series</h3>
+      <button class="btn-sec btn-sm" onclick="closeSeriesModal()">Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="row">
+        <div><label>Series ID</label><input id="srId" /></div>
+        <div><label>Series Title</label><input id="srTitle" /></div>
+      </div>
+      <div class="row">
+        <div><label>Category</label><input id="srCategory" list="catSuggestions" /></div>
+        <div><label>Apply Scope</label><select id="srSeasonScope"><option value="">All Seasons</option></select></div>
+        <div><label>Year (optional)</label><input id="srYear" placeholder="Unchanged" /></div>
+        <div><label>Quality (optional)</label><input id="srQuality" placeholder="Unchanged" /></div>
+      </div>
+      <div class="row">
+        <div><label>Poster URL</label><input id="srPoster" oninput="updateImgPreview('srPosterPrev', this.value)" /><img id="srPosterPrev" class="art-preview hidden" alt="" /></div>
+        <div><label>Banner URL</label><input id="srBanner" oninput="updateImgPreview('srBannerPrev', this.value)" /><img id="srBannerPrev" class="art-preview hidden" alt="" /></div>
+      </div>
+      <label>Or Upload New Series Poster (JPG/PNG)</label>
+      <input id="srPosterFile" type="file" accept="image/*" />
+      <label>Tags (comma separated — blank = unchanged)</label>
+      <input id="srTags" placeholder="Solo Leveling, Anime, Tamil" />
+      <label>Description Prefix (optional — sets "Prefix (S1 Ep 1)")</label>
+      <input id="srDescPrefix" placeholder="Leave blank to keep existing descriptions" />
+      <div class="row">
+        <div><label>Hero Badge</label><input id="srHeroBadge" placeholder="Optional" /></div>
+        <div><label>Visibility</label>
+          <select id="srHidden"><option value="">Unchanged</option><option value="false">Visible</option><option value="true">Hidden Draft</option></select>
+        </div>
+        <div><label>Featured</label>
+          <select id="srFeatured"><option value="">Unchanged</option><option value="true">Featured</option><option value="false">Not Featured</option></select>
+        </div>
+      </div>
+      <div id="seriesModalStatus" class="toast hidden"></div>
+    </div>
+    <div class="modal-foot">
+      <span></span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-sec" onclick="closeSeriesModal()">Cancel</button>
+        <button class="btn-gold" onclick="saveSeriesModal()">Update Series Live</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
-let state = { catalog: { version: '', heroTitle: '', heroSlugs: [], items: [] }, vault: {}, diagnostics: {} };
+let state = {
+  catalog: { version: '', streamBaseUrl: '', heroTitle: 'Today Special', heroSlugs: [], siteConfig: {}, items: [] },
+  vault: {},
+  diagnostics: {},
+  siteUrl: '',
+};
 let extractedPayload = null;
 let selectedSlugs = new Set();
 let editingOriginalSlug = '';
+let editingSeriesId = '';
 let heroOrderDraft = [];
+let heroBadgesDraft = {};
+let categoryOrderDraft = [];
+let hiddenCategoriesDraft = new Set();
+let rawTarget = 'catalog';
 
 function showToast(id, msg, kind = '') {
   const el = document.getElementById(id);
+  if (!el) return;
   el.textContent = msg;
   el.className = 'toast' + (kind ? ' ' + kind : '');
   el.classList.remove('hidden');
 }
 
 function hideToast(id) {
-  document.getElementById(id).classList.add('hidden');
+  const el = document.getElementById(id);
+  if (el) el.classList.add('hidden');
+}
+
+function updateImgPreview(imgId, url) {
+  const img = document.getElementById(imgId);
+  if (!img) return;
+  const clean = String(url || '').trim();
+  if (!clean) {
+    img.classList.add('hidden');
+    img.removeAttribute('src');
+    return;
+  }
+  img.src = clean;
+  img.classList.remove('hidden');
+}
+
+function makeEl(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
 }
 
 async function apiJson(url, opts = {}) {
@@ -555,19 +1167,19 @@ function showAuthView(missingVars = []) {
 async function boot() {
   try {
     const h = await apiJson('/api/health');
-    if (!h.configured) {
-      showAuthView(h.missing || []);
-      return;
-    }
-    if (!h.authenticated) {
-      showAuthView([]);
-      return;
-    }
+    if (!h.configured) { showAuthView(h.missing || []); return; }
+    if (!h.authenticated) { showAuthView([]); return; }
     document.getElementById('authView').classList.add('hidden');
     document.getElementById('appView').classList.remove('hidden');
     document.getElementById('repoBadge').textContent = (h.owner || '') + '/' + (h.repo || '') + ' (' + (h.branch || 'main') + ')';
+    if (h.siteUrl) {
+      const a = document.getElementById('openSiteLink');
+      a.href = h.siteUrl;
+      a.classList.remove('hidden');
+      document.getElementById('workerHealthUrl').value = h.siteUrl;
+    }
     await refreshState();
-  } catch (err) {
+  } catch {
     showAuthView([]);
   }
 }
@@ -590,12 +1202,13 @@ async function doLogout() {
 }
 
 function switchTab(name) {
-  document.querySelectorAll('.nav-tab').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === name);
-  });
-  ['add', 'manage', 'hero', 'health'].forEach((t) => {
+  document.querySelectorAll('.nav-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === name));
+  ['add', 'manage', 'series', 'hero', 'site', 'raw', 'health'].forEach((t) => {
     document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
   });
+  if (name === 'raw' && !document.getElementById('rawJsonEditor').value.trim()) {
+    reloadRawEditor();
+  }
 }
 
 function toggleSeriesFields() {
@@ -615,20 +1228,40 @@ function fileToBase64(file) {
   });
 }
 
+function formatClock(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}` : `${m}:${String(r).padStart(2,'0')}`;
+}
+
 async function refreshState() {
   try {
     state = await apiJson('/api/state');
     const items = state.catalog.items || [];
+    const d = state.diagnostics || {};
     document.getElementById('stTotal').textContent = items.length;
+    document.getElementById('stShows').textContent = d.totalShows ?? '-';
     document.getElementById('stMovies').textContent = items.filter((i) => i.category === 'Movies').length;
     document.getElementById('stMusic').textContent = items.filter((i) => i.category === 'Music Cinema').length;
     document.getElementById('stAnime').textContent = items.filter((i) => i.category === 'Anime Series').length;
-    document.getElementById('stKidsComedy').textContent = items.filter((i) => i.category === 'Kids' || i.category === 'Comedy').length;
+    document.getElementById('stHidden').textContent = d.hiddenCount ?? items.filter((i) => i.hidden).length;
     document.getElementById('stVersion').textContent = state.catalog.version || '-';
+    const dot = document.getElementById('syncDot');
+    const hasWarn = (d.orphanVaultSlugs?.length || 0) > 0 || (d.missingVaultSlugs?.length || 0) > 0 || (d.brokenHeroSlugs?.length || 0) > 0 || (d.duplicateSlugs?.length || 0) > 0;
+    dot.classList.toggle('warn', hasWarn);
+
+    if (state.catalog.streamBaseUrl && !document.getElementById('workerHealthUrl').value) {
+      document.getElementById('workerHealthUrl').value = state.catalog.streamBaseUrl;
+    }
 
     populateCategoryFilter();
     renderCatalog();
+    renderSeriesTab();
+    renderCategoryManager();
     renderHeroTab();
+    renderSiteTab();
     renderHealthTab();
   } catch (err) {
     showToast('mgrStatus', 'Failed to sync state: ' + err.message, 'err');
@@ -636,9 +1269,19 @@ async function refreshState() {
 }
 
 function populateCategoryFilter() {
+  const cats = Array.from(new Set((state.catalog.items || []).map((i) => i.category).filter(Boolean)));
+  const dl = document.getElementById('catSuggestions');
+  const defaults = ['Music Cinema', 'Movies', 'Anime Series', 'Kids', 'Comedy'];
+  const merged = Array.from(new Set([...defaults, ...cats]));
+  dl.innerHTML = '';
+  for (const c of merged) {
+    const o = document.createElement('option');
+    o.value = c;
+    dl.appendChild(o);
+  }
+
   const sel = document.getElementById('mgrCatFilter');
   const prev = sel.value;
-  const cats = Array.from(new Set((state.catalog.items || []).map((i) => i.category).filter(Boolean)));
   sel.innerHTML = '';
   const allOpt = document.createElement('option');
   allOpt.value = 'ALL';
@@ -654,33 +1297,65 @@ function populateCategoryFilter() {
 }
 
 function detectSourceKindClient(item) {
+  if ((item.directUrl || '').trim()) return 'direct';
   const v = state.vault[item.slug] || {};
-  if (v.youtubeId || (item.directUrl || '').includes('youtu')) return 'youtube';
-  if (v.sourceId || (item.directUrl || '').includes('drive.google')) return 'drive';
+  if (v.youtubeId) return 'youtube';
+  if (v.sourceId) return 'drive';
   return 'r2';
+}
+
+function isInHero(item) {
+  const hs = state.catalog.heroSlugs || [];
+  return hs.includes(item.slug) || (item.seriesId && hs.includes(item.seriesId));
 }
 
 function getFilteredCatalog() {
   const q = (document.getElementById('mgrSearch').value || '').trim().toLowerCase();
   const cat = document.getElementById('mgrCatFilter').value;
   const src = document.getElementById('mgrSrcFilter').value;
-  return (state.catalog.items || []).filter((it) => {
+  const st = document.getElementById('mgrStatusFilter').value;
+  const sort = document.getElementById('mgrSort').value;
+
+  const list = (state.catalog.items || []).filter((it) => {
     if (cat !== 'ALL' && it.category !== cat) return false;
     if (src !== 'ALL' && detectSourceKindClient(it) !== src) return false;
+    if (st === 'visible' && it.hidden) return false;
+    if (st === 'hidden' && !it.hidden) return false;
+    if (st === 'hero' && !isInHero(it)) return false;
+    if (st === 'featured' && !it.featured) return false;
+    if (st === 'missing-vault' && (it.directUrl || state.vault[it.slug])) return false;
+    if (st === 'missing-poster' && String(it.poster || '').trim()) return false;
+    if (st === 'series' && !it.seriesId) return false;
     if (!q) return true;
     return (
       (it.title || '').toLowerCase().includes(q) ||
+      (it.subtitle || '').toLowerCase().includes(q) ||
+      (it.description || '').toLowerCase().includes(q) ||
       (it.slug || '').toLowerCase().includes(q) ||
       (it.seriesTitle || '').toLowerCase().includes(q) ||
+      (it.seriesId || '').toLowerCase().includes(q) ||
       (it.tags || []).some((t) => t.toLowerCase().includes(q))
     );
   });
+
+  if (sort === 'title-asc') list.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+  else if (sort === 'title-desc') list.sort((a, b) => (b.title || '').localeCompare(a.title || ''));
+  else if (sort === 'year-desc') list.sort((a, b) => String(b.year || '').localeCompare(String(a.year || '')));
+  else if (sort === 'category') list.sort((a, b) => (a.category || '').localeCompare(b.category || '') || (a.title || '').localeCompare(b.title || ''));
+  else if (sort === 'series') list.sort((a, b) => (a.seriesId || a.slug).localeCompare(b.seriesId || b.slug) || (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0));
+  else if (sort === 'source') list.sort((a, b) => detectSourceKindClient(a).localeCompare(detectSourceKindClient(b)));
+
+  return list;
 }
 
 function updateBulkBtn() {
-  const btn = document.getElementById('bulkDelBtn');
-  btn.disabled = selectedSlugs.size === 0;
-  btn.textContent = 'Delete Selected (' + selectedSlugs.size + ')';
+  const n = selectedSlugs.size;
+  const delBtn = document.getElementById('bulkDelBtn');
+  const editBtn = document.getElementById('bulkEditBtn');
+  delBtn.disabled = n === 0;
+  editBtn.disabled = n === 0;
+  delBtn.textContent = 'Delete Selected (' + n + ')';
+  editBtn.textContent = 'Bulk Edit (' + n + ')';
 }
 
 function toggleSelectAllVisible() {
@@ -693,6 +1368,11 @@ function toggleSelectAllVisible() {
   renderCatalog();
 }
 
+function clearSelection() {
+  selectedSlugs.clear();
+  renderCatalog();
+}
+
 function renderCatalog() {
   const listEl = document.getElementById('catalogList');
   const filtered = getFilteredCatalog();
@@ -701,16 +1381,14 @@ function renderCatalog() {
   listEl.innerHTML = '';
 
   if (filtered.length === 0) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'padding:24px;text-align:center;color:var(--muted);font-size:13px;';
-    empty.textContent = 'No matching media items found.';
+    const empty = makeEl('div', '', 'No matching media items found.');
+    empty.style.cssText = 'padding:26px;text-align:center;color:var(--muted);font-size:13px;';
     listEl.appendChild(empty);
     return;
   }
 
   for (const it of filtered) {
-    const row = document.createElement('div');
-    row.className = 'cat-row';
+    const row = makeEl('div', 'cat-row' + (it.hidden ? ' is-hidden' : ''));
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
@@ -722,49 +1400,176 @@ function renderCatalog() {
       updateBulkBtn();
     };
 
-    const img = document.createElement('img');
-    img.className = 'cat-thumb';
+    const img = makeEl('img', 'cat-thumb');
     img.loading = 'lazy';
     img.src = it.poster || '';
+    img.onerror = () => { img.style.opacity = '0.2'; };
 
-    const info = document.createElement('div');
-    info.className = 'cat-info';
-    const title = document.createElement('div');
-    title.className = 'cat-title';
-    title.textContent = it.title;
-    const meta = document.createElement('div');
-    meta.className = 'cat-meta';
-    const srcBadge = document.createElement('span');
-    srcBadge.className = 'badge';
-    srcBadge.textContent = detectSourceKindClient(it).toUpperCase();
-    const metaText = document.createElement('span');
-    metaText.textContent = it.category + ' • ' + (it.quality || 'HD') + ' • ' + it.slug;
-    meta.appendChild(srcBadge);
-    meta.appendChild(metaText);
+    const info = makeEl('div', 'cat-info');
+    const title = makeEl('div', 'cat-title');
+    title.appendChild(makeEl('span', '', it.title));
+    if (it.hidden) title.appendChild(makeEl('span', 'badge hidden-b', 'HIDDEN'));
+    if (isInHero(it)) title.appendChild(makeEl('span', 'badge hero', 'HERO'));
+    if (it.featured) title.appendChild(makeEl('span', 'badge feat', 'FEATURED'));
+    if (!it.directUrl && !state.vault[it.slug]) title.appendChild(makeEl('span', 'badge err-b', 'NO VAULT'));
+    if (it.seriesId) title.appendChild(makeEl('span', 'badge', `S${it.season || 1}•E${String(it.episode || 1).padStart(2,'0')}`));
+
+    const kind = detectSourceKindClient(it);
+    const meta = makeEl('div', 'cat-meta');
+    meta.appendChild(makeEl('span', 'badge ' + (kind === 'youtube' ? 'yt' : kind === 'drive' ? 'drive' : kind === 'direct' ? 'direct' : 'r2'), kind.toUpperCase()));
+    const details = [it.category, it.year, it.quality || 'HD', it.durationLabel, it.sizeLabel, `${(it.chapters || []).length} ch`, it.slug]
+      .filter(Boolean)
+      .join(' • ');
+    meta.appendChild(makeEl('span', '', details));
     info.appendChild(title);
     info.appendChild(meta);
 
-    const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;gap:8px;';
-    const editBtn = document.createElement('button');
-    editBtn.className = 'btn-sec';
-    editBtn.textContent = 'Edit';
+    const actions = makeEl('div', 'cat-actions');
+    const editBtn = makeEl('button', 'btn-sec btn-sm', 'Edit');
     editBtn.onclick = () => openEditModal(it.slug);
 
-    const delBtn = document.createElement('button');
-    delBtn.className = 'btn-red';
-    delBtn.textContent = 'Delete';
+    const visBtn = makeEl('button', 'btn-ghost btn-sm', it.hidden ? 'Show' : 'Hide');
+    visBtn.onclick = () => quickToggleHidden(it);
+
+    const heroBtn = makeEl('button', 'btn-ghost btn-sm', isInHero(it) ? '★ Hero' : '☆ Hero');
+    heroBtn.onclick = () => quickToggleHero(it);
+
+    const testBtn = makeEl('button', 'btn-ghost btn-sm', 'Test');
+    testBtn.onclick = () => quickTestStream(it.slug);
+
+    const delBtn = makeEl('button', 'btn-red btn-sm', 'Delete');
     delBtn.onclick = () => deleteSlugs([it.slug], it.title);
 
-    actions.appendChild(editBtn);
-    actions.appendChild(delBtn);
-
-    row.appendChild(cb);
-    row.appendChild(img);
-    row.appendChild(info);
-    row.appendChild(actions);
+    actions.append(editBtn, visBtn, heroBtn, testBtn, delBtn);
+    row.append(cb, img, info, actions);
     listEl.appendChild(row);
   }
+}
+
+async function quickToggleHidden(item) {
+  try {
+    showToast('mgrStatus', `${item.hidden ? 'Publishing' : 'Hiding'} "${item.title}"...`);
+    const res = await apiJson('/api/media/bulk-update', {
+      method: 'POST',
+      body: JSON.stringify({ slugs: [item.slug], patch: { hidden: !item.hidden } }),
+    });
+    showToast('mgrStatus', `"${item.title}" is now ${item.hidden ? 'VISIBLE' : 'HIDDEN'} (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('mgrStatus', err.message, 'err');
+  }
+}
+
+async function quickToggleHero(item) {
+  const inHero = isInHero(item);
+  try {
+    showToast('mgrStatus', `${inHero ? 'Removing from' : 'Adding to'} Top Hero...`);
+    const res = await apiJson('/api/media/bulk-update', {
+      method: 'POST',
+      body: JSON.stringify({
+        slugs: [item.slug],
+        patch: inHero ? { removeFromHero: true } : { addToHero: true },
+      }),
+    });
+    showToast('mgrStatus', `Updated Hero Carousel for "${item.title}" (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('mgrStatus', err.message, 'err');
+  }
+}
+
+async function quickTestStream(slug) {
+  try {
+    showToast('mgrStatus', `Testing upstream source for ${slug}...`);
+    const res = await apiJson('/api/test-stream', { method: 'POST', body: JSON.stringify({ slug }) });
+    showToast('mgrStatus', `Source OK (${res.source}): ${res.quality || ''} ${res.sizeLabel || ''} ${res.durationLabel || ''} ${res.note || ''}`, res.ok ? 'ok' : 'err');
+  } catch (err) {
+    showToast('mgrStatus', 'Test failed: ' + err.message, 'err');
+  }
+}
+
+/* Chapter Editor Helper */
+function addChapterRow(containerId, ch = null) {
+  const box = document.getElementById(containerId);
+  const row = makeEl('div', 'chapter-row');
+
+  const lblWrap = makeEl('div', 'ch-col-label');
+  lblWrap.appendChild(makeEl('label', '', 'Label'));
+  const lblIn = document.createElement('input');
+  lblIn.dataset.field = 'label';
+  lblIn.placeholder = 'Opening / Battle / Climax';
+  lblIn.value = ch?.label || '';
+  lblWrap.appendChild(lblIn);
+
+  const timeWrap = makeEl('div', 'ch-col-time');
+  const timeLbl = makeEl('label', '', `Seconds (${formatClock(ch?.timeSeconds || 0)})`);
+  const timeIn = document.createElement('input');
+  timeIn.type = 'number';
+  timeIn.min = '0';
+  timeIn.dataset.field = 'timeSeconds';
+  timeIn.value = ch?.timeSeconds ?? 0;
+  timeIn.oninput = () => { timeLbl.textContent = `Seconds (${formatClock(timeIn.value)})`; };
+  timeWrap.append(timeLbl, timeIn);
+
+  const descWrap = makeEl('div', 'ch-col-desc');
+  descWrap.appendChild(makeEl('label', '', 'Description'));
+  const descIn = document.createElement('input');
+  descIn.dataset.field = 'description';
+  descIn.placeholder = 'Short scene note';
+  descIn.value = ch?.description || '';
+  descWrap.appendChild(descIn);
+
+  const tintWrap = makeEl('div', 'ch-col-tint');
+  tintWrap.appendChild(makeEl('label', '', 'Color'));
+  const tintIn = document.createElement('input');
+  tintIn.type = 'color';
+  tintIn.dataset.field = 'tint';
+  tintIn.value = /^#[0-9a-fA-F]{6}$/.test(ch?.tint || '') ? ch.tint : '#1a73e8';
+  tintWrap.appendChild(tintIn);
+
+  const rmBtn = makeEl('button', 'btn-red btn-sm', '×');
+  rmBtn.type = 'button';
+  rmBtn.style.height = '36px';
+  rmBtn.onclick = () => row.remove();
+
+  row.append(lblWrap, timeWrap, descWrap, tintWrap, rmBtn);
+  box.appendChild(row);
+}
+
+function readChapters(containerId) {
+  const rows = document.querySelectorAll(`#${containerId} .chapter-row`);
+  const out = [];
+  rows.forEach((row) => {
+    const label = row.querySelector('[data-field="label"]').value.trim();
+    if (!label) return;
+    out.push({
+      label,
+      timeSeconds: Math.max(0, Math.round(Number(row.querySelector('[data-field="timeSeconds"]').value) || 0)),
+      description: row.querySelector('[data-field="description"]').value.trim(),
+      tint: row.querySelector('[data-field="tint"]').value || '#1a73e8',
+    });
+  });
+  return out;
+}
+
+function sortModalChapters() {
+  const sorted = readChapters('edChaptersList').sort((a, b) => a.timeSeconds - b.timeSeconds);
+  const box = document.getElementById('edChaptersList');
+  box.innerHTML = '';
+  sorted.forEach((c) => addChapterRow('edChaptersList', c));
+}
+
+/* Add Media Tab */
+function resetAddForm() {
+  ['addLinks','addTitle','addSubtitle','addDescription','addBadge','addHeroBadge','addQuality','addDuration','addSize','addPosterUrl','addBannerUrl','addPosterFile','addFormatNote','addTags','addSlug']
+    .forEach((id) => { document.getElementById(id).value = ''; });
+  document.getElementById('addChaptersList').innerHTML = '';
+  updateImgPreview('addPosterPrev', '');
+  updateImgPreview('addBannerPrev', '');
+  document.getElementById('extractPreview').classList.add('hidden');
+  document.getElementById('publishBtn').disabled = true;
+  extractedPayload = null;
+  hideToast('addStatus');
 }
 
 async function extractPreview() {
@@ -779,11 +1584,22 @@ async function extractPreview() {
       links: document.getElementById('addLinks').value,
       title: document.getElementById('addTitle').value,
       subtitle: document.getElementById('addSubtitle').value,
+      description: document.getElementById('addDescription').value,
+      badge: document.getElementById('addBadge').value,
+      heroBadge: document.getElementById('addHeroBadge').value,
+      quality: document.getElementById('addQuality').value,
+      durationLabel: document.getElementById('addDuration').value,
+      sizeLabel: document.getElementById('addSize').value,
+      formatNote: document.getElementById('addFormatNote').value,
       poster: document.getElementById('addPosterUrl').value,
+      banner: document.getElementById('addBannerUrl').value,
       tags: document.getElementById('addTags').value,
       slug: document.getElementById('addSlug').value,
       season: Number(document.getElementById('addSeason').value || 1),
       startEp: Number(document.getElementById('addStartEp').value || 1),
+      chapters: readChapters('addChaptersList'),
+      featured: document.getElementById('addFeatured').checked,
+      hidden: document.getElementById('addHidden').checked,
       directR2: document.getElementById('addDirectR2').checked,
     };
     extractedPayload = await apiJson('/api/extract', { method: 'POST', body: JSON.stringify(body) });
@@ -796,21 +1612,15 @@ async function extractPreview() {
     document.getElementById('extMeta').textContent =
       `Slug: ${first.slug} • Quality: ${first.quality} • Duration: ${first.durationLabel} • Size: ${first.sizeLabel} • Next Version: ${extractedPayload.nextVersion}`;
 
-    const thumb = document.getElementById('extThumb');
-    if (extractedPayload.previewThumbUrl) {
-      thumb.src = extractedPayload.previewThumbUrl;
-      thumb.classList.remove('hidden');
-    } else {
-      thumb.classList.add('hidden');
-    }
-    document.getElementById('extJsonPreview').textContent = JSON.stringify(
+    updateImgPreview('extThumb', extractedPayload.previewThumbUrl || first.poster || '');
+    document.getElementById('extJsonPreview').value = JSON.stringify(
       { items: extractedPayload.items, vaultEntries: extractedPayload.vaultEntries },
       null,
       2
     );
     document.getElementById('extractPreview').classList.remove('hidden');
     document.getElementById('publishBtn').disabled = false;
-    showToast('addStatus', 'Metadata extracted! Click "2. Publish Live Now" to push to GitHub.', 'ok');
+    showToast('addStatus', 'Metadata extracted! Review or edit JSON below, then click "2. Publish Live Now".', 'ok');
   } catch (err) {
     showToast('addStatus', 'Extraction failed: ' + err.message, 'err');
   }
@@ -819,15 +1629,19 @@ async function extractPreview() {
 async function publishExtracted() {
   if (!extractedPayload) return;
   try {
+    const edited = JSON.parse(document.getElementById('extJsonPreview').value);
+    if (!Array.isArray(edited.items) || edited.items.length === 0) {
+      throw new Error('JSON must contain a non-empty "items" array.');
+    }
     document.getElementById('publishBtn').disabled = true;
-    showToast('addStatus', 'Publishing to GitHub (updating Website & Android App)...');
+    showToast('addStatus', 'Publishing to GitHub (updating Website live)...');
 
     const fileInput = document.getElementById('addPosterFile');
     let posterUpload = null;
     if (fileInput.files && fileInput.files[0]) {
       const f = fileInput.files[0];
       const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
-      const baseSlug = extractedPayload.items[0].seriesId || extractedPayload.items[0].slug;
+      const baseSlug = edited.items[0].seriesId || edited.items[0].slug;
       posterUpload = {
         filename: `${baseSlug}-${Date.now()}.${ext}`,
         base64: await fileToBase64(f),
@@ -837,8 +1651,8 @@ async function publishExtracted() {
     const res = await apiJson('/api/media/add', {
       method: 'POST',
       body: JSON.stringify({
-        items: extractedPayload.items,
-        vaultEntries: extractedPayload.vaultEntries,
+        items: edited.items,
+        vaultEntries: edited.vaultEntries || {},
         addToHero: document.getElementById('addToHero').checked,
         posterStorage: document.getElementById('addPosterStorage').value,
         previewThumbUrl: extractedPayload.previewThumbUrl,
@@ -849,20 +1663,26 @@ async function publishExtracted() {
 
     showToast(
       'addStatus',
-      `Published LIVE! Version ${res.version} • Total ${res.totalItems} items • Commit ${res.commitSha.slice(0, 7)}. Website & Android Apps sync in ~30s.`,
+      `Published LIVE! Version ${res.version} • Total ${res.totalItems} items • Commit ${res.commitSha.slice(0, 7)}. Website updates in ~30s.`,
       'ok'
     );
-    extractedPayload = null;
-    document.getElementById('addLinks').value = '';
-    document.getElementById('addTitle').value = '';
-    document.getElementById('addSubtitle').value = '';
-    document.getElementById('addPosterUrl').value = '';
-    document.getElementById('addPosterFile').value = '';
-    document.getElementById('addSlug').value = '';
+    resetAddForm();
     await refreshState();
   } catch (err) {
     document.getElementById('publishBtn').disabled = false;
     showToast('addStatus', 'Publish failed: ' + err.message, 'err');
+  }
+}
+
+/* Full Item Edit Modal */
+function switchEditTab(tab) {
+  document.querySelectorAll('.modal-tab').forEach((b) => b.classList.toggle('active', b.dataset.mtab === tab));
+  ['details', 'artwork', 'vault', 'chapters', 'json'].forEach((t) => {
+    document.getElementById('mtab-' + t).classList.toggle('hidden', t !== tab);
+  });
+  if (tab === 'json') {
+    const built = buildItemAndVaultFromModal();
+    document.getElementById('edRawJson').value = JSON.stringify(built, null, 2);
   }
 }
 
@@ -872,28 +1692,42 @@ function openEditModal(slug) {
   const v = state.vault[slug] || { mimeType: 'video/mp4', ext: 'mp4' };
   editingOriginalSlug = slug;
   hideToast('editStatus');
+  document.getElementById('edProbeOut').classList.add('hidden');
+  document.getElementById('edProbeInput').value = '';
 
   document.getElementById('editModalHeading').textContent = 'Edit: ' + item.title;
+  document.getElementById('editModalSub').textContent = `${item.slug} • ${item.category} • ${detectSourceKindClient(item).toUpperCase()}`;
+  updateImgPreview('edHeadThumb', item.poster || '');
+
   document.getElementById('edTitle').value = item.title || '';
   document.getElementById('edSlug').value = item.slug || '';
   document.getElementById('edSubtitle').value = item.subtitle || '';
   document.getElementById('edCategory').value = item.category || '';
   document.getElementById('edDescription').value = item.description || '';
   document.getElementById('edBadge').value = item.badge || '';
+  document.getElementById('edHeroBadge').value = item.heroBadge || '';
   document.getElementById('edYear').value = item.year || '';
   document.getElementById('edDuration').value = item.durationLabel || '';
   document.getElementById('edQuality').value = item.quality || '';
   document.getElementById('edSize').value = item.sizeLabel || '';
+  document.getElementById('edFormatNote').value = item.formatNote || '';
   document.getElementById('edTags').value = (item.tags || []).join(', ');
   document.getElementById('edDirectUrl').value = item.directUrl || '';
   document.getElementById('edPoster').value = item.poster || '';
   document.getElementById('edBanner').value = item.banner || '';
   document.getElementById('edPosterFile').value = '';
+  updateImgPreview('edPosterPrev', item.poster || '');
+  updateImgPreview('edBannerPrev', item.banner || item.poster || '');
+
   document.getElementById('edSeriesId').value = item.seriesId || '';
   document.getElementById('edSeriesTitle').value = item.seriesTitle || '';
   document.getElementById('edSeason').value = item.season || '';
   document.getElementById('edEpisode').value = item.episode || '';
-  document.getElementById('edApplySeries').checked = Boolean(item.seriesId);
+  document.getElementById('edFeatured').checked = Boolean(item.featured);
+  document.getElementById('edHidden').checked = Boolean(item.hidden);
+  document.getElementById('edApplySeries').checked = false;
+  document.getElementById('edApplySeriesCat').checked = false;
+  document.getElementById('edApplySeriesTags').checked = false;
 
   document.getElementById('edVaultYt').value = v.youtubeId || '';
   document.getElementById('edVaultDrive').value = v.sourceId || '';
@@ -902,13 +1736,162 @@ function openEditModal(slug) {
   document.getElementById('edVaultMime').value = v.mimeType || 'video/mp4';
   document.getElementById('edVaultExt').value = v.ext || 'mp4';
 
+  const chBox = document.getElementById('edChaptersList');
+  chBox.innerHTML = '';
+  (item.chapters || []).forEach((ch) => addChapterRow('edChaptersList', ch));
+
   document.getElementById('edYtThumbBtn').classList.toggle('hidden', !v.youtubeId);
   document.getElementById('edDeleteSeriesBtn').classList.toggle('hidden', !item.seriesId);
+  switchEditTab('details');
   document.getElementById('editModal').classList.remove('hidden');
 }
 
 function closeEditModal() {
   document.getElementById('editModal').classList.add('hidden');
+}
+
+function copyPosterToBanner() {
+  const p = document.getElementById('edPoster').value.trim();
+  document.getElementById('edBanner').value = p;
+  updateImgPreview('edBannerPrev', p);
+}
+
+function buildItemAndVaultFromModal() {
+  const oldItem = (state.catalog.items || []).find((x) => x.slug === editingOriginalSlug) || {};
+  const newSlug = document.getElementById('edSlug').value.trim() || editingOriginalSlug;
+  const seasonVal = document.getElementById('edSeason').value.trim();
+  const epVal = document.getElementById('edEpisode').value.trim();
+
+  const item = {
+    ...oldItem,
+    slug: newSlug,
+    title: document.getElementById('edTitle').value.trim(),
+    subtitle: document.getElementById('edSubtitle').value.trim(),
+    description: document.getElementById('edDescription').value.trim(),
+    category: document.getElementById('edCategory').value.trim(),
+    badge: document.getElementById('edBadge').value.trim(),
+    year: document.getElementById('edYear').value.trim(),
+    durationLabel: document.getElementById('edDuration').value.trim(),
+    quality: document.getElementById('edQuality').value.trim(),
+    sizeLabel: document.getElementById('edSize').value.trim(),
+    directUrl: document.getElementById('edDirectUrl').value.trim(),
+    poster: document.getElementById('edPoster').value.trim(),
+    banner: document.getElementById('edBanner').value.trim() || document.getElementById('edPoster').value.trim(),
+    tags: document.getElementById('edTags').value.split(',').map((t) => t.trim()).filter(Boolean),
+    chapters: readChapters('edChaptersList'),
+  };
+  const hb = document.getElementById('edHeroBadge').value.trim();
+  if (hb) item.heroBadge = hb; else delete item.heroBadge;
+  const fn = document.getElementById('edFormatNote').value.trim();
+  if (fn) item.formatNote = fn; else delete item.formatNote;
+  if (document.getElementById('edFeatured').checked) item.featured = true; else delete item.featured;
+  if (document.getElementById('edHidden').checked) item.hidden = true; else delete item.hidden;
+
+  const sid = document.getElementById('edSeriesId').value.trim();
+  const stitle = document.getElementById('edSeriesTitle').value.trim();
+  if (sid) item.seriesId = sid; else delete item.seriesId;
+  if (stitle) item.seriesTitle = stitle; else delete item.seriesTitle;
+  if (seasonVal) item.season = Number(seasonVal); else delete item.season;
+  if (epVal) item.episode = Number(epVal); else delete item.episode;
+
+  const vaultEntry = {
+    r2Key: document.getElementById('edVaultR2Key').value.trim() || `${newSlug}.${document.getElementById('edVaultExt').value.trim() || 'mp4'}`,
+    r2Url: document.getElementById('edVaultR2Url').value.trim(),
+    youtubeId: document.getElementById('edVaultYt').value.trim(),
+    sourceId: document.getElementById('edVaultDrive').value.trim(),
+    mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
+    ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
+  };
+  if (!vaultEntry.youtubeId) delete vaultEntry.youtubeId;
+  return { item, vaultEntry };
+}
+
+function applyModalJsonToForm() {
+  try {
+    const parsed = JSON.parse(document.getElementById('edRawJson').value);
+    const it = parsed.item || parsed;
+    const v = parsed.vaultEntry || {};
+    document.getElementById('edTitle').value = it.title || '';
+    document.getElementById('edSlug').value = it.slug || '';
+    document.getElementById('edSubtitle').value = it.subtitle || '';
+    document.getElementById('edCategory').value = it.category || '';
+    document.getElementById('edDescription').value = it.description || '';
+    document.getElementById('edBadge').value = it.badge || '';
+    document.getElementById('edHeroBadge').value = it.heroBadge || '';
+    document.getElementById('edYear').value = it.year || '';
+    document.getElementById('edDuration').value = it.durationLabel || '';
+    document.getElementById('edQuality').value = it.quality || '';
+    document.getElementById('edSize').value = it.sizeLabel || '';
+    document.getElementById('edFormatNote').value = it.formatNote || '';
+    document.getElementById('edTags').value = (it.tags || []).join(', ');
+    document.getElementById('edDirectUrl').value = it.directUrl || '';
+    document.getElementById('edPoster').value = it.poster || '';
+    document.getElementById('edBanner').value = it.banner || '';
+    document.getElementById('edSeriesId').value = it.seriesId || '';
+    document.getElementById('edSeriesTitle').value = it.seriesTitle || '';
+    document.getElementById('edSeason').value = it.season || '';
+    document.getElementById('edEpisode').value = it.episode || '';
+    document.getElementById('edFeatured').checked = Boolean(it.featured);
+    document.getElementById('edHidden').checked = Boolean(it.hidden);
+    if (parsed.vaultEntry) {
+      document.getElementById('edVaultYt').value = v.youtubeId || '';
+      document.getElementById('edVaultDrive').value = v.sourceId || '';
+      document.getElementById('edVaultR2Url').value = v.r2Url || '';
+      document.getElementById('edVaultR2Key').value = v.r2Key || '';
+      document.getElementById('edVaultMime').value = v.mimeType || 'video/mp4';
+      document.getElementById('edVaultExt').value = v.ext || 'mp4';
+    }
+    const chBox = document.getElementById('edChaptersList');
+    chBox.innerHTML = '';
+    (it.chapters || []).forEach((ch) => addChapterRow('edChaptersList', ch));
+    showToast('editStatus', 'Applied JSON to form fields. Click "Save Changes Live" to publish.', 'ok');
+    return true;
+  } catch (err) {
+    showToast('editStatus', 'Invalid JSON: ' + err.message, 'err');
+    return false;
+  }
+}
+
+async function probeLinkInModal() {
+  const link = document.getElementById('edProbeInput').value.trim();
+  if (!link) return;
+  try {
+    showToast('editStatus', 'Probing link...');
+    const res = await apiJson('/api/probe-link', { method: 'POST', body: JSON.stringify({ link }) });
+    document.getElementById('edVaultYt').value = res.youtubeId || '';
+    document.getElementById('edVaultDrive').value = res.sourceId || '';
+    document.getElementById('edVaultR2Url').value = res.r2Url || '';
+    if (res.r2Key) document.getElementById('edVaultR2Key').value = res.r2Key;
+    if (res.mimeType) document.getElementById('edVaultMime').value = res.mimeType;
+    if (res.ext) document.getElementById('edVaultExt').value = res.ext;
+    if (res.sizeLabel) document.getElementById('edSize').value = res.sizeLabel;
+    if (res.quality) document.getElementById('edQuality').value = res.quality;
+    if (res.durationLabel) document.getElementById('edDuration').value = res.durationLabel;
+    if (res.formatNote) document.getElementById('edFormatNote').value = res.formatNote;
+    if (res.thumbnailUrl && !document.getElementById('edPoster').value.trim()) {
+      document.getElementById('edPoster').value = res.thumbnailUrl;
+      document.getElementById('edBanner').value = res.thumbnailUrl;
+      updateImgPreview('edPosterPrev', res.thumbnailUrl);
+      updateImgPreview('edBannerPrev', res.thumbnailUrl);
+    }
+    document.getElementById('edYtThumbBtn').classList.toggle('hidden', !res.youtubeId);
+    const out = document.getElementById('edProbeOut');
+    out.textContent = JSON.stringify(res, null, 2);
+    out.classList.remove('hidden');
+    showToast('editStatus', `Detected ${res.kind.toUpperCase()} source and auto-filled vault fields!`, 'ok');
+  } catch (err) {
+    showToast('editStatus', 'Probe failed: ' + err.message, 'err');
+  }
+}
+
+async function testStreamInModal() {
+  try {
+    showToast('editStatus', `Testing live source for ${editingOriginalSlug}...`);
+    const res = await apiJson('/api/test-stream', { method: 'POST', body: JSON.stringify({ slug: editingOriginalSlug }) });
+    showToast('editStatus', res.ok ? `Source OK (${res.source}): ${res.quality || ''} ${res.sizeLabel || ''} ${res.durationLabel || ''}` : (res.error || 'Source check failed'), res.ok ? 'ok' : 'err');
+  } catch (err) {
+    showToast('editStatus', err.message, 'err');
+  }
 }
 
 async function fetchYtThumbInModal() {
@@ -918,6 +1901,9 @@ async function fetchYtThumbInModal() {
     const res = await apiJson('/api/yt-thumb?id=' + encodeURIComponent(ytId));
     document.getElementById('edPoster').value = res.thumbnailUrl;
     document.getElementById('edBanner').value = res.thumbnailUrl;
+    updateImgPreview('edPosterPrev', res.thumbnailUrl);
+    updateImgPreview('edBannerPrev', res.thumbnailUrl);
+    updateImgPreview('edHeadThumb', res.thumbnailUrl);
     showToast('editStatus', 'Fetched YouTube HD thumbnail URL.', 'ok');
   } catch (err) {
     showToast('editStatus', err.message, 'err');
@@ -926,53 +1912,18 @@ async function fetchYtThumbInModal() {
 
 async function saveEditModal() {
   try {
+    if (!document.getElementById('mtab-json').classList.contains('hidden')) {
+      if (!applyModalJsonToForm()) return;
+    }
     showToast('editStatus', 'Saving changes live to GitHub...');
-    const oldItem = (state.catalog.items || []).find((x) => x.slug === editingOriginalSlug) || {};
-    const newSlug = document.getElementById('edSlug').value.trim() || editingOriginalSlug;
-    const seasonVal = document.getElementById('edSeason').value.trim();
-    const epVal = document.getElementById('edEpisode').value.trim();
-
-    const updatedItem = {
-      ...oldItem,
-      slug: newSlug,
-      title: document.getElementById('edTitle').value.trim(),
-      subtitle: document.getElementById('edSubtitle').value.trim(),
-      description: document.getElementById('edDescription').value.trim(),
-      category: document.getElementById('edCategory').value.trim(),
-      badge: document.getElementById('edBadge').value.trim(),
-      year: document.getElementById('edYear').value.trim(),
-      durationLabel: document.getElementById('edDuration').value.trim(),
-      quality: document.getElementById('edQuality').value.trim(),
-      sizeLabel: document.getElementById('edSize').value.trim(),
-      directUrl: document.getElementById('edDirectUrl').value.trim(),
-      poster: document.getElementById('edPoster').value.trim(),
-      banner: document.getElementById('edBanner').value.trim() || document.getElementById('edPoster').value.trim(),
-      tags: document.getElementById('edTags').value.split(',').map((t) => t.trim()).filter(Boolean),
-    };
-    const sid = document.getElementById('edSeriesId').value.trim();
-    const stitle = document.getElementById('edSeriesTitle').value.trim();
-    if (sid) updatedItem.seriesId = sid; else delete updatedItem.seriesId;
-    if (stitle) updatedItem.seriesTitle = stitle; else delete updatedItem.seriesTitle;
-    if (seasonVal) updatedItem.season = Number(seasonVal); else delete updatedItem.season;
-    if (epVal) updatedItem.episode = Number(epVal); else delete updatedItem.episode;
-
-    const vaultEntry = {
-      r2Key: document.getElementById('edVaultR2Key').value.trim() || `${newSlug}.mp4`,
-      r2Url: document.getElementById('edVaultR2Url').value.trim(),
-      youtubeId: document.getElementById('edVaultYt').value.trim(),
-      sourceId: document.getElementById('edVaultDrive').value.trim(),
-      mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
-      ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
-    };
-    if (!vaultEntry.youtubeId) delete vaultEntry.youtubeId;
-
+    const { item: updatedItem, vaultEntry } = buildItemAndVaultFromModal();
     const fileInput = document.getElementById('edPosterFile');
     let posterUpload = null;
     if (fileInput.files && fileInput.files[0]) {
       const f = fileInput.files[0];
       const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
       posterUpload = {
-        filename: `${newSlug}-${Date.now()}.${ext}`,
+        filename: `${updatedItem.slug}-${Date.now()}.${ext}`,
         base64: await fileToBase64(f),
       };
     }
@@ -984,6 +1935,8 @@ async function saveEditModal() {
         item: updatedItem,
         vaultEntry,
         applyPosterToSeries: document.getElementById('edApplySeries').checked,
+        applyCategoryToSeries: document.getElementById('edApplySeriesCat').checked,
+        applyTagsToSeries: document.getElementById('edApplySeriesTags').checked,
         posterUpload,
       }),
     });
@@ -993,6 +1946,23 @@ async function saveEditModal() {
     await refreshState();
   } catch (err) {
     showToast('editStatus', 'Update failed: ' + err.message, 'err');
+  }
+}
+
+async function duplicateFromModal() {
+  const newTitle = prompt('New title for duplicate copy:', `${document.getElementById('edTitle').value} (Copy)`);
+  if (!newTitle) return;
+  try {
+    showToast('editStatus', 'Duplicating item...');
+    const res = await apiJson('/api/media/duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ slug: editingOriginalSlug, newTitle }),
+    });
+    closeEditModal();
+    showToast('mgrStatus', `Duplicated as "${res.newSlug}" (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('editStatus', 'Duplicate failed: ' + err.message, 'err');
   }
 }
 
@@ -1006,18 +1976,54 @@ async function deleteSeriesFromEditModal() {
   const seriesId = document.getElementById('edSeriesId').value.trim();
   const seriesTitle = document.getElementById('edSeriesTitle').value.trim() || seriesId;
   if (!seriesId) return;
-  if (!confirm(`Delete ALL episodes in series "${seriesTitle}"?`)) return;
+  await deleteSeriesById(seriesId, seriesTitle, null);
   closeEditModal();
+}
+
+/* Bulk Edit */
+function openBulkEditModal() {
+  if (selectedSlugs.size === 0) return;
+  document.getElementById('bulkModalHeading').textContent = `Bulk Edit ${selectedSlugs.size} Selected Item(s)`;
+  ['bkCategory','bkQuality','bkYear','bkBadge','bkAddTags','bkRemoveTags','bkPoster','bkBanner'].forEach((id) => { document.getElementById(id).value = ''; });
+  ['bkHidden','bkFeatured','bkHero'].forEach((id) => { document.getElementById(id).value = ''; });
+  hideToast('bulkStatus');
+  document.getElementById('bulkModal').classList.remove('hidden');
+}
+
+function closeBulkModal() {
+  document.getElementById('bulkModal').classList.add('hidden');
+}
+
+async function applyBulkEdit() {
   try {
-    showToast('mgrStatus', 'Deleting series from GitHub...');
-    const res = await apiJson('/api/media/delete', {
+    showToast('bulkStatus', 'Applying bulk updates...');
+    const patch = {};
+    const c = document.getElementById('bkCategory').value.trim(); if (c) patch.category = c;
+    const q = document.getElementById('bkQuality').value.trim(); if (q) patch.quality = q;
+    const y = document.getElementById('bkYear').value.trim(); if (y) patch.year = y;
+    const b = document.getElementById('bkBadge').value.trim(); if (b) patch.badge = b;
+    const p = document.getElementById('bkPoster').value.trim(); if (p) patch.poster = p;
+    const bn = document.getElementById('bkBanner').value.trim(); if (bn) patch.banner = bn;
+    const at = document.getElementById('bkAddTags').value.split(',').map((t) => t.trim()).filter(Boolean);
+    if (at.length) patch.addTags = at;
+    const rt = document.getElementById('bkRemoveTags').value.split(',').map((t) => t.trim()).filter(Boolean);
+    if (rt.length) patch.removeTags = rt;
+    const hv = document.getElementById('bkHidden').value;
+    if (hv === 'true') patch.hidden = true; else if (hv === 'false') patch.hidden = false;
+    const fv = document.getElementById('bkFeatured').value;
+    if (fv === 'true') patch.featured = true; else if (fv === 'false') patch.featured = false;
+    const hero = document.getElementById('bkHero').value;
+    if (hero === 'add') patch.addToHero = true; else if (hero === 'remove') patch.removeFromHero = true;
+
+    const res = await apiJson('/api/media/bulk-update', {
       method: 'POST',
-      body: JSON.stringify({ seriesId }),
+      body: JSON.stringify({ slugs: Array.from(selectedSlugs), patch }),
     });
-    showToast('mgrStatus', `Deleted series "${seriesTitle}" (${res.removedCount} episodes removed, v${res.version}).`, 'ok');
+    closeBulkModal();
+    showToast('mgrStatus', `Updated ${res.updatedCount} items live (v${res.version})!`, 'ok');
     await refreshState();
   } catch (err) {
-    showToast('mgrStatus', 'Series delete failed: ' + err.message, 'err');
+    showToast('bulkStatus', err.message, 'err');
   }
 }
 
@@ -1028,13 +2034,10 @@ async function deleteSelectedBulk() {
 }
 
 async function deleteSlugs(slugs, label) {
-  if (!confirm(`Delete "${label}" from catalog & vault? Both Website and Android App will update live.`)) return;
+  if (!confirm(`Delete "${label}" from catalog & vault?`)) return;
   try {
     showToast('mgrStatus', 'Deleting from GitHub...');
-    const res = await apiJson('/api/media/delete', {
-      method: 'POST',
-      body: JSON.stringify({ slugs }),
-    });
+    const res = await apiJson('/api/media/delete', { method: 'POST', body: JSON.stringify({ slugs }) });
     for (const s of slugs) selectedSlugs.delete(s);
     showToast('mgrStatus', `Deleted ${res.removedCount} item(s). Remaining: ${res.remainingItems} (v${res.version}).`, 'ok');
     await refreshState();
@@ -1043,12 +2046,235 @@ async function deleteSlugs(slugs, label) {
   }
 }
 
+async function deleteSeriesById(seriesId, title, season) {
+  const label = season !== null ? `Season ${season} of "${title}"` : `ALL episodes of "${title}"`;
+  if (!confirm(`Delete ${label}?`)) return;
+  try {
+    showToast('seriesStatus', 'Deleting from GitHub...');
+    const body = season !== null ? { seriesId, season } : { seriesId };
+    const res = await apiJson('/api/media/delete', { method: 'POST', body: JSON.stringify(body) });
+    showToast('seriesStatus', `Removed ${res.removedCount} episode(s) (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('seriesStatus', err.message, 'err');
+  }
+}
+
+/* Series & Category Manager */
+function renderSeriesTab() {
+  const box = document.getElementById('seriesList');
+  box.innerHTML = '';
+  const series = state.diagnostics?.seriesList || [];
+  if (series.length === 0) {
+    box.appendChild(makeEl('p', 'sub', 'No multi-episode series found yet.'));
+    return;
+  }
+  for (const s of series) {
+    const row = makeEl('div', 'series-row');
+    const img = makeEl('img', 'cat-thumb');
+    img.src = s.poster || '';
+    const info = makeEl('div', 'cat-info');
+    const t = makeEl('div', 'cat-title', s.seriesTitle);
+    const m = makeEl('div', 'cat-meta', `${s.seriesId} • ${s.category} • Seasons: ${(s.seasons || []).join(', ')} • ${s.episodeCount} episodes${s.hiddenCount ? ` • ${s.hiddenCount} hidden` : ''}`);
+    info.append(t, m);
+
+    const acts = makeEl('div', 'cat-actions');
+    const editBtn = makeEl('button', 'btn-sec btn-sm', 'Edit Series');
+    editBtn.onclick = () => openSeriesModal(s);
+    acts.appendChild(editBtn);
+
+    if ((s.seasons || []).length > 1) {
+      for (const sn of s.seasons) {
+        const dSeason = makeEl('button', 'btn-ghost btn-sm', `Del S${sn}`);
+        dSeason.onclick = () => deleteSeriesById(s.seriesId, s.seriesTitle, sn);
+        acts.appendChild(dSeason);
+      }
+    }
+    const delBtn = makeEl('button', 'btn-red btn-sm', 'Delete Series');
+    delBtn.onclick = () => deleteSeriesById(s.seriesId, s.seriesTitle, null);
+    acts.appendChild(delBtn);
+
+    row.append(img, info, acts);
+    box.appendChild(row);
+  }
+}
+
+function openSeriesModal(s) {
+  editingSeriesId = s.seriesId;
+  hideToast('seriesModalStatus');
+  document.getElementById('seriesModalHeading').textContent = `Edit Series: ${s.seriesTitle}`;
+  document.getElementById('srId').value = s.seriesId;
+  document.getElementById('srTitle').value = s.seriesTitle;
+  document.getElementById('srCategory').value = s.category || '';
+  document.getElementById('srYear').value = '';
+  document.getElementById('srQuality').value = '';
+  document.getElementById('srPoster').value = s.poster || '';
+  document.getElementById('srBanner').value = s.banner || '';
+  document.getElementById('srPosterFile').value = '';
+  updateImgPreview('srPosterPrev', s.poster || '');
+  updateImgPreview('srBannerPrev', s.banner || '');
+  document.getElementById('srTags').value = '';
+  document.getElementById('srDescPrefix').value = '';
+  document.getElementById('srHeroBadge').value = '';
+  document.getElementById('srHidden').value = '';
+  document.getElementById('srFeatured').value = '';
+  const scope = document.getElementById('srSeasonScope');
+  scope.innerHTML = '<option value="">All Seasons</option>';
+  (s.seasons || []).forEach((sn) => {
+    const o = document.createElement('option');
+    o.value = String(sn);
+    o.textContent = `Season ${sn} Only`;
+    scope.appendChild(o);
+  });
+  document.getElementById('seriesModal').classList.remove('hidden');
+}
+
+function closeSeriesModal() {
+  document.getElementById('seriesModal').classList.add('hidden');
+}
+
+async function saveSeriesModal() {
+  try {
+    showToast('seriesModalStatus', 'Updating series episodes live...');
+    const scopeVal = document.getElementById('srSeasonScope').value;
+    const payload = {
+      seriesId: editingSeriesId,
+      newSeriesId: document.getElementById('srId').value.trim(),
+      seriesTitle: document.getElementById('srTitle').value.trim(),
+      category: document.getElementById('srCategory').value.trim(),
+      year: document.getElementById('srYear').value.trim(),
+      quality: document.getElementById('srQuality').value.trim(),
+      poster: document.getElementById('srPoster').value.trim(),
+      banner: document.getElementById('srBanner').value.trim(),
+      descriptionPrefix: document.getElementById('srDescPrefix').value.trim(),
+      heroBadge: document.getElementById('srHeroBadge').value.trim(),
+      seasonFilter: scopeVal ? Number(scopeVal) : null,
+    };
+    const tagsStr = document.getElementById('srTags').value.trim();
+    if (tagsStr) payload.tags = tagsStr.split(',').map((t) => t.trim()).filter(Boolean);
+    const hv = document.getElementById('srHidden').value;
+    if (hv === 'true') payload.hidden = true; else if (hv === 'false') payload.hidden = false;
+    const fv = document.getElementById('srFeatured').value;
+    if (fv === 'true') payload.featured = true; else if (fv === 'false') payload.featured = false;
+
+    const fIn = document.getElementById('srPosterFile');
+    if (fIn.files && fIn.files[0]) {
+      const f = fIn.files[0];
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      payload.posterUpload = {
+        filename: `${editingSeriesId}-${Date.now()}.${ext}`,
+        base64: await fileToBase64(f),
+      };
+    }
+
+    const res = await apiJson('/api/series/update', { method: 'POST', body: JSON.stringify(payload) });
+    closeSeriesModal();
+    showToast('seriesStatus', `Updated ${res.updatedCount} episode(s) in "${payload.seriesTitle}" (v${res.version})!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('seriesModalStatus', err.message, 'err');
+  }
+}
+
+function renderCategoryManager() {
+  const counts = state.diagnostics?.categoryStats || {};
+  const presentCats = Object.keys(counts);
+  const savedOrder = state.catalog.siteConfig?.categoryOrder || [];
+  categoryOrderDraft = [
+    ...savedOrder.filter((c) => presentCats.includes(c)),
+    ...presentCats.filter((c) => !savedOrder.includes(c)),
+  ];
+  hiddenCategoriesDraft = new Set(state.catalog.siteConfig?.hiddenCategories || []);
+
+  const renSel = document.getElementById('catRenameFrom');
+  renSel.innerHTML = '';
+  for (const c of presentCats) {
+    const o = document.createElement('option');
+    o.value = c;
+    o.textContent = `${c} (${counts[c]})`;
+    renSel.appendChild(o);
+  }
+  renderCategoryOrderRows();
+}
+
+function renderCategoryOrderRows() {
+  const box = document.getElementById('catOrderList');
+  box.innerHTML = '';
+  const counts = state.diagnostics?.categoryStats || {};
+  categoryOrderDraft.forEach((cat, idx) => {
+    const row = makeEl('div', 'cat-mgr-row');
+    const isHidden = hiddenCategoriesDraft.has(cat);
+    const info = makeEl('div', 'cat-info');
+    const t = makeEl('div', 'cat-title', `${idx + 1}. ${cat}`);
+    if (isHidden) t.appendChild(makeEl('span', 'badge hidden-b', 'HIDDEN ON SITE'));
+    info.append(t, makeEl('div', 'cat-meta', `${counts[cat] || 0} item(s)`));
+
+    const up = makeEl('button', 'btn-sec btn-sm', 'Up');
+    up.disabled = idx === 0;
+    up.onclick = () => {
+      [categoryOrderDraft[idx - 1], categoryOrderDraft[idx]] = [categoryOrderDraft[idx], categoryOrderDraft[idx - 1]];
+      renderCategoryOrderRows();
+    };
+    const dn = makeEl('button', 'btn-sec btn-sm', 'Down');
+    dn.disabled = idx === categoryOrderDraft.length - 1;
+    dn.onclick = () => {
+      [categoryOrderDraft[idx + 1], categoryOrderDraft[idx]] = [categoryOrderDraft[idx], categoryOrderDraft[idx + 1]];
+      renderCategoryOrderRows();
+    };
+    const tog = makeEl('button', 'btn-ghost btn-sm', isHidden ? 'Show' : 'Hide');
+    tog.onclick = () => {
+      if (hiddenCategoriesDraft.has(cat)) hiddenCategoriesDraft.delete(cat);
+      else hiddenCategoriesDraft.add(cat);
+      renderCategoryOrderRows();
+    };
+    row.append(info, up, dn, tog);
+    box.appendChild(row);
+  });
+}
+
+async function saveCategorySettings() {
+  try {
+    showToast('catMgrStatus', 'Saving category order & visibility...');
+    const res = await apiJson('/api/categories/manage', {
+      method: 'POST',
+      body: JSON.stringify({
+        categoryOrder: categoryOrderDraft,
+        hiddenCategories: Array.from(hiddenCategoriesDraft),
+      }),
+    });
+    showToast('catMgrStatus', `Saved category settings live (v${res.version})!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('catMgrStatus', err.message, 'err');
+  }
+}
+
+async function renameCategoryLive() {
+  const from = document.getElementById('catRenameFrom').value;
+  const to = document.getElementById('catRenameTo').value.trim();
+  if (!from || !to) return showToast('catMgrStatus', 'Choose existing category and type new name.', 'err');
+  if (!confirm(`Rename all items in "${from}" to "${to}"?`)) return;
+  try {
+    showToast('catMgrStatus', 'Renaming category...');
+    const res = await apiJson('/api/categories/manage', {
+      method: 'POST',
+      body: JSON.stringify({ renameFrom: from, renameTo: to }),
+    });
+    document.getElementById('catRenameTo').value = '';
+    showToast('catMgrStatus', `Renamed ${res.renamedCount} item(s) to "${to}" (v${res.version})!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('catMgrStatus', err.message, 'err');
+  }
+}
+
+/* Hero Tab */
 function getAllShowChoices() {
   const map = new Map();
   for (const it of state.catalog.items || []) {
     const id = it.seriesId || it.slug;
     if (!map.has(id)) {
-      map.set(id, { id, title: it.seriesTitle || it.title, category: it.category });
+      map.set(id, { id, title: it.seriesTitle || it.title, category: it.category, poster: it.poster || '', heroBadge: it.heroBadge || '' });
     }
   }
   return Array.from(map.values());
@@ -1056,9 +2282,14 @@ function getAllShowChoices() {
 
 function renderHeroTab() {
   document.getElementById('heroTitleInput').value = state.catalog.heroTitle || 'Today Special';
+  document.getElementById('heroShowToggle').checked = state.catalog.siteConfig?.showHeroSection !== false;
   heroOrderDraft = [...(state.catalog.heroSlugs || [])];
-
+  heroBadgesDraft = {};
   const choices = getAllShowChoices();
+  for (const c of choices) {
+    if (c.heroBadge) heroBadgesDraft[c.id] = c.heroBadge;
+  }
+
   const sel = document.getElementById('heroAddSelect');
   sel.innerHTML = '';
   for (const c of choices) {
@@ -1072,47 +2303,81 @@ function renderHeroTab() {
 
 function renderHeroOrderList() {
   const box = document.getElementById('heroOrderList');
+  const strip = document.getElementById('heroPreviewStrip');
   box.innerHTML = '';
+  strip.innerHTML = '';
   const choices = getAllShowChoices();
+  const heading = document.getElementById('heroTitleInput').value.trim() || 'Today Special';
+
   if (heroOrderDraft.length === 0) {
-    box.innerHTML = '<p class="sub">No featured items selected. App will fall back to default items.</p>';
+    box.appendChild(makeEl('p', 'sub', 'No featured items selected. Website falls back to default items.'));
     return;
   }
+
   heroOrderDraft.forEach((id, idx) => {
     const match = choices.find((c) => c.id === id);
-    const row = document.createElement('div');
-    row.className = 'hero-item';
-    const txt = document.createElement('div');
-    txt.style.flex = '1';
-    txt.textContent = `${idx + 1}. ${match ? match.title : id}`;
-    const up = document.createElement('button');
-    up.className = 'btn-sec';
-    up.textContent = 'Up';
+    const row = makeEl('div', 'hero-item');
+    const thumb = makeEl('img', 'art-preview-sm');
+    thumb.src = match?.poster || '';
+
+    const txt = makeEl('div', '');
+    txt.style.cssText = 'flex:1;min-width:160px;';
+    const titleEl = makeEl('div', 'cat-title', `${idx + 1}. ${match ? match.title : id}`);
+    if (!match) titleEl.appendChild(makeEl('span', 'badge err-b', 'MISSING'));
+    txt.append(titleEl, makeEl('div', 'cat-meta', match ? `${match.category} • ${id}` : id));
+
+    const badgeIn = document.createElement('input');
+    badgeIn.placeholder = `Badge (${heading})`;
+    badgeIn.value = heroBadgesDraft[id] || '';
+    badgeIn.style.width = '150px';
+    badgeIn.oninput = () => { heroBadgesDraft[id] = badgeIn.value; renderHeroPreviewStrip(choices, heading); };
+
+    const topBtn = makeEl('button', 'btn-ghost btn-sm', 'Top');
+    topBtn.disabled = idx === 0;
+    topBtn.onclick = () => {
+      heroOrderDraft.splice(idx, 1);
+      heroOrderDraft.unshift(id);
+      renderHeroOrderList();
+    };
+    const up = makeEl('button', 'btn-sec btn-sm', 'Up');
     up.disabled = idx === 0;
     up.onclick = () => {
       [heroOrderDraft[idx - 1], heroOrderDraft[idx]] = [heroOrderDraft[idx], heroOrderDraft[idx - 1]];
       renderHeroOrderList();
     };
-    const dn = document.createElement('button');
-    dn.className = 'btn-sec';
-    dn.textContent = 'Down';
+    const dn = makeEl('button', 'btn-sec btn-sm', 'Down');
     dn.disabled = idx === heroOrderDraft.length - 1;
     dn.onclick = () => {
       [heroOrderDraft[idx + 1], heroOrderDraft[idx]] = [heroOrderDraft[idx], heroOrderDraft[idx + 1]];
       renderHeroOrderList();
     };
-    const rm = document.createElement('button');
-    rm.className = 'btn-red';
-    rm.textContent = 'Remove';
+    const rm = makeEl('button', 'btn-red btn-sm', 'Remove');
     rm.onclick = () => {
       heroOrderDraft.splice(idx, 1);
       renderHeroOrderList();
     };
-    row.appendChild(txt);
-    row.appendChild(up);
-    row.appendChild(dn);
-    row.appendChild(rm);
+    row.append(thumb, txt, badgeIn, topBtn, up, dn, rm);
     box.appendChild(row);
+  });
+
+  renderHeroPreviewStrip(choices, heading);
+}
+
+function renderHeroPreviewStrip(choices, heading) {
+  const strip = document.getElementById('heroPreviewStrip');
+  strip.innerHTML = '';
+  heroOrderDraft.forEach((id) => {
+    const m = choices.find((c) => c.id === id);
+    if (!m) return;
+    const card = makeEl('div', 'hero-preview-card');
+    const img = makeEl('img');
+    img.src = m.poster || '';
+    card.append(
+      img,
+      makeEl('span', 'hero-preview-badge', (heroBadgesDraft[id] || '').trim() || heading),
+      makeEl('span', 'hero-preview-title', m.title)
+    );
+    strip.appendChild(card);
   });
 }
 
@@ -1130,7 +2395,12 @@ async function saveHeroBanner() {
     const heroTitle = document.getElementById('heroTitleInput').value.trim() || 'Today Special';
     const res = await apiJson('/api/hero', {
       method: 'POST',
-      body: JSON.stringify({ heroTitle, heroSlugs: heroOrderDraft }),
+      body: JSON.stringify({
+        heroTitle,
+        heroSlugs: heroOrderDraft,
+        showHeroSection: document.getElementById('heroShowToggle').checked,
+        heroBadges: heroBadgesDraft,
+      }),
     });
     showToast('heroStatus', `Saved "${res.heroTitle}" (${res.heroSlugs.length} items, v${res.version}) live!`, 'ok');
     await refreshState();
@@ -1139,20 +2409,219 @@ async function saveHeroBanner() {
   }
 }
 
+/* Site Settings Tab */
+function renderSiteTab() {
+  const sc = state.catalog.siteConfig || {};
+  document.getElementById('scBrandName').value = sc.brandName || 'LUMINA';
+  document.getElementById('scTagline').value = sc.tagline || 'Cinema Studio';
+  document.getElementById('scLogoUrl').value = sc.logoUrl || '';
+  document.getElementById('scAnnText').value = sc.announcementText || '';
+  document.getElementById('scAnnColor').value = sc.announcementColor || 'blue';
+  document.getElementById('scAnnEnabled').checked = Boolean(sc.announcementEnabled);
+  document.getElementById('scDefaultTheme').value = sc.defaultTheme || 'light';
+  document.getElementById('scExploreHeading').value = sc.exploreHeading || 'Explore';
+  document.getElementById('scSearchPlaceholder').value = sc.searchPlaceholder || 'Search shows, movies, music...';
+  document.getElementById('scLiveSync').value = sc.liveSyncSeconds ?? 60;
+  document.getElementById('scStreamBase').value = state.catalog.streamBaseUrl || '';
+  document.getElementById('scFooterText').value = sc.footerText || '';
+  document.getElementById('scAutoPlay').checked = sc.autoPlayNextDefault !== false;
+  document.getElementById('scShowHero').checked = sc.showHeroSection !== false;
+  document.getElementById('scMaintMode').checked = Boolean(sc.maintenanceMode);
+  document.getElementById('scMaintMsg').value = sc.maintenanceMessage || '';
+  renderSitePreview();
+}
+
+function renderSitePreview() {
+  const box = document.getElementById('sitePreviewBox');
+  const theme = document.getElementById('scDefaultTheme').value;
+  box.className = 'site-preview-box' + (theme === 'dark' ? ' dark' : '');
+  box.innerHTML = '';
+
+  const brand = document.getElementById('scBrandName').value.trim() || 'LUMINA';
+  const tagline = document.getElementById('scTagline').value.trim() || 'Cinema Studio';
+  const maint = document.getElementById('scMaintMode').checked;
+
+  if (maint) {
+    const m = makeEl('div', '', '');
+    m.style.cssText = 'padding:24px;text-align:center;';
+    m.append(makeEl('strong', '', `${brand} — Maintenance Mode Active`), makeEl('div', '', document.getElementById('scMaintMsg').value.trim() || 'We are updating the library. Please check back shortly.'));
+    box.appendChild(m);
+    return;
+  }
+
+  const head = makeEl('div', 'site-preview-head');
+  const left = makeEl('div', '');
+  left.append(makeEl('strong', '', brand + ' '), makeEl('span', '', `• ${tagline}`));
+  left.lastChild.style.opacity = '0.65';
+  left.lastChild.style.fontSize = '12px';
+  head.append(left, makeEl('span', '', theme === 'dark' ? 'Dark Default' : 'Light Default'));
+  box.appendChild(head);
+
+  if (document.getElementById('scAnnEnabled').checked && document.getElementById('scAnnText').value.trim()) {
+    const col = document.getElementById('scAnnColor').value;
+    box.appendChild(makeEl('div', `site-preview-announce ann-${col}`, document.getElementById('scAnnText').value.trim()));
+  }
+}
+
+async function saveSiteSettings() {
+  try {
+    showToast('siteStatus', 'Saving live site settings...');
+    const res = await apiJson('/api/site-config', {
+      method: 'POST',
+      body: JSON.stringify({
+        streamBaseUrl: document.getElementById('scStreamBase').value.trim(),
+        siteConfig: {
+          brandName: document.getElementById('scBrandName').value.trim() || 'LUMINA',
+          tagline: document.getElementById('scTagline').value.trim(),
+          logoUrl: document.getElementById('scLogoUrl').value.trim(),
+          announcementEnabled: document.getElementById('scAnnEnabled').checked,
+          announcementText: document.getElementById('scAnnText').value.trim(),
+          announcementColor: document.getElementById('scAnnColor').value,
+          defaultTheme: document.getElementById('scDefaultTheme').value,
+          autoPlayNextDefault: document.getElementById('scAutoPlay').checked,
+          showHeroSection: document.getElementById('scShowHero').checked,
+          exploreHeading: document.getElementById('scExploreHeading').value.trim() || 'Explore',
+          searchPlaceholder: document.getElementById('scSearchPlaceholder').value.trim(),
+          footerText: document.getElementById('scFooterText').value.trim(),
+          liveSyncSeconds: Number(document.getElementById('scLiveSync').value || 0),
+          maintenanceMode: document.getElementById('scMaintMode').checked,
+          maintenanceMessage: document.getElementById('scMaintMsg').value.trim(),
+        },
+      }),
+    });
+    showToast('siteStatus', `Live site settings updated (v${res.version})! Website refreshes within ~30s.`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('siteStatus', err.message, 'err');
+  }
+}
+
+/* Raw JSON & History */
+function switchRawTarget(target) {
+  rawTarget = target;
+  document.getElementById('rawBtnCatalog').className = target === 'catalog' ? 'btn-sec btn-sm' : 'btn-ghost btn-sm';
+  document.getElementById('rawBtnVault').className = target === 'vault' ? 'btn-sec btn-sm' : 'btn-ghost btn-sm';
+  reloadRawEditor();
+}
+
+function reloadRawEditor() {
+  const data = rawTarget === 'vault' ? state.vault : state.catalog;
+  document.getElementById('rawJsonEditor').value = JSON.stringify(data, null, 2);
+  hideToast('rawStatus');
+}
+
+function formatRawJson() {
+  try {
+    const parsed = JSON.parse(document.getElementById('rawJsonEditor').value);
+    document.getElementById('rawJsonEditor').value = JSON.stringify(parsed, null, 2);
+    showToast('rawStatus', `Valid JSON (${rawTarget}.json).`, 'ok');
+  } catch (err) {
+    showToast('rawStatus', 'JSON Syntax Error: ' + err.message, 'err');
+  }
+}
+
+async function saveRawJson() {
+  try {
+    const parsed = JSON.parse(document.getElementById('rawJsonEditor').value);
+    if (!confirm(`Commit raw changes to ${rawTarget}.json live?`)) return;
+    showToast('rawStatus', `Committing ${rawTarget}.json...`);
+    const payload = {
+      message: document.getElementById('rawCommitMsg').value.trim() || `Studio: update ${rawTarget}.json`,
+      ...(rawTarget === 'vault' ? { vault: parsed } : { catalog: parsed }),
+    };
+    const res = await apiJson('/api/raw-save', { method: 'POST', body: JSON.stringify(payload) });
+    showToast('rawStatus', `Committed ${rawTarget}.json live (v${res.version}, ${res.commitSha.slice(0,7)})!`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('rawStatus', 'Save failed: ' + err.message, 'err');
+  }
+}
+
+async function loadCommits() {
+  try {
+    showToast('commitsStatus', 'Fetching GitHub commit history...');
+    const res = await apiJson('/api/commits');
+    hideToast('commitsStatus');
+    const tbody = document.getElementById('commitsBody');
+    tbody.innerHTML = '';
+    for (const c of res.commits || []) {
+      const tr = document.createElement('tr');
+      const tdSha = document.createElement('td');
+      const link = document.createElement('a');
+      link.href = c.url || '#';
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.className = 'mono';
+      link.textContent = c.shortSha;
+      tdSha.appendChild(link);
+      tr.append(
+        tdSha,
+        makeEl('td', '', (c.message || '').split('\n')[0]),
+        makeEl('td', '', c.author || ''),
+        makeEl('td', '', c.date ? new Date(c.date).toLocaleString() : '')
+      );
+      tbody.appendChild(tr);
+    }
+  } catch (err) {
+    showToast('commitsStatus', err.message, 'err');
+  }
+}
+
+/* Health & Backup */
 function renderHealthTab() {
   const d = state.diagnostics || {};
   document.getElementById('healthSummary').textContent =
     `Catalog items: ${d.totalItems || 0} | Vault entries: ${d.vaultEntries || 0} | Latest Commit: ${(state.headSha || '').slice(0, 7)}`;
+
+  const grid = document.getElementById('diagGrid');
+  grid.innerHTML = '';
+  const src = d.sourceStats || {};
+  const boxes = [
+    [src.youtube || 0, 'YouTube Sources'],
+    [src.drive || 0, 'Google Drive Sources'],
+    [src.r2 || 0, 'Cloudflare R2 Sources'],
+    [src.direct || 0, 'Direct URLs'],
+    [(d.orphanVaultSlugs || []).length, 'Orphan Vault Keys'],
+    [(d.missingVaultSlugs || []).length, 'Missing Vault Keys'],
+    [(d.brokenHeroSlugs || []).length, 'Broken Hero Slugs'],
+    [(d.legacyAndroidNotes || 0), 'Legacy Android Notes'],
+  ];
+  for (const [val, lbl] of boxes) {
+    const b = makeEl('div', 'diag-box');
+    const st = makeEl('strong', '', val);
+    if ((lbl.includes('Orphan') || lbl.includes('Missing') || lbl.includes('Broken') || lbl.includes('Legacy')) && val > 0) {
+      st.style.color = 'var(--amber)';
+    }
+    b.append(st, makeEl('span', '', lbl));
+    grid.appendChild(b);
+  }
+
   document.getElementById('healthDetails').textContent = JSON.stringify(
     {
       orphanVaultSlugs: d.orphanVaultSlugs || [],
       missingVaultSlugs: d.missingVaultSlugs || [],
+      duplicateSlugs: d.duplicateSlugs || [],
+      brokenHeroSlugs: d.brokenHeroSlugs || [],
+      missingPosterSlugs: d.missingPosterSlugs || [],
+      legacyAndroidNotes: d.legacyAndroidNotes || 0,
       lastCommitMessage: state.commitMessage || '',
       lastCommitDate: state.commitDate || '',
     },
     null,
     2
   );
+}
+
+async function pingWebsiteWorker() {
+  const targetUrl = document.getElementById('workerHealthUrl').value.trim();
+  if (!targetUrl) return showToast('workerHealthStatus', 'Enter your lumina-stream Worker URL first.', 'err');
+  try {
+    showToast('workerHealthStatus', 'Pinging /api/health...');
+    const res = await apiJson('/api/test-stream', { method: 'POST', body: JSON.stringify({ targetUrl }) });
+    showToast('workerHealthStatus', res.ok ? `Worker ONLINE (${res.status}): ${res.body}` : `Worker check failed: ${res.error || res.status}`, res.ok ? 'ok' : 'err');
+  } catch (err) {
+    showToast('workerHealthStatus', err.message, 'err');
+  }
 }
 
 async function cleanOrphanVault() {
@@ -1165,10 +2634,18 @@ async function cleanOrphanVault() {
   }
 }
 
+async function cleanLegacyNotes() {
+  try {
+    const res = await apiJson('/api/maintenance/clean-notes', { method: 'POST' });
+    showToast('healthStatus', `Cleaned ${res.cleaned} legacy format note(s) (v${res.version}).`, 'ok');
+    await refreshState();
+  } catch (err) {
+    showToast('healthStatus', err.message, 'err');
+  }
+}
+
 function downloadBackup() {
-  const blob = new Blob([JSON.stringify({ catalog: state.catalog, vault: state.vault }, null, 2)], {
-    type: 'application/json',
-  });
+  const blob = new Blob([JSON.stringify({ catalog: state.catalog, vault: state.vault }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `lumina-backup-${state.catalog.version || Date.now()}.json`;
@@ -1177,24 +2654,27 @@ function downloadBackup() {
 
 async function restoreBackupNow() {
   const input = document.getElementById('restoreFile');
-  if (!input.files || !input.files[0]) {
-    showToast('restoreStatus', 'Please choose a backup JSON file first.', 'err');
-    return;
-  }
+  if (!input.files || !input.files[0]) return showToast('restoreStatus', 'Please choose a backup JSON file first.', 'err');
   if (!confirm('Overwrite live catalog.json and vault.json from this backup?')) return;
   try {
     const text = await input.files[0].text();
     const parsed = JSON.parse(text);
-    const res = await apiJson('/api/maintenance/restore', {
-      method: 'POST',
-      body: JSON.stringify(parsed),
-    });
+    const res = await apiJson('/api/maintenance/restore', { method: 'POST', body: JSON.stringify(parsed) });
     showToast('restoreStatus', `Restored ${res.totalItems} items live (v${res.version})!`, 'ok');
     await refreshState();
   } catch (err) {
     showToast('restoreStatus', 'Restore failed: ' + err.message, 'err');
   }
 }
+
+/* Global Keyboard Shortcuts */
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!document.getElementById('editModal').classList.contains('hidden')) closeEditModal();
+    if (!document.getElementById('bulkModal').classList.contains('hidden')) closeBulkModal();
+    if (!document.getElementById('seriesModal').classList.contains('hidden')) closeSeriesModal();
+  }
+});
 
 boot();
 </script>

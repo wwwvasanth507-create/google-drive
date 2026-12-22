@@ -26,8 +26,29 @@ export interface MediaItem {
   episode?: number;
   featured?: boolean;
   heroBadge?: string;
+  hidden?: boolean;
   tags: string[];
   chapters: MediaChapter[];
+}
+
+export interface SiteConfig {
+  brandName?: string;
+  tagline?: string;
+  logoUrl?: string;
+  announcementText?: string;
+  announcementEnabled?: boolean;
+  announcementColor?: 'blue' | 'amber' | 'rose' | 'green';
+  defaultTheme?: 'light' | 'dark';
+  autoPlayNextDefault?: boolean;
+  showHeroSection?: boolean;
+  exploreHeading?: string;
+  searchPlaceholder?: string;
+  footerText?: string;
+  categoryOrder?: string[];
+  hiddenCategories?: string[];
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  liveSyncSeconds?: number;
 }
 
 export interface CatalogShow {
@@ -49,6 +70,7 @@ export interface CatalogDatabase {
   streamBaseUrl?: string;
   heroTitle?: string;
   heroSlugs?: string[];
+  siteConfig?: SiteConfig;
   items: MediaItem[];
 }
 

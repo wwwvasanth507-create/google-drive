@@ -1453,3 +1453,90 @@ a {
   box-shadow: 0 8px 20px rgba(26, 115, 232, 0.4);
 }
 
+/* Live Cloud Studio Site Controls */
+.lm-announce {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  border: 1px solid var(--border-line);
+  background: var(--bg-surface);
+  color: var(--text-ink);
+  text-align: center;
+}
+
+.lm-announce-blue {
+  border-color: rgba(26, 115, 232, 0.35);
+  background: rgba(26, 115, 232, 0.1);
+  color: var(--accent-blue);
+}
+
+.lm-announce-amber {
+  border-color: rgba(217, 119, 6, 0.4);
+  background: rgba(217, 119, 6, 0.12);
+  color: var(--accent-amber);
+}
+
+.lm-announce-rose {
+  border-color: rgba(234, 67, 53, 0.4);
+  background: rgba(234, 67, 53, 0.12);
+  color: var(--accent-rose);
+}
+
+.lm-announce-green {
+  border-color: rgba(22, 163, 74, 0.4);
+  background: rgba(22, 163, 74, 0.12);
+  color: var(--accent-green);
+}
+
+.lm-footer {
+  margin: 24px 0 8px;
+  padding: 14px 16px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border-line);
+}
+
+.lm-footer-mob {
+  margin-bottom: 86px;
+}
+
+.lm-maintenance {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg-page);
+}
+
+.lm-maintenance-card {
+  max-width: 440px;
+  width: 100%;
+  text-align: center;
+  padding: 36px 28px;
+  border-radius: 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-line);
+  box-shadow: var(--shadow-md);
+}
+
+.lm-maintenance-card .lm-brand-logo {
+  margin: 0 auto 14px;
+  width: 56px;
+  height: 56px;
+}
+
+.lm-maintenance-card h1 {
+  font-family: var(--font-display);
+  margin: 0 0 10px;
+}
+
+.lm-maintenance-card p {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+

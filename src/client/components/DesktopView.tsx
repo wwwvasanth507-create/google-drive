@@ -11,12 +11,13 @@ import {
   Shuffle,
   Sun,
 } from 'lucide-react';
-import type { CatalogShow, MediaItem } from '../../shared/catalog';
+import type { CatalogShow, MediaItem, SiteConfig } from '../../shared/catalog';
 import type { ThemeMode, UpNextRecommendation, WatchProgressEntry } from '../data/preferences';
 import { CinemaPlayer } from './CinemaPlayer';
 
 interface DesktopViewProps {
   shows: CatalogShow[];
+  categories: string[];
   heroTitle: string;
   featuredShows: CatalogShow[];
   filteredShows: CatalogShow[];
@@ -30,6 +31,8 @@ interface DesktopViewProps {
   activeCategory: string;
   searchQuery: string;
   theme: ThemeMode;
+  siteConfig: SiteConfig;
+  streamBaseUrl: string;
   watchProgress: Record<string, WatchProgressEntry>;
   playRequestNonce: number;
   requestedStartAt: number;
@@ -54,7 +57,8 @@ function formatClock(seconds: number): string {
 }
 
 export function DesktopView({
-  shows,
+  shows: _shows,
+  categories,
   heroTitle,
   featuredShows,
   filteredShows,
@@ -68,6 +72,8 @@ export function DesktopView({
   activeCategory,
   searchQuery,
   theme,
+  siteConfig,
+  streamBaseUrl,
   watchProgress,
   playRequestNonce,
   requestedStartAt,
@@ -81,7 +87,14 @@ export function DesktopView({
   onProgressUpdate,
 }: DesktopViewProps) {
   const resumeTime = watchProgress[activeItem.slug]?.currentTime || 0;
-  const categories = ['All', ...Array.from(new Set(shows.map((s) => s.category)))];
+  const brandName = siteConfig.brandName || 'LUMINA';
+  const tagline = siteConfig.tagline || 'Cinema Studio';
+  const logoUrl = siteConfig.logoUrl || '/logo.jpg';
+  const exploreHeading = siteConfig.exploreHeading || 'Explore';
+  const searchPlaceholder = siteConfig.searchPlaceholder || 'Search shows, movies, music...';
+  const showAnnouncement = Boolean(
+    siteConfig.announcementEnabled && siteConfig.announcementText?.trim()
+  );
   const [selectedSeason, setSelectedSeason] = useState<number>(activeItem.season || 1);
 
   useEffect(() => {
@@ -94,10 +107,10 @@ export function DesktopView({
     <div className="pc-shell">
       <aside className="pc-sidebar">
         <div className="pc-brand">
-          <img src="/logo.jpg" alt="LUMINA" className="lm-brand-logo" />
+          <img src={logoUrl} alt={brandName} className="lm-brand-logo" />
           <div>
-            <strong>LUMINA</strong>
-            <span>Cinema Studio</span>
+            <strong>{brandName}</strong>
+            <span>{tagline}</span>
           </div>
         </div>
 
@@ -133,7 +146,7 @@ export function DesktopView({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search shows, movies, music..."
+              placeholder={searchPlaceholder}
               aria-label="Search catalog"
             />
           </div>
@@ -158,10 +171,17 @@ export function DesktopView({
           </div>
         </header>
 
+        {showAnnouncement && (
+          <div className={`lm-announce lm-announce-${siteConfig.announcementColor || 'blue'}`}>
+            {siteConfig.announcementText}
+          </div>
+        )}
+
         <section id="player-stage" className="pc-theater-grid">
           <div className="pc-theater-primary">
             <CinemaPlayer
               item={activeItem}
+              streamBaseUrl={streamBaseUrl}
               prevEpisode={prevEpisode}
               nextEpisode={nextEpisode}
               autoPlayNext={autoPlayNext}
@@ -351,7 +371,7 @@ export function DesktopView({
         {/* JioHotstar-style Pure Poster Grid (NO text clutter below cards!) */}
         <section id="catalog-row" className="pc-catalog-section">
           <div className="pc-section-title-row">
-            <h2>Explore</h2>
+            <h2>{exploreHeading}</h2>
             <span>{filteredShows.length}</span>
           </div>
 
@@ -379,6 +399,10 @@ export function DesktopView({
             })}
           </div>
         </section>
+
+        {siteConfig.footerText?.trim() && (
+          <footer className="lm-footer">{siteConfig.footerText}</footer>
+        )}
       </div>
     </div>
   );

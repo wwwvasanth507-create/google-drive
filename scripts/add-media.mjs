@@ -3,7 +3,7 @@
  * LUMINA Media Catalog & Vault Manager
  * Automates adding YouTube videos, Google Drive movies/episodes, Cloudflare R2 files,
  * and Anime/Series seasons into public/data/catalog.json + src/worker/vault.json
- * so both Website and standalone Android App live-update with zero rebuilds.
+ * so the Cloudflare-hosted Website live-updates with zero rebuilds.
  */
 
 import fs from 'node:fs';
@@ -19,7 +19,6 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const CATALOG_PATH = path.join(ROOT_DIR, 'public', 'data', 'catalog.json');
 const VAULT_PATH = path.join(ROOT_DIR, 'src', 'worker', 'vault.json');
 const POSTERS_DIR = path.join(ROOT_DIR, 'public', 'posters');
-const ANDROID_ASSETS_DIR = path.join(ROOT_DIR, 'android', 'app', 'src', 'main', 'assets');
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
@@ -297,8 +296,8 @@ async function probeDriveMetadata(sourceId) {
         sizeLabel: formatSize(totalBytes),
         quality: hasHevc ? '1080p HEVC' : 'HD MKV',
         formatNote: hasHevc
-          ? 'MKV HEVC • Best in Chrome / Edge / Android App'
-          : 'MKV • Best in Chrome / Edge / Android App',
+          ? 'MKV HEVC • Best in Chrome / Edge'
+          : 'MKV • Best in Chrome / Edge',
       };
     }
 
@@ -344,7 +343,7 @@ async function probeR2Metadata(r2Url) {
       ext: isMkv ? 'mkv' : isWebm ? 'webm' : 'mp4',
       sizeLabel: len > 0 ? formatSize(len) : 'R2 CDN HD',
       quality: isMkv ? 'HD MKV' : '1080p MP4',
-      formatNote: isMkv ? 'MKV • Best in Chrome / Edge / Android App' : undefined,
+      formatNote: isMkv ? 'MKV • Best in Chrome / Edge' : undefined,
     };
   } catch {
     return defaults;
@@ -710,21 +709,16 @@ async function processSeriesBatch(opts) {
   printSummary(addedSlugs, dryRun);
 }
 
-function saveAll(catalog, vault, syncAssets) {
+function saveAll(catalog, vault, _syncAssets) {
   fs.writeFileSync(CATALOG_PATH, JSON.stringify(catalog, null, 2) + '\n', 'utf8');
   fs.writeFileSync(VAULT_PATH, JSON.stringify(vault, null, 2) + '\n', 'utf8');
-
-  if (syncAssets && fs.existsSync(ANDROID_ASSETS_DIR)) {
-    fs.copyFileSync(CATALOG_PATH, path.join(ANDROID_ASSETS_DIR, 'catalog.json'));
-    fs.copyFileSync(VAULT_PATH, path.join(ANDROID_ASSETS_DIR, 'vault.json'));
-  }
 }
 
 function printSummary(slugs, dryRun) {
   console.log(`\n${dryRun ? 'Previewed' : 'Updated'} ${slugs.length} entry(s): ${slugs.join(', ')}`);
   if (!dryRun) {
-    console.log('\nNext step to make it live on BOTH Website & installed Android APKs (no APK rebuild needed):');
-    console.log('  git add public/data/catalog.json public/posters src/worker/vault.json android/app/src/main/assets');
+    console.log('\nNext step to make it live on the Cloudflare Website (no rebuild needed):');
+    console.log('  git add public/data/catalog.json public/posters src/worker/vault.json');
     console.log('  git commit -m "Add new media content"');
     console.log('  git push origin main\n');
   }
@@ -798,7 +792,7 @@ async function main() {
       ext: isMkv ? 'mkv' : 'mp4',
       sizeLabel: String(args.size || 'R2 Bucket HD'),
       quality: isMkv ? 'HD MKV' : '1080p R2',
-      formatNote: isMkv ? 'MKV • Best in Chrome / Edge / Android App' : undefined,
+      formatNote: isMkv ? 'MKV • Best in Chrome / Edge' : undefined,
     };
   } else {
     throw new Error('Could not detect media source. Pass a valid YouTube, Google Drive, or R2 URL.');

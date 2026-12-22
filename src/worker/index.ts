@@ -5,7 +5,12 @@ export interface Env extends MediaEnv {
 }
 
 const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
-let catalogCache: { expiresAt: number; body: string } | null = null;
+let catalogCache: { expiresAt: number; body: string; version: string } | null = null;
+
+function extractCatalogVersion(rawJson: string): string {
+  const m = rawJson.match(/"version"\s*:\s*"([^"]+)"/);
+  return m?.[1] || '';
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -17,29 +22,36 @@ export default {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/data/catalog.json') {
       const now = Date.now();
-      if (catalogCache && now < catalogCache.expiresAt) {
+      const bypassCache = url.searchParams.has('fresh');
+      if (!bypassCache && catalogCache && now < catalogCache.expiresAt) {
         return new Response(catalogCache.body, {
           status: 200,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-cache',
             'X-Catalog-Source': 'live-cache',
+            ...(catalogCache.version ? { 'X-Catalog-Version': catalogCache.version } : {}),
           },
         });
       }
       try {
-        const res = await fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, {
-          signal: AbortSignal.timeout(4000),
-        });
+        const res = await fetch(
+          `${REPO_RAW_BASE}/public/data/catalog.json?t=${bypassCache ? now : Math.floor(now / 30000)}`,
+          {
+            signal: AbortSignal.timeout(4000),
+          }
+        );
         if (res.ok) {
           const text = await res.text();
-          catalogCache = { expiresAt: now + 30000, body: text };
+          const version = extractCatalogVersion(text);
+          catalogCache = { expiresAt: now + 30000, body: text, version };
           return new Response(text, {
             status: 200,
             headers: {
               'Content-Type': 'application/json; charset=utf-8',
               'Cache-Control': 'no-cache',
               'X-Catalog-Source': 'live-github',
+              ...(version ? { 'X-Catalog-Version': version } : {}),
             },
           });
         }

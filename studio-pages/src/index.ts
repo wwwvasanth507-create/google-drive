@@ -4,6 +4,7 @@ export interface StudioEnv {
   GITHUB_OWNER?: string;
   GITHUB_REPO?: string;
   GITHUB_BRANCH?: string;
+  SITE_URL?: string;
   ASSETS?: Fetcher;
 }
 
@@ -35,8 +36,29 @@ interface MediaItem {
   episode?: number;
   featured?: boolean;
   heroBadge?: string;
+  hidden?: boolean;
   tags: string[];
   chapters: MediaChapter[];
+}
+
+interface SiteConfig {
+  brandName?: string;
+  tagline?: string;
+  logoUrl?: string;
+  announcementText?: string;
+  announcementEnabled?: boolean;
+  announcementColor?: 'blue' | 'amber' | 'rose' | 'green';
+  defaultTheme?: 'light' | 'dark';
+  autoPlayNextDefault?: boolean;
+  showHeroSection?: boolean;
+  exploreHeading?: string;
+  searchPlaceholder?: string;
+  footerText?: string;
+  categoryOrder?: string[];
+  hiddenCategories?: string[];
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  liveSyncSeconds?: number;
 }
 
 interface CatalogDatabase {
@@ -44,6 +66,7 @@ interface CatalogDatabase {
   streamBaseUrl?: string;
   heroTitle?: string;
   heroSlugs?: string[];
+  siteConfig?: SiteConfig;
   items: MediaItem[];
 }
 
@@ -73,6 +96,7 @@ function getRepoConfig(env: StudioEnv) {
     branch: (env.GITHUB_BRANCH || DEFAULT_BRANCH).trim(),
     token: (env.GITHUB_TOKEN || '').trim(),
     passcode: (env.STUDIO_PASSCODE || '').trim(),
+    siteUrl: (env.SITE_URL || '').trim().replace(/\/+$/, ''),
   };
 }
 
@@ -169,7 +193,7 @@ function githubHeaders(token: string, accept = 'application/vnd.github+json'): H
   return {
     Authorization: `Bearer ${token}`,
     Accept: accept,
-    'User-Agent': 'LUMINA-Cloud-Studio/1.0',
+    'User-Agent': 'LUMINA-Cloud-Studio/2.0',
     'X-GitHub-Api-Version': '2022-11-28',
   };
 }
@@ -510,8 +534,8 @@ async function probeDriveMeta(sourceId: string) {
           sizeLabel: formatSize(total),
           quality: hasHevc ? '1080p HEVC' : 'HD MKV',
           formatNote: hasHevc
-            ? 'MKV HEVC • Best in Chrome / Edge / Android App'
-            : 'MKV • Best in Chrome / Edge / Android App',
+            ? 'MKV HEVC • Best in Chrome / Edge'
+            : 'MKV • Best in Chrome / Edge',
         }
       : {
           mimeType: ct.startsWith('video/') ? ct : 'video/mp4',
@@ -554,15 +578,35 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
   const category = String(body.category || (mode === 'series' ? 'Anime Series' : 'Movies'));
   const year = String(body.year || new Date().getUTCFullYear());
   const customPoster = normalizeExternalPosterUrl(String(body.poster || ''));
+  const customBanner = normalizeExternalPosterUrl(String(body.banner || ''));
   const customTitle = String(body.title || '').trim();
   const customSubtitle = String(body.subtitle || '').trim();
   const customDescription = String(body.description || '').trim();
+  const customBadge = String(body.badge || '').trim();
+  const customHeroBadge = String(body.heroBadge || '').trim();
   const customQuality = String(body.quality || '').trim();
   const customDuration = String(body.durationLabel || '').trim();
+  const customSize = String(body.sizeLabel || '').trim();
+  const customFormatNote = String(body.formatNote || '').trim();
+  const markFeatured = Boolean(body.featured);
+  const markHidden = Boolean(body.hidden);
   const customTags = String(body.tags || '')
     .split(',')
     .map((t) => t.trim())
     .filter(Boolean);
+  const customChapters: MediaChapter[] | null = Array.isArray(body.chapters)
+    ? body.chapters
+        .filter((c) => c && typeof c === 'object' && String((c as MediaChapter).label || '').trim())
+        .map((c) => {
+          const ch = c as Partial<MediaChapter>;
+          return {
+            label: String(ch.label || '').trim(),
+            timeSeconds: Math.max(0, Number(ch.timeSeconds) || 0),
+            description: String(ch.description || '').trim(),
+            tint: String(ch.tint || '#1a73e8').trim() || '#1a73e8',
+          };
+        })
+    : null;
   const directR2 = Boolean(body.directR2);
 
   const items: MediaItem[] = [];
@@ -616,6 +660,7 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
       : externalPosterOnly && previewThumbUrl
       ? previewThumbUrl
       : `/posters/${suggestedPosterFile}`;
+    const bannerPath = customBanner || posterPath;
 
     items.push({
       slug,
@@ -624,20 +669,26 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
         customSubtitle || (kind === 'youtube' ? `${meta.author || 'LUMINA'} • Official Feature` : `${year} • HD Stream`),
       description: customDescription || meta.description || `${title} in LUMINA Cinema.`,
       category,
-      badge: kind === 'youtube' ? 'HD VIDEO' : 'HD STREAM',
+      badge: customBadge || (kind === 'youtube' ? 'HD VIDEO' : 'HD STREAM'),
       year: meta.year || year,
       durationLabel: customDuration || meta.durationLabel || 'HD Stream',
       quality: customQuality || meta.quality || 'HD Stream',
-      sizeLabel: meta.sizeLabel || 'HD Stream',
-      ...(meta.formatNote ? { formatNote: meta.formatNote } : {}),
+      sizeLabel: customSize || meta.sizeLabel || 'HD Stream',
+      ...(customFormatNote || meta.formatNote ? { formatNote: customFormatNote || meta.formatNote } : {}),
+      ...(markFeatured ? { featured: true } : {}),
+      ...(customHeroBadge ? { heroBadge: customHeroBadge } : {}),
+      ...(markHidden ? { hidden: true } : {}),
       poster: posterPath,
-      banner: posterPath,
+      banner: bannerPath,
       directUrl: directR2 && kind === 'r2' ? link : '',
       tags: customTags.length > 0 ? customTags : meta.tags || [category, year],
-      chapters: [
-        { label: 'Opening', timeSeconds: 0, description: 'Opening sequence', tint: '#c28e36' },
-        { label: 'Highlight', timeSeconds: 60, description: 'Core showcase', tint: '#14b8a6' },
-      ],
+      chapters:
+        customChapters && customChapters.length > 0
+          ? customChapters
+          : [
+              { label: 'Opening', timeSeconds: 0, description: 'Opening sequence', tint: '#c28e36' },
+              { label: 'Highlight', timeSeconds: 60, description: 'Core showcase', tint: '#14b8a6' },
+            ],
     });
 
     vaultEntries[slug] =
@@ -701,6 +752,7 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
         : externalPosterOnly && previewThumbUrl
         ? previewThumbUrl
         : `/posters/${suggestedPosterFile}`;
+      const resolvedSeriesBanner = customBanner || resolvedSeriesPoster;
 
       items.push({
         slug,
@@ -708,20 +760,28 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
         subtitle: `Season ${season} Episode ${epPad} • ${customSubtitle || 'HD Series'}`,
         description: customDescription || `${seriesTitle} Season ${season} Episode ${epNum}.`,
         category,
-        badge: `S${season} • E${epPad}`,
+        badge: customBadge || `S${season} • E${epPad}`,
         year,
         durationLabel: customDuration || ('durationLabel' in meta && meta.durationLabel ? meta.durationLabel : '24m'),
         quality: customQuality || meta.quality || 'HD Stream',
-        sizeLabel: meta.sizeLabel || 'HD Stream',
-        ...('formatNote' in meta && meta.formatNote ? { formatNote: meta.formatNote } : {}),
+        sizeLabel: customSize || meta.sizeLabel || 'HD Stream',
+        ...(customFormatNote || ('formatNote' in meta && meta.formatNote)
+          ? { formatNote: customFormatNote || ('formatNote' in meta ? meta.formatNote : undefined) }
+          : {}),
+        ...(markFeatured ? { featured: true } : {}),
+        ...(customHeroBadge ? { heroBadge: customHeroBadge } : {}),
+        ...(markHidden ? { hidden: true } : {}),
         poster: resolvedSeriesPoster,
-        banner: resolvedSeriesPoster,
+        banner: resolvedSeriesBanner,
         directUrl: directR2 && kind === 'r2' ? link : '',
         tags: customTags.length > 0 ? customTags : [seriesTitle, category, `Season ${season}`],
-        chapters: [
-          { label: 'Opening & Recap', timeSeconds: 0, description: 'Opening', tint: '#c28e36' },
-          { label: 'Main Story', timeSeconds: 480, description: 'Main plot', tint: '#14b8a6' },
-        ],
+        chapters:
+          customChapters && customChapters.length > 0
+            ? customChapters
+            : [
+                { label: 'Opening & Recap', timeSeconds: 0, description: 'Opening', tint: '#c28e36' },
+                { label: 'Main Story', timeSeconds: 480, description: 'Main plot', tint: '#14b8a6' },
+              ],
         seriesId,
         seriesTitle,
         season,
@@ -759,10 +819,129 @@ function buildCatalogAndVaultWrites(
   return [
     { path: 'public/data/catalog.json', content: catalogJson, encoding: 'utf-8' },
     { path: 'src/worker/vault.json', content: vaultJson, encoding: 'utf-8' },
-    { path: 'android/app/src/main/assets/catalog.json', content: catalogJson, encoding: 'utf-8' },
-    { path: 'android/app/src/main/assets/vault.json', content: vaultJson, encoding: 'utf-8' },
     ...extraFiles,
   ];
+}
+
+function sanitizeFilename(name: string): string {
+  return String(name || 'poster.jpg')
+    .replace(/[^a-zA-Z0-9_.-]/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 96);
+}
+
+function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
+  const items = catalog.items || [];
+  const slugCounts = new Map<string, number>();
+  const categoryStats: Record<string, number> = {};
+  const sourceStats = { youtube: 0, drive: 0, r2: 0, direct: 0 };
+  const seriesMap = new Map<
+    string,
+    {
+      seriesId: string;
+      seriesTitle: string;
+      category: string;
+      poster: string;
+      banner: string;
+      year: string;
+      episodeCount: number;
+      seasons: Set<number>;
+      hiddenCount: number;
+    }
+  >();
+  const showIdSet = new Set<string>();
+
+  for (const it of items) {
+    slugCounts.set(it.slug, (slugCounts.get(it.slug) || 0) + 1);
+    categoryStats[it.category || 'Uncategorized'] = (categoryStats[it.category || 'Uncategorized'] || 0) + 1;
+    const showKey = it.seriesId || it.slug;
+    showIdSet.add(showKey);
+
+    const v = vault[it.slug];
+    if (it.directUrl?.trim()) sourceStats.direct++;
+    else if (v?.youtubeId) sourceStats.youtube++;
+    else if (v?.sourceId) sourceStats.drive++;
+    else sourceStats.r2++;
+
+    if (it.seriesId) {
+      const existing = seriesMap.get(it.seriesId);
+      if (existing) {
+        existing.episodeCount++;
+        if (it.season) existing.seasons.add(it.season);
+        if (it.hidden) existing.hiddenCount++;
+      } else {
+        seriesMap.set(it.seriesId, {
+          seriesId: it.seriesId,
+          seriesTitle: it.seriesTitle || it.seriesId,
+          category: it.category || '',
+          poster: it.poster || '',
+          banner: it.banner || '',
+          year: it.year || '',
+          episodeCount: 1,
+          seasons: new Set(it.season ? [it.season] : [1]),
+          hiddenCount: it.hidden ? 1 : 0,
+        });
+      }
+    }
+  }
+
+  const catalogSlugs = new Set(items.map((i) => i.slug));
+  const orphanVaultSlugs = Object.keys(vault).filter((k) => !catalogSlugs.has(k));
+  const missingVaultSlugs = items
+    .filter((i) => !i.directUrl && !vault[i.slug])
+    .map((i) => i.slug);
+  const duplicateSlugs = Array.from(slugCounts.entries())
+    .filter(([, n]) => n > 1)
+    .map(([slug]) => slug);
+  const brokenHeroSlugs = (catalog.heroSlugs || []).filter(
+    (h) => !items.some((i) => i.slug === h || i.seriesId === h)
+  );
+  const missingPosterSlugs = items.filter((i) => !String(i.poster || '').trim()).map((i) => i.slug);
+  const legacyAndroidNotes = items.filter((i) => /android/i.test(i.formatNote || '')).length;
+
+  return {
+    totalItems: items.length,
+    totalShows: showIdSet.size,
+    hiddenCount: items.filter((i) => i.hidden).length,
+    featuredCount: items.filter((i) => i.featured).length,
+    vaultEntries: Object.keys(vault).length,
+    orphanVaultSlugs,
+    missingVaultSlugs,
+    duplicateSlugs,
+    brokenHeroSlugs,
+    missingPosterSlugs,
+    legacyAndroidNotes,
+    categoryStats,
+    sourceStats,
+    seriesList: Array.from(seriesMap.values()).map((s) => ({
+      ...s,
+      seasons: Array.from(s.seasons).sort((a, b) => a - b),
+    })),
+  };
+}
+
+function normalizeChaptersInput(raw: unknown): MediaChapter[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((c) => c && typeof c === 'object' && String((c as MediaChapter).label || '').trim())
+    .map((c) => {
+      const ch = c as Partial<MediaChapter>;
+      return {
+        label: String(ch.label || '').trim(),
+        timeSeconds: Math.max(0, Math.round(Number(ch.timeSeconds) || 0)),
+        description: String(ch.description || '').trim(),
+        tint: /^#[0-9a-fA-F]{3,8}$/.test(String(ch.tint || '').trim())
+          ? String(ch.tint).trim()
+          : '#1a73e8',
+      };
+    });
+}
+
+function validateBase64Size(base64: string, maxMb = 4): void {
+  const approxBytes = (base64.length * 3) / 4;
+  if (approxBytes > maxMb * 1024 * 1024) {
+    throw new Error(`Uploaded image exceeds ${maxMb} MB limit. Please compress it first.`);
+  }
 }
 
 export async function handleStudioApi(request: Request, env: StudioEnv): Promise<Response | null> {
@@ -789,6 +968,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         owner: cfg.owner,
         repo: cfg.repo,
         branch: cfg.branch,
+        siteUrl: cfg.siteUrl,
       });
     }
 
@@ -834,25 +1014,122 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
 
     if (request.method === 'GET' && path === '/api/state') {
       const db = await readRepoDatabase(env);
-      const catalogSlugs = new Set(db.catalog.items.map((i) => i.slug));
-      const orphanVaultSlugs = Object.keys(db.vault).filter((k) => !catalogSlugs.has(k));
-      const missingVaultSlugs = db.catalog.items
-        .filter((i) => !i.directUrl && !db.vault[i.slug])
-        .map((i) => i.slug);
-
       return json({
         catalog: db.catalog,
         vault: db.vault,
         headSha: db.headSha,
         commitMessage: db.commitMessage,
         commitDate: db.commitDate,
-        diagnostics: {
-          totalItems: db.catalog.items.length,
-          vaultEntries: Object.keys(db.vault).length,
-          orphanVaultSlugs,
-          missingVaultSlugs,
-        },
+        siteUrl: cfg.siteUrl,
+        diagnostics: computeDiagnostics(db.catalog, db.vault),
       });
+    }
+
+    if (request.method === 'GET' && path === '/api/commits') {
+      if (!cfg.token) return json({ error: 'GITHUB_TOKEN missing' }, 500);
+      const commits = await ghFetchJson<
+        Array<{
+          sha: string;
+          html_url?: string;
+          commit?: { message?: string; author?: { name?: string; date?: string } };
+        }>
+      >(
+        `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/commits?sha=${encodeURIComponent(
+          cfg.branch
+        )}&per_page=20`,
+        cfg.token
+      );
+      return json({
+        commits: commits.map((c) => ({
+          sha: c.sha,
+          shortSha: c.sha.slice(0, 7),
+          message: c.commit?.message || '',
+          author: c.commit?.author?.name || '',
+          date: c.commit?.author?.date || '',
+          url: c.html_url || '',
+        })),
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/probe-link') {
+      const body = (await request.json().catch(() => ({}))) as { link?: string };
+      const link = String(body.link || '').trim();
+      if (!link) return json({ error: 'Paste a YouTube, Google Drive, or R2 URL/key.' }, 400);
+      const kind = detectSourceKind(link);
+      if (kind === 'youtube') {
+        const ytId = extractYouTubeId(link)!;
+        const meta = await fetchYouTubeMeta(ytId);
+        return json({ kind, youtubeId: ytId, sourceId: '', r2Url: '', mimeType: 'video/mp4', ext: 'mp4', ...meta });
+      }
+      if (kind === 'drive') {
+        const driveId = extractDriveId(link)!;
+        const meta = await probeDriveMeta(driveId);
+        return json({ kind, youtubeId: '', sourceId: driveId, r2Url: '', ...meta });
+      }
+      if (kind === 'r2') {
+        const meta = await probeR2Meta(link);
+        return json({ kind, youtubeId: '', sourceId: '', r2Url: link, ...meta });
+      }
+      const isMkv = link.toLowerCase().endsWith('.mkv');
+      return json({
+        kind: 'r2-key',
+        youtubeId: '',
+        sourceId: '',
+        r2Url: '',
+        r2Key: link,
+        mimeType: isMkv ? 'video/x-matroska' : 'video/mp4',
+        ext: isMkv ? 'mkv' : 'mp4',
+        sizeLabel: 'R2 Bucket',
+        quality: '1080p R2',
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/test-stream') {
+      const body = (await request.json().catch(() => ({}))) as { slug?: string; targetUrl?: string };
+      if (body.targetUrl) {
+        const target = String(body.targetUrl).trim().replace(/\/+$/, '');
+        try {
+          const r = await fetch(`${target}/api/health`, { signal: AbortSignal.timeout(6000) });
+          const txt = await r.text();
+          return json({ ok: r.ok, status: r.status, url: `${target}/api/health`, body: txt.slice(0, 400) });
+        } catch (e) {
+          return json({ ok: false, error: e instanceof Error ? e.message : 'Unreachable', url: `${target}/api/health` });
+        }
+      }
+      const slug = String(body.slug || '').trim();
+      if (!slug) return json({ error: 'Missing slug or targetUrl.' }, 400);
+      const db = await readRepoDatabase(env);
+      const item = db.catalog.items.find((x) => x.slug === slug);
+      const v = db.vault[slug];
+      if (!item && !v) return json({ error: `Not found: ${slug}` }, 404);
+      if (item?.directUrl) {
+        const meta = await probeR2Meta(item.directUrl);
+        return json({ ok: true, source: 'direct', target: item.directUrl, ...meta });
+      }
+      if (v?.r2Url) {
+        const meta = await probeR2Meta(v.r2Url);
+        return json({ ok: true, source: 'r2Url', target: v.r2Url, ...meta });
+      }
+      if (v?.youtubeId) {
+        const meta = await fetchYouTubeMeta(v.youtubeId);
+        return json({
+          ok: true,
+          source: 'youtube',
+          youtubeId: v.youtubeId,
+          title: meta.title,
+          durationLabel: meta.durationLabel,
+          sizeLabel: meta.sizeLabel,
+          thumbnailUrl: meta.thumbnailUrl,
+        });
+      }
+      if (v?.sourceId) {
+        const meta = await probeDriveMeta(v.sourceId);
+        return json({ ok: true, source: 'drive', sourceId: v.sourceId, ...meta });
+      }
+      if (v?.r2Key) {
+        return json({ ok: true, source: 'r2-key', r2Key: v.r2Key, note: 'Served from private R2 binding MEDIA_BUCKET.' });
+      }
+      return json({ ok: false, error: 'No source configured in vault or directUrl.' });
     }
 
     if (request.method === 'POST' && path === '/api/extract') {
@@ -880,12 +1157,14 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const extraFiles: GitFileWrite[] = [];
 
       if (body.posterUpload?.base64 && body.posterUpload.filename) {
-        const cleanName = body.posterUpload.filename.replace(/[^a-zA-Z0-9_.-]/g, '-');
+        validateBase64Size(body.posterUpload.base64, 4);
+        const cleanName = sanitizeFilename(body.posterUpload.filename);
         const targetPoster = `/posters/${cleanName}`;
-        extraFiles.push(
-          { path: `public/posters/${cleanName}`, content: body.posterUpload.base64, encoding: 'base64' },
-          { path: `android/app/src/main/assets/posters/${cleanName}`, content: body.posterUpload.base64, encoding: 'base64' }
-        );
+        extraFiles.push({
+          path: `public/posters/${cleanName}`,
+          content: body.posterUpload.base64,
+          encoding: 'base64',
+        });
         for (const it of body.items) {
           it.poster = targetPoster;
           it.banner = targetPoster;
@@ -896,16 +1175,17 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         /^https?:\/\//i.test(body.previewThumbUrl) &&
         body.suggestedPosterFile
       ) {
-        const cleanName = body.suggestedPosterFile.replace(/[^a-zA-Z0-9_.-]/g, '-');
+        const cleanName = sanitizeFilename(body.suggestedPosterFile);
         let uploadedOk = false;
         try {
           const imgRes = await fetch(body.previewThumbUrl, { signal: AbortSignal.timeout(10000) });
           if (imgRes.ok) {
             const b64 = bytesToBase64(new Uint8Array(await imgRes.arrayBuffer()));
-            extraFiles.push(
-              { path: `public/posters/${cleanName}`, content: b64, encoding: 'base64' },
-              { path: `android/app/src/main/assets/posters/${cleanName}`, content: b64, encoding: 'base64' }
-            );
+            extraFiles.push({
+              path: `public/posters/${cleanName}`,
+              content: b64,
+              encoding: 'base64',
+            });
             uploadedOk = true;
           }
         } catch {
@@ -955,11 +1235,14 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         item: MediaItem;
         vaultEntry?: VaultMediaSource;
         applyPosterToSeries?: boolean;
+        applyCategoryToSeries?: boolean;
+        applyTagsToSeries?: boolean;
         posterUpload?: { filename: string; base64: string };
       };
       const originalSlug = String(body.originalSlug || '').trim();
-      if (!originalSlug || !body.item?.slug) {
-        return json({ error: 'Missing originalSlug or item payload.' }, 400);
+      const newSlug = String(body.item?.slug || '').trim();
+      if (!originalSlug || !newSlug) {
+        return json({ error: 'Missing originalSlug or item slug.' }, 400);
       }
 
       const db = await readRepoDatabase(env);
@@ -967,15 +1250,27 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       if (idx < 0) {
         return json({ error: `Item not found: ${originalSlug}` }, 404);
       }
+      if (originalSlug !== newSlug && db.catalog.items.some((x) => x.slug === newSlug)) {
+        return json({ error: `Another item already uses slug "${newSlug}".` }, 409);
+      }
+
+      body.item.slug = newSlug;
+      body.item.chapters = normalizeChaptersInput(body.item.chapters);
+      if (!body.item.featured) delete body.item.featured;
+      if (!body.item.hidden) delete body.item.hidden;
+      if (!body.item.heroBadge?.trim()) delete body.item.heroBadge;
+      if (!body.item.formatNote?.trim()) delete body.item.formatNote;
 
       const extraFiles: GitFileWrite[] = [];
       if (body.posterUpload?.base64 && body.posterUpload.filename) {
-        const cleanName = body.posterUpload.filename.replace(/[^a-zA-Z0-9_.-]/g, '-');
+        validateBase64Size(body.posterUpload.base64, 4);
+        const cleanName = sanitizeFilename(body.posterUpload.filename);
         const targetPoster = `/posters/${cleanName}`;
-        extraFiles.push(
-          { path: `public/posters/${cleanName}`, content: body.posterUpload.base64, encoding: 'base64' },
-          { path: `android/app/src/main/assets/posters/${cleanName}`, content: body.posterUpload.base64, encoding: 'base64' }
-        );
+        extraFiles.push({
+          path: `public/posters/${cleanName}`,
+          content: body.posterUpload.base64,
+          encoding: 'base64',
+        });
         body.item.poster = targetPoster;
         body.item.banner = targetPoster;
       } else {
@@ -986,12 +1281,20 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const prevSeriesId = db.catalog.items[idx].seriesId;
       db.catalog.items[idx] = body.item;
 
-      if (body.applyPosterToSeries && (body.item.seriesId || prevSeriesId)) {
-        const sid = body.item.seriesId || prevSeriesId;
+      const targetSeriesId = body.item.seriesId || prevSeriesId;
+      if (targetSeriesId) {
         for (const ep of db.catalog.items) {
-          if (ep.seriesId === sid) {
-            ep.poster = body.item.poster;
-            ep.banner = body.item.banner;
+          if (ep.seriesId === targetSeriesId && ep.slug !== body.item.slug) {
+            if (body.applyPosterToSeries) {
+              ep.poster = body.item.poster;
+              ep.banner = body.item.banner;
+            }
+            if (body.applyCategoryToSeries) {
+              ep.category = body.item.category;
+            }
+            if (body.applyTagsToSeries) {
+              ep.tags = [...(body.item.tags || [])];
+            }
           }
         }
       }
@@ -1022,15 +1325,322 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       });
     }
 
+    if (request.method === 'POST' && path === '/api/media/duplicate') {
+      const body = (await request.json()) as { slug: string; newSlug?: string; newTitle?: string };
+      const slug = String(body.slug || '').trim();
+      const db = await readRepoDatabase(env);
+      const sourceItem = db.catalog.items.find((x) => x.slug === slug);
+      if (!sourceItem) return json({ error: `Item not found: ${slug}` }, 404);
+
+      let nextSlug = slugify(body.newSlug || `${slug}-copy`);
+      let attempt = 2;
+      while (db.catalog.items.some((x) => x.slug === nextSlug)) {
+        nextSlug = slugify(`${body.newSlug || `${slug}-copy`}-${attempt++}`);
+      }
+      const cloned: MediaItem = {
+        ...JSON.parse(JSON.stringify(sourceItem)),
+        slug: nextSlug,
+        title: String(body.newTitle || `${sourceItem.title} (Copy)`).trim(),
+      };
+      db.catalog.items.push(cloned);
+      if (db.vault[slug]) {
+        db.vault[nextSlug] = { ...db.vault[slug] };
+      }
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(env, writes, `Studio: duplicate ${sourceItem.title}`);
+      return json({
+        ok: true,
+        newSlug: nextSlug,
+        version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/media/bulk-update') {
+      const body = (await request.json()) as {
+        slugs: string[];
+        patch: {
+          category?: string;
+          quality?: string;
+          year?: string;
+          badge?: string;
+          heroBadge?: string;
+          formatNote?: string;
+          poster?: string;
+          banner?: string;
+          addTags?: string[];
+          removeTags?: string[];
+          featured?: boolean | null;
+          hidden?: boolean | null;
+          addToHero?: boolean;
+          removeFromHero?: boolean;
+        };
+      };
+      const slugSet = new Set((body.slugs || []).map((s) => String(s).trim()).filter(Boolean));
+      if (slugSet.size === 0) return json({ error: 'No items selected.' }, 400);
+      const patch = body.patch || {};
+
+      const db = await readRepoDatabase(env);
+      const heroSet = new Set(db.catalog.heroSlugs || []);
+      let updatedCount = 0;
+
+      for (const it of db.catalog.items) {
+        if (!slugSet.has(it.slug)) continue;
+        if (patch.category !== undefined && patch.category.trim()) it.category = patch.category.trim();
+        if (patch.quality !== undefined && patch.quality.trim()) it.quality = patch.quality.trim();
+        if (patch.year !== undefined && patch.year.trim()) it.year = patch.year.trim();
+        if (patch.badge !== undefined && patch.badge.trim()) it.badge = patch.badge.trim();
+        if (patch.heroBadge !== undefined) {
+          if (patch.heroBadge.trim()) it.heroBadge = patch.heroBadge.trim();
+          else delete it.heroBadge;
+        }
+        if (patch.formatNote !== undefined) {
+          if (patch.formatNote.trim()) it.formatNote = patch.formatNote.trim();
+          else delete it.formatNote;
+        }
+        if (patch.poster !== undefined && patch.poster.trim()) {
+          it.poster = normalizeExternalPosterUrl(patch.poster);
+        }
+        if (patch.banner !== undefined && patch.banner.trim()) {
+          it.banner = normalizeExternalPosterUrl(patch.banner);
+        }
+        if (Array.isArray(patch.addTags) && patch.addTags.length > 0) {
+          const tSet = new Set(it.tags || []);
+          for (const t of patch.addTags) {
+            const clean = String(t).trim();
+            if (clean) tSet.add(clean);
+          }
+          it.tags = Array.from(tSet);
+        }
+        if (Array.isArray(patch.removeTags) && patch.removeTags.length > 0) {
+          const rm = new Set(patch.removeTags.map((t) => String(t).trim().toLowerCase()));
+          it.tags = (it.tags || []).filter((t) => !rm.has(t.toLowerCase()));
+        }
+        if (patch.featured === true) it.featured = true;
+        else if (patch.featured === false) delete it.featured;
+        if (patch.hidden === true) it.hidden = true;
+        else if (patch.hidden === false) delete it.hidden;
+        if (patch.addToHero) heroSet.add(it.seriesId || it.slug);
+        if (patch.removeFromHero) {
+          heroSet.delete(it.slug);
+          if (it.seriesId) heroSet.delete(it.seriesId);
+        }
+        updatedCount++;
+      }
+
+      db.catalog.heroSlugs = Array.from(heroSet);
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(env, writes, `Studio: bulk update ${updatedCount} item(s)`);
+      return json({
+        ok: true,
+        updatedCount,
+        version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/series/update') {
+      const body = (await request.json()) as {
+        seriesId: string;
+        newSeriesId?: string;
+        seriesTitle?: string;
+        category?: string;
+        year?: string;
+        quality?: string;
+        poster?: string;
+        banner?: string;
+        tags?: string[];
+        descriptionPrefix?: string;
+        hidden?: boolean | null;
+        featured?: boolean | null;
+        heroBadge?: string;
+        seasonFilter?: number | null;
+        posterUpload?: { filename: string; base64: string };
+      };
+      const seriesId = String(body.seriesId || '').trim();
+      if (!seriesId) return json({ error: 'Missing seriesId.' }, 400);
+
+      const db = await readRepoDatabase(env);
+      const matching = db.catalog.items.filter(
+        (it) => it.seriesId === seriesId && (!body.seasonFilter || it.season === body.seasonFilter)
+      );
+      if (matching.length === 0) {
+        return json({ error: `No episodes found for series "${seriesId}".` }, 404);
+      }
+
+      const extraFiles: GitFileWrite[] = [];
+      let uploadedPosterPath = '';
+      if (body.posterUpload?.base64 && body.posterUpload.filename) {
+        validateBase64Size(body.posterUpload.base64, 4);
+        const cleanName = sanitizeFilename(body.posterUpload.filename);
+        uploadedPosterPath = `/posters/${cleanName}`;
+        extraFiles.push({
+          path: `public/posters/${cleanName}`,
+          content: body.posterUpload.base64,
+          encoding: 'base64',
+        });
+      }
+
+      const nextSeriesId = body.newSeriesId?.trim() ? slugify(body.newSeriesId.trim()) : seriesId;
+      for (const ep of matching) {
+        if (!body.seasonFilter && nextSeriesId !== seriesId) ep.seriesId = nextSeriesId;
+        if (body.seriesTitle?.trim()) ep.seriesTitle = body.seriesTitle.trim();
+        if (body.category?.trim()) ep.category = body.category.trim();
+        if (body.year?.trim()) ep.year = body.year.trim();
+        if (body.quality?.trim()) ep.quality = body.quality.trim();
+        if (uploadedPosterPath) {
+          ep.poster = uploadedPosterPath;
+          ep.banner = uploadedPosterPath;
+        } else {
+          if (body.poster?.trim()) ep.poster = normalizeExternalPosterUrl(body.poster);
+          if (body.banner?.trim()) ep.banner = normalizeExternalPosterUrl(body.banner);
+        }
+        if (Array.isArray(body.tags)) {
+          ep.tags = body.tags.map((t) => String(t).trim()).filter(Boolean);
+        }
+        if (body.descriptionPrefix?.trim()) {
+          const epNum = ep.episode ?? 1;
+          ep.description = `${body.descriptionPrefix.trim()} (S${ep.season || 1} Ep ${epNum})`;
+        }
+        if (body.hidden === true) ep.hidden = true;
+        else if (body.hidden === false) delete ep.hidden;
+        if (body.featured === true) ep.featured = true;
+        else if (body.featured === false) delete ep.featured;
+        if (body.heroBadge !== undefined) {
+          if (body.heroBadge.trim()) ep.heroBadge = body.heroBadge.trim();
+          else delete ep.heroBadge;
+        }
+      }
+
+      if (!body.seasonFilter && nextSeriesId !== seriesId && Array.isArray(db.catalog.heroSlugs)) {
+        db.catalog.heroSlugs = db.catalog.heroSlugs.map((h) => (h === seriesId ? nextSeriesId : h));
+      }
+
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault, extraFiles);
+      const commit = await commitAtomicFiles(
+        env,
+        writes,
+        `Studio: update series ${body.seriesTitle || seriesId} (${matching.length} eps)`
+      );
+      return json({
+        ok: true,
+        updatedCount: matching.length,
+        seriesId: nextSeriesId,
+        version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/categories/manage') {
+      const body = (await request.json()) as {
+        renameFrom?: string;
+        renameTo?: string;
+        categoryOrder?: string[];
+        hiddenCategories?: string[];
+      };
+      const db = await readRepoDatabase(env);
+      let renamedCount = 0;
+
+      if (body.renameFrom?.trim() && body.renameTo?.trim()) {
+        const from = body.renameFrom.trim();
+        const to = body.renameTo.trim();
+        for (const it of db.catalog.items) {
+          if (it.category === from) {
+            it.category = to;
+            renamedCount++;
+          }
+        }
+      }
+
+      const nextCfg: SiteConfig = { ...(db.catalog.siteConfig || {}) };
+      if (Array.isArray(body.categoryOrder)) {
+        nextCfg.categoryOrder = body.categoryOrder.map((c) => String(c).trim()).filter(Boolean);
+      }
+      if (Array.isArray(body.hiddenCategories)) {
+        nextCfg.hiddenCategories = body.hiddenCategories.map((c) => String(c).trim()).filter(Boolean);
+      }
+      db.catalog.siteConfig = nextCfg;
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(
+        env,
+        writes,
+        renamedCount > 0 ? `Studio: rename category (${renamedCount} items)` : 'Studio: update category order & visibility'
+      );
+      return json({
+        ok: true,
+        renamedCount,
+        siteConfig: db.catalog.siteConfig,
+        version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/site-config') {
+      const body = (await request.json()) as {
+        streamBaseUrl?: string;
+        siteConfig?: SiteConfig;
+      };
+      const db = await readRepoDatabase(env);
+      if (body.streamBaseUrl !== undefined) {
+        db.catalog.streamBaseUrl = String(body.streamBaseUrl || '').trim().replace(/\/+$/, '');
+      }
+      const incoming = body.siteConfig || {};
+      const color = incoming.announcementColor;
+      db.catalog.siteConfig = {
+        ...(db.catalog.siteConfig || {}),
+        brandName: String(incoming.brandName || 'LUMINA').trim() || 'LUMINA',
+        tagline: String(incoming.tagline || '').trim(),
+        logoUrl: normalizeExternalPosterUrl(String(incoming.logoUrl || '')),
+        announcementEnabled: Boolean(incoming.announcementEnabled),
+        announcementText: String(incoming.announcementText || '').trim(),
+        announcementColor:
+          color === 'amber' || color === 'rose' || color === 'green' ? color : 'blue',
+        defaultTheme: incoming.defaultTheme === 'dark' ? 'dark' : 'light',
+        autoPlayNextDefault: incoming.autoPlayNextDefault !== false,
+        showHeroSection: incoming.showHeroSection !== false,
+        exploreHeading: String(incoming.exploreHeading || 'Explore').trim() || 'Explore',
+        searchPlaceholder: String(incoming.searchPlaceholder || '').trim(),
+        footerText: String(incoming.footerText || '').trim(),
+        categoryOrder: Array.isArray(incoming.categoryOrder)
+          ? incoming.categoryOrder.map((c) => String(c).trim()).filter(Boolean)
+          : db.catalog.siteConfig?.categoryOrder || [],
+        hiddenCategories: Array.isArray(incoming.hiddenCategories)
+          ? incoming.hiddenCategories.map((c) => String(c).trim()).filter(Boolean)
+          : db.catalog.siteConfig?.hiddenCategories || [],
+        maintenanceMode: Boolean(incoming.maintenanceMode),
+        maintenanceMessage: String(incoming.maintenanceMessage || '').trim(),
+        liveSyncSeconds: Math.max(0, Math.min(3600, Number(incoming.liveSyncSeconds ?? 60) || 0)),
+      };
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(env, writes, 'Studio: update live site settings');
+      return json({
+        ok: true,
+        streamBaseUrl: db.catalog.streamBaseUrl,
+        siteConfig: db.catalog.siteConfig,
+        version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
     if (request.method === 'POST' && path === '/api/media/delete') {
-      const body = (await request.json()) as { slugs?: string[]; seriesId?: string };
+      const body = (await request.json()) as { slugs?: string[]; seriesId?: string; season?: number };
       const slugSet = new Set((body.slugs || []).map((s) => String(s).trim()).filter(Boolean));
       const targetSeries = String(body.seriesId || '').trim();
+      const targetSeason =
+        typeof body.season === 'number' && Number.isFinite(body.season) ? body.season : null;
 
       const db = await readRepoDatabase(env);
       if (targetSeries) {
         for (const it of db.catalog.items) {
-          if (it.seriesId === targetSeries) slugSet.add(it.slug);
+          if (it.seriesId === targetSeries && (targetSeason === null || it.season === targetSeason)) {
+            slugSet.add(it.slug);
+          }
         }
       }
       if (slugSet.size === 0) {
@@ -1040,10 +1650,13 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const before = db.catalog.items.length;
       db.catalog.items = db.catalog.items.filter((it) => !slugSet.has(it.slug));
       const removedCount = before - db.catalog.items.length;
+      const seriesStillHasEpisodes = targetSeries
+        ? db.catalog.items.some((it) => it.seriesId === targetSeries)
+        : false;
 
       if (Array.isArray(db.catalog.heroSlugs)) {
         db.catalog.heroSlugs = db.catalog.heroSlugs.filter(
-          (h) => !slugSet.has(h) && (!targetSeries || h !== targetSeries)
+          (h) => !slugSet.has(h) && (!targetSeries || seriesStillHasEpisodes || h !== targetSeries)
         );
       }
       for (const s of slugSet) {
@@ -1055,7 +1668,9 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const commit = await commitAtomicFiles(
         env,
         writes,
-        `Studio: remove ${removedCount} item(s)`
+        targetSeason !== null && targetSeries
+          ? `Studio: remove ${targetSeries} S${targetSeason} (${removedCount} eps)`
+          : `Studio: remove ${removedCount} item(s)`
       );
 
       return json({
@@ -1068,12 +1683,33 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
     }
 
     if (request.method === 'POST' && path === '/api/hero') {
-      const body = (await request.json()) as { heroTitle?: string; heroSlugs?: string[] };
+      const body = (await request.json()) as {
+        heroTitle?: string;
+        heroSlugs?: string[];
+        showHeroSection?: boolean;
+        heroBadges?: Record<string, string>;
+      };
       const db = await readRepoDatabase(env);
       db.catalog.heroTitle = String(body.heroTitle || 'Today Special').trim() || 'Today Special';
       db.catalog.heroSlugs = Array.isArray(body.heroSlugs)
         ? body.heroSlugs.map((s) => String(s).trim()).filter(Boolean)
         : [];
+      if (typeof body.showHeroSection === 'boolean') {
+        db.catalog.siteConfig = {
+          ...(db.catalog.siteConfig || {}),
+          showHeroSection: body.showHeroSection,
+        };
+      }
+      if (body.heroBadges && typeof body.heroBadges === 'object') {
+        for (const it of db.catalog.items) {
+          const key = it.seriesId && body.heroBadges[it.seriesId] !== undefined ? it.seriesId : it.slug;
+          if (body.heroBadges[key] !== undefined) {
+            const val = String(body.heroBadges[key]).trim();
+            if (val) it.heroBadge = val;
+            else delete it.heroBadge;
+          }
+        }
+      }
       db.catalog.version = bumpCatalogVersion(db.catalog.version);
 
       const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
@@ -1084,6 +1720,45 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         heroTitle: db.catalog.heroTitle,
         heroSlugs: db.catalog.heroSlugs,
         version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/maintenance/clean-notes') {
+      const db = await readRepoDatabase(env);
+      let cleaned = 0;
+      for (const it of db.catalog.items) {
+        if (it.formatNote && /android/i.test(it.formatNote)) {
+          it.formatNote = it.formatNote.replace(/\s*\/\s*Android App/gi, '').trim();
+          cleaned++;
+        }
+      }
+      if (cleaned === 0) {
+        return json({ ok: true, cleaned: 0, version: db.catalog.version });
+      }
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(env, writes, `Studio: clean ${cleaned} legacy format notes`);
+      return json({ ok: true, cleaned, version: db.catalog.version, commitSha: commit.sha });
+    }
+
+    if (request.method === 'POST' && path === '/api/raw-save') {
+      const body = (await request.json()) as { catalog?: CatalogDatabase; vault?: VaultDatabase; message?: string };
+      const db = await readRepoDatabase(env);
+      const nextCatalog = body.catalog ?? db.catalog;
+      const nextVault = body.vault ?? db.vault;
+      if (!nextCatalog || !Array.isArray(nextCatalog.items) || !nextVault || typeof nextVault !== 'object') {
+        return json({ error: 'Invalid JSON: catalog.items array and vault object are required.' }, 400);
+      }
+      nextCatalog.version = bumpCatalogVersion(nextCatalog.version || db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(nextCatalog, nextVault);
+      const msg = String(body.message || 'Studio: raw JSON update').trim().slice(0, 120);
+      const commit = await commitAtomicFiles(env, writes, msg);
+      return json({
+        ok: true,
+        totalItems: nextCatalog.items.length,
+        vaultEntries: Object.keys(nextVault).length,
+        version: nextCatalog.version,
         commitSha: commit.sha,
       });
     }
