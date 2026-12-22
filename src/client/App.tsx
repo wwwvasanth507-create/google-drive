@@ -7,20 +7,32 @@ import {
   type MediaItem,
   type SiteConfig,
 } from '../shared/catalog';
-import { DesktopView } from './components/DesktopView';
+import { AppToast } from './components/AppToast';
+import { DesktopView, type AppTab, type SortMode } from './components/DesktopView';
 import { MobileView } from './components/MobileView';
+import { SearchModal } from './components/SearchModal';
+import { ShowDetailModal } from './components/ShowDetailModal';
 import {
+  buildWatchShareUrl,
+  clearWatchHistory,
   getRecommendedUpNext,
+  isResumableProgress,
   loadTasteProfile,
   loadThemeMode,
+  loadWatchHistory,
+  loadWatchlist,
   loadWatchProgress,
   nextHeadingForCategory,
+  pushWatchHistory,
   recordPlaySignal,
+  removeWatchProgress,
   saveThemeMode,
   saveWatchProgress,
+  toggleWatchlistId,
   type TasteProfile,
   type ThemeMode,
   type UpNextRecommendation,
+  type WatchHistoryEntry,
   type WatchProgressEntry,
 } from './data/preferences';
 
@@ -54,24 +66,41 @@ function shuffleWithSeed<T>(list: T[], seed: number): T[] {
 }
 
 export function App() {
+  const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<MediaItem[]>([INITIAL_FALLBACK_ITEM]);
   const [heroTitle, setHeroTitle] = useState<string>('Today Special');
   const [heroSlugs, setHeroSlugs] = useState<string[]>([]);
   const [streamBaseUrl, setStreamBaseUrl] = useState<string>('');
   const [siteConfig, setSiteConfig] = useState<SiteConfig>({});
-  const [activeSlug, setActiveSlug] = useState<string>(() => {
+
+  const initialWatchParam = useMemo(() => {
+    if (typeof window === 'undefined') return { slug: '', t: 0 };
     const params = new URLSearchParams(window.location.search);
-    return params.get('watch') || 'varisu-tamil';
-  });
+    return {
+      slug: params.get('watch') || '',
+      t: Math.max(0, Number(params.get('t') || 0) || 0),
+    };
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<AppTab>(initialWatchParam.slug ? 'watch' : 'discover');
+  const [activeSlug, setActiveSlug] = useState<string>(initialWatchParam.slug || 'varisu-tamil');
   const [playedSlugs, setPlayedSlugs] = useState<string[]>([]);
   const [playbackStack, setPlaybackStack] = useState<string[]>([]);
   const [stackIndex, setStackIndex] = useState<number>(-1);
   const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<SortMode>('for-you');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [detailShow, setDetailShow] = useState<CatalogShow | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Date.now());
   const [autoPlayNext, setAutoPlayNext] = useState<boolean>(true);
   const [taste, setTaste] = useState<TasteProfile>(() => loadTasteProfile());
+  const [watchlist, setWatchlist] = useState<string[]>(() => loadWatchlist());
+  const [history, setHistory] = useState<WatchHistoryEntry[]>(() => loadWatchHistory());
   const [watchProgress, setWatchProgress] = useState<Record<string, WatchProgressEntry>>(() =>
     loadWatchProgress()
   );
@@ -80,8 +109,18 @@ export function App() {
   );
 
   const [playRequestNonce, setPlayRequestNonce] = useState(0);
-  const [requestedStartAt, setRequestedStartAt] = useState(0);
+  const [requestedStartAt, setRequestedStartAt] = useState(initialWatchParam.t);
   const initialSeedRef = useRef(shuffleSeed);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 2400);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -96,44 +135,60 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const applyCatalogDatabase = useCallback(
-    (db: CatalogDatabase, isInitial: boolean) => {
-      if (!Array.isArray(db.items) || db.items.length === 0) return;
-      const visibleItems = db.items.filter((item) => !item.hidden);
-      const nextItems = visibleItems.length > 0 ? visibleItems : db.items;
-      const cfg = db.siteConfig || {};
-
-      setItems(nextItems);
-      setHeroTitle(db.heroTitle || 'Today Special');
-      setHeroSlugs(Array.isArray(db.heroSlugs) ? db.heroSlugs : []);
-      setStreamBaseUrl(typeof db.streamBaseUrl === 'string' ? db.streamBaseUrl : '');
-      setSiteConfig(cfg);
-
-      if (isInitial) {
-        if (typeof cfg.autoPlayNextDefault === 'boolean') {
-          setAutoPlayNext(cfg.autoPlayNextDefault);
-        }
-        try {
-          const savedTheme = localStorage.getItem('lumina_theme_v3');
-          if (!savedTheme && (cfg.defaultTheme === 'dark' || cfg.defaultTheme === 'light')) {
-            setTheme(cfg.defaultTheme);
-          }
-        } catch {
-          // Ignore storage access errors
-        }
+  // Global search shortcut: "/" or Ctrl/Cmd+K
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+      } else if (e.key === '/' && !typing && !detailShow) {
+        e.preventDefault();
+        setSearchOpen(true);
       }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailShow]);
 
-      setActiveSlug((curr) => {
-        if (isInitial && !new URLSearchParams(window.location.search).has('watch')) {
-          const grouped = groupItemsIntoShows(nextItems);
-          const shuffled = shuffleWithSeed(grouped, initialSeedRef.current);
-          return shuffled[0]?.primaryItem.slug || nextItems[0].slug;
+  const applyCatalogDatabase = useCallback((db: CatalogDatabase, isInitial: boolean) => {
+    if (!Array.isArray(db.items) || db.items.length === 0) return;
+    const visibleItems = db.items.filter((item) => !item.hidden);
+    const nextItems = visibleItems.length > 0 ? visibleItems : db.items;
+    const cfg = db.siteConfig || {};
+
+    setItems(nextItems);
+    setHeroTitle(db.heroTitle || 'Today Special');
+    setHeroSlugs(Array.isArray(db.heroSlugs) ? db.heroSlugs : []);
+    setStreamBaseUrl(typeof db.streamBaseUrl === 'string' ? db.streamBaseUrl : '');
+    setSiteConfig(cfg);
+
+    if (isInitial) {
+      if (typeof cfg.autoPlayNextDefault === 'boolean') {
+        setAutoPlayNext(cfg.autoPlayNextDefault);
+      }
+      try {
+        const savedTheme = localStorage.getItem('lumina_theme_v3');
+        if (!savedTheme && (cfg.defaultTheme === 'dark' || cfg.defaultTheme === 'light')) {
+          setTheme(cfg.defaultTheme);
         }
-        return nextItems.some((item) => item.slug === curr) ? curr : nextItems[0].slug;
-      });
-    },
-    []
-  );
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    setActiveSlug((curr) => {
+      if (isInitial && !new URLSearchParams(window.location.search).has('watch')) {
+        const grouped = groupItemsIntoShows(nextItems);
+        const shuffled = shuffleWithSeed(grouped, initialSeedRef.current);
+        return shuffled[0]?.primaryItem.slug || nextItems[0].slug;
+      }
+      return nextItems.some((item) => item.slug === curr) ? curr : nextItems[0].slug;
+    });
+  }, []);
 
   useEffect(() => {
     const brand = (siteConfig.brandName || 'LUMINA').trim();
@@ -150,11 +205,12 @@ export function App() {
       fetch('/data/catalog.json', { cache: 'no-cache' })
         .then((res) => (res.ok ? res.json() : null))
         .then((db: CatalogDatabase | null) => {
-          if (!cancelled && db) {
-            applyCatalogDatabase(db, isInitial);
-          }
+          if (!cancelled && db) applyCatalogDatabase(db, isInitial);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled && isInitial) setLoading(false);
+        });
     };
 
     loadCatalog(true);
@@ -165,7 +221,6 @@ export function App() {
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
@@ -187,9 +242,7 @@ export function App() {
       fetch('/data/catalog.json', { cache: 'no-cache' })
         .then((res) => (res.ok ? res.json() : null))
         .then((db: CatalogDatabase | null) => {
-          if (db) {
-            applyCatalogDatabase(db, false);
-          }
+          if (db) applyCatalogDatabase(db, false);
         })
         .catch(() => {});
     }, intervalSec * 1000);
@@ -248,11 +301,31 @@ export function App() {
     });
   }, [items, hiddenCategorySet, shuffleSeed, taste]);
 
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    const pool = activeCategory === 'All' ? shows : shows.filter((s) => s.category === activeCategory);
+    for (const s of pool) {
+      for (const t of s.primaryItem.tags || []) {
+        const clean = t.trim();
+        if (!clean || clean.toLowerCase() === s.category.toLowerCase()) continue;
+        counts.set(clean, (counts.get(clean) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([tag]) => tag);
+  }, [shows, activeCategory]);
+
   const filteredShows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return shows.filter((show) => {
-      const catOk = activeCategory === 'All' || show.category === activeCategory;
-      if (!catOk) return false;
+    const list = shows.filter((show) => {
+      if (activeCategory !== 'All' && show.category !== activeCategory) return false;
+      if (activeTag) {
+        const hasTag = show.episodes.some((ep) =>
+          (ep.tags || []).some((t) => t.trim().toLowerCase() === activeTag.toLowerCase())
+        );
+        if (!hasTag) return false;
+      }
       if (!q) return true;
       return (
         show.title.toLowerCase().includes(q) ||
@@ -265,7 +338,46 @@ export function App() {
         )
       );
     });
-  }, [shows, activeCategory, searchQuery]);
+
+    if (sortMode === 'title-asc') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sortMode === 'newest') {
+      return [...list].sort((a, b) =>
+        String(b.primaryItem.year || '').localeCompare(String(a.primaryItem.year || ''))
+      );
+    }
+    if (sortMode === 'shuffle') {
+      return shuffleWithSeed(list, shuffleSeed);
+    }
+    return list;
+  }, [shows, activeCategory, activeTag, searchQuery, sortMode, shuffleSeed]);
+
+  const watchlistIds = useMemo(() => new Set(watchlist), [watchlist]);
+  const watchlistShows = useMemo(
+    () =>
+      watchlist
+        .map((id) => shows.find((s) => s.id === id))
+        .filter((s): s is CatalogShow => Boolean(s)),
+    [watchlist, shows]
+  );
+
+  const continueWatching = useMemo(() => {
+    return Object.entries(watchProgress)
+      .filter(([, entry]) => isResumableProgress(entry))
+      .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+      .map(([slug, entry]) => {
+        const item = items.find((i) => i.slug === slug);
+        if (!item) return null;
+        const show = shows.find((s) => s.episodes.some((e) => e.slug === slug));
+        if (!show) return null;
+        return { show, item, entry };
+      })
+      .filter(
+        (x): x is { show: CatalogShow; item: MediaItem; entry: WatchProgressEntry } => x !== null
+      )
+      .slice(0, 12);
+  }, [watchProgress, items, shows]);
 
   const activeItem = useMemo<MediaItem>(
     () => items.find((item) => item.slug === activeSlug) || items[0],
@@ -293,7 +405,7 @@ export function App() {
       if (result.length > 0) return result;
     }
     const marked = shows.filter((s) => s.primaryItem.featured);
-    return marked.length > 0 ? marked : shows.slice(0, 3);
+    return marked.length > 0 ? marked : shows.slice(0, 4);
   }, [shows, heroSlugs]);
 
   const prevEpisode = useMemo(() => {
@@ -323,16 +435,41 @@ export function App() {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
+  const syncBrowserUrl = useCallback((tab: AppTab, slug?: string) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (tab === 'watch' && slug) {
+        url.searchParams.set('watch', slug);
+        url.searchParams.delete('t');
+      } else {
+        url.searchParams.delete('watch');
+        url.searchParams.delete('t');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history API issues
+    }
+  }, []);
+
+  const handleTabChange = useCallback(
+    (tab: AppTab) => {
+      setActiveTab(tab);
+      syncBrowserUrl(tab, tab === 'watch' ? activeSlug : undefined);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activeSlug, syncBrowserUrl]
+  );
+
   const handleStartPlayback = useCallback(
     (slug: string, startAt = 0, mode: 'root' | 'next' | 'prev' = 'root') => {
       const target = items.find((i) => i.slug === slug);
       if (target) {
         setTaste(recordPlaySignal(target));
+        setHistory(pushWatchHistory(target));
       }
       setPlayedSlugs((prev) => {
-        if (mode === 'next' && prev.includes(slug)) {
-          return [slug];
-        }
+        if (mode === 'next' && prev.includes(slug)) return [slug];
         return prev.includes(slug) ? prev : [...prev, slug];
       });
       if (mode === 'prev') {
@@ -353,17 +490,20 @@ export function App() {
         setStackIndex(0);
       }
       setActiveSlug(slug);
+      setActiveTab('watch');
       setRequestedStartAt(startAt);
       setPlayRequestNonce((n) => n + 1);
+      syncBrowserUrl('watch', slug);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [items, playbackStack, stackIndex]
+    [items, playbackStack, stackIndex, syncBrowserUrl]
   );
 
   const unplayedRecommendedNext = useMemo<UpNextRecommendation[]>(
     () => getRecommendedUpNext(shows, activeItem, taste, 10, playedSet),
     [shows, activeItem, taste, playedSet]
   );
+
   const recommendedNext = useMemo<UpNextRecommendation[]>(() => {
     if (unplayedRecommendedNext.length > 0) return unplayedRecommendedNext;
     const bucket = activeItem.category;
@@ -374,10 +514,12 @@ export function App() {
       .slice(0, 10)
       .map((show) => ({ show, reason: 'Reshuffled' }));
   }, [unplayedRecommendedNext, shows, activeItem.category, activeItem.slug, shuffleSeed, playedSlugs.length]);
+
   const upNextTitle = useMemo(
     () => nextHeadingForCategory(activeItem.category),
     [activeItem.category]
   );
+
   const effectiveNextItem = useMemo(() => {
     if (nextEpisode) return nextEpisode;
     const firstShow = recommendedNext[0]?.show;
@@ -386,35 +528,80 @@ export function App() {
   }, [nextEpisode, recommendedNext, playedSet]);
 
   const handlePlayShow = useCallback(
-    (show: CatalogShow) => {
+    (show: CatalogShow, resume = true) => {
       if (!show.isSeries) {
-        const resume = watchProgress[show.primaryItem.slug]?.currentTime || 0;
-        handleStartPlayback(show.primaryItem.slug, resume);
+        const entry = watchProgress[show.primaryItem.slug];
+        const start = resume && isResumableProgress(entry) ? entry.currentTime : 0;
+        handleStartPlayback(show.primaryItem.slug, start);
         return;
       }
       const recent = show.episodes
         .filter((ep) => watchProgress[ep.slug]?.updatedAt)
         .sort((a, b) => (watchProgress[b.slug]?.updatedAt || 0) - (watchProgress[a.slug]?.updatedAt || 0))[0];
       const target = recent || show.primaryItem;
-      const resume = watchProgress[target.slug]?.currentTime || 0;
-      handleStartPlayback(target.slug, resume);
+      const entry = watchProgress[target.slug];
+      const start = resume && isResumableProgress(entry) ? entry.currentTime : 0;
+      handleStartPlayback(target.slug, start);
     },
     [handleStartPlayback, watchProgress]
   );
 
-  const handleProgressUpdate = useCallback(
-    (slug: string, currentTime: number, duration: number) => {
-      setWatchProgress(saveWatchProgress(slug, currentTime, duration));
+  const handleToggleBookmark = useCallback(
+    (show: CatalogShow) => {
+      const { list, added } = toggleWatchlistId(show.id);
+      setWatchlist(list);
+      showToast(added ? `Saved "${show.title}" to My List` : `Removed "${show.title}" from My List`);
     },
-    []
+    [showToast]
   );
 
+  const handleShare = useCallback(
+    (item: MediaItem, currentTime = 0) => {
+      const shareUrl = buildWatchShareUrl(item.slug, currentTime);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard
+          .writeText(shareUrl)
+          .then(() => showToast('Link copied to clipboard'))
+          .catch(() => showToast('Share link ready: ' + shareUrl));
+      } else {
+        showToast('Share link: ' + shareUrl);
+      }
+    },
+    [showToast]
+  );
+
+  const handleProgressUpdate = useCallback((slug: string, currentTime: number, duration: number) => {
+    setWatchProgress(saveWatchProgress(slug, currentTime, duration));
+  }, []);
+
+  const handleRemoveContinue = useCallback(
+    (slug: string) => {
+      setWatchProgress(removeWatchProgress(slug));
+      showToast('Removed from Continue Watching');
+    },
+    [showToast]
+  );
+
+  const handleClearHistory = useCallback(() => {
+    setHistory(clearWatchHistory());
+    showToast('Watch history cleared');
+  }, [showToast]);
+
   const sharedProps = {
+    loading,
+    activeTab,
     shows,
     categories: orderedCategories,
     heroTitle,
     featuredShows: siteConfig.showHeroSection === false ? [] : featuredShows,
+    continueWatching,
     filteredShows,
+    watchlistShows,
+    watchlistIds,
+    history,
+    availableTags,
+    activeTag,
+    sortMode,
     recommendedNext,
     upNextTitle,
     activeItem,
@@ -430,14 +617,26 @@ export function App() {
     watchProgress,
     playRequestNonce,
     requestedStartAt,
-    onReshuffle: () => setShuffleSeed(Date.now()),
+    onTabChange: handleTabChange,
+    onReshuffle: () => {
+      setShuffleSeed(Date.now());
+      showToast('Shuffled catalog');
+    },
     onToggleAutoPlayNext: () => setAutoPlayNext((v) => !v),
     onCategoryChange: setActiveCategory,
+    onTagChange: setActiveTag,
+    onSortChange: setSortMode,
     onSearchChange: setSearchQuery,
+    onOpenSearch: () => setSearchOpen(true),
     onToggleTheme: handleToggleTheme,
     onStartPlayback: handleStartPlayback,
     onPlayShow: handlePlayShow,
+    onOpenInfo: setDetailShow,
+    onToggleBookmark: handleToggleBookmark,
+    onShare: handleShare,
     onProgressUpdate: handleProgressUpdate,
+    onRemoveContinue: handleRemoveContinue,
+    onClearHistory: handleClearHistory,
   };
 
   if (siteConfig.maintenanceMode) {
@@ -456,7 +655,42 @@ export function App() {
     );
   }
 
-  return isDesktop ? <DesktopView {...sharedProps} /> : <MobileView {...sharedProps} />;
+  return (
+    <>
+      {isDesktop ? <DesktopView {...sharedProps} /> : <MobileView {...sharedProps} />}
+
+      <SearchModal
+        open={searchOpen}
+        query={searchQuery}
+        placeholder={siteConfig.searchPlaceholder || 'Search movies, series, songs...'}
+        shows={shows}
+        categories={orderedCategories}
+        onQueryChange={setSearchQuery}
+        onSelectCategory={(cat) => {
+          setActiveCategory(cat);
+          setActiveTab('discover');
+        }}
+        onPlayShow={handlePlayShow}
+        onClose={() => setSearchOpen(false)}
+      />
+
+      <ShowDetailModal
+        show={detailShow}
+        isBookmarked={detailShow ? watchlistIds.has(detailShow.id) : false}
+        watchProgress={watchProgress}
+        onClose={() => setDetailShow(null)}
+        onPlayItem={(item, startAt = 0) => handleStartPlayback(item.slug, startAt)}
+        onToggleBookmark={handleToggleBookmark}
+        onShare={(item) => handleShare(item, 0)}
+        onSelectTag={(tag) => {
+          setActiveTag(tag);
+          setActiveTab('discover');
+        }}
+      />
+
+      <AppToast message={toastMsg} />
+    </>
+  );
 }
 
 export default App;

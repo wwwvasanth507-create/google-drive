@@ -1,18 +1,24 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
 import {
   AlertCircle,
   Check,
   Copy,
   ExternalLink,
   Gauge,
+  HelpCircle,
   Loader2,
   Maximize2,
   Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   PictureInPicture2,
   Play,
+  Repeat,
   RotateCcw,
   RotateCw,
+  Scan,
+  Share2,
   SkipBack,
   SkipForward,
   Sparkles,
@@ -20,10 +26,10 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
-  Repeat,
+  X,
 } from 'lucide-react';
 import type { MediaItem, R2QuotaStatus } from '../../shared/catalog';
-import type { VisualPreset } from '../data/preferences';
+import { formatClock, type VisualPreset } from '../data/preferences';
 import { applyAudioPreset, type AudioPreset } from '../utils/audioEnhancer';
 
 interface CinemaPlayerProps {
@@ -32,12 +38,15 @@ interface CinemaPlayerProps {
   prevEpisode?: MediaItem | null;
   nextEpisode?: MediaItem | null;
   autoPlayNext?: boolean;
+  theaterMode?: boolean;
   playRequestNonce: number;
   requestedStartAt: number;
   isMobileLayout: boolean;
+  onToggleTheaterMode?: () => void;
   onToggleAutoPlayNext?: () => void;
   onSelectEpisode?: (ep: MediaItem) => void;
   onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
+  onShare?: (item: MediaItem, currentTime: number) => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
@@ -47,6 +56,13 @@ const VISUAL_LABELS: Record<VisualPreset, string> = {
   crisp: 'Crisp HD',
   vivid: 'Vivid',
   comfort: 'Eye Comfort',
+};
+
+const VISUAL_FILTERS: Record<VisualPreset, string> = {
+  natural: 'none',
+  crisp: 'contrast(1.06) saturate(1.06) brightness(1.02)',
+  vivid: 'contrast(1.12) saturate(1.22) brightness(1.04)',
+  comfort: 'sepia(0.14) contrast(0.96) brightness(0.94)',
 };
 
 const AUDIO_LABELS: Record<AudioPreset, string> = {
@@ -87,37 +103,32 @@ function formatResetDateTime(iso: string): { local: string; utc: string } {
   return { local, utc };
 }
 
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  if (hrs > 0) {
-    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  }
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
 export function CinemaPlayer({
   item,
   streamBaseUrl = '',
   prevEpisode = null,
   nextEpisode = null,
   autoPlayNext = true,
+  theaterMode = false,
   playRequestNonce,
   requestedStartAt,
   isMobileLayout,
+  onToggleTheaterMode,
   onToggleAutoPlayNext,
   onSelectEpisode,
   onProgressUpdate,
+  onShare,
 }: CinemaPlayerProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
   const retryTimerRef = useRef<number | null>(null);
   const lastSavedAtRef = useRef<number>(0);
   const resumePositionRef = useRef<number>(0);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
+  const audioPresetRef = useRef<AudioPreset>('studio');
 
   const [hasActivated, setHasActivated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -130,14 +141,19 @@ export function CinemaPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [visualPreset, setVisualPreset] = useState<VisualPreset>('crisp');
   const [audioPreset, setAudioPreset] = useState<AudioPreset>('studio');
+  const [videoFit, setVideoFit] = useState<'contain' | 'cover'>('contain');
   const [lowDataMode, setLowDataMode] = useState<boolean>(() => {
-    const conn = (navigator as unknown as { connection?: { effectiveType?: string; saveData?: boolean } })
-      .connection;
+    const conn = (
+      navigator as unknown as { connection?: { effectiveType?: string; saveData?: boolean } }
+    ).connection;
     return Boolean(conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === '3g');
   });
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [retryStatus, setRetryStatus] = useState<string | null>(null);
+  const [hudMessage, setHudMessage] = useState<string | null>(null);
+  const [seekRipple, setSeekRipple] = useState<'left' | 'right' | null>(null);
   const [showControls, setShowControls] = useState(true);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [quotaBlock, setQuotaBlock] = useState<R2QuotaStatus | null>(null);
@@ -146,11 +162,24 @@ export function CinemaPlayer({
   const [hoverPreview, setHoverPreview] = useState<{ pct: number; sec: number } | null>(null);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
+  audioPresetRef.current = audioPreset;
+
   const normalizedStreamBase = streamBaseUrl.trim().replace(/\/+$/, '');
   const mediaSrc =
     item.directUrl || `${normalizedStreamBase}/api/v/${encodeURIComponent(item.slug)}`;
   const fullStreamUrl =
     typeof window !== 'undefined' ? new URL(mediaSrc, window.location.origin).toString() : mediaSrc;
+
+  const showHud = useCallback((msg: string) => {
+    setHudMessage(msg);
+    if (hudTimerRef.current !== null) {
+      window.clearTimeout(hudTimerRef.current);
+    }
+    hudTimerRef.current = window.setTimeout(() => {
+      setHudMessage(null);
+      hudTimerRef.current = null;
+    }, 1100);
+  }, []);
 
   const scheduleHide = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -161,7 +190,7 @@ export function CinemaPlayer({
       if (videoRef.current && !videoRef.current.paused) {
         setShowControls(false);
       }
-    }, 2600);
+    }, 2800);
   }, []);
 
   const checkQuotaExceeded = useCallback(async (): Promise<boolean> => {
@@ -184,13 +213,19 @@ export function CinemaPlayer({
       setQuotaBlock(null);
       setQuotaSecondsLeft(0);
     } catch {
-      // Ignore quota probe errors and fall back to standard stream error UI
+      // Ignore quota probe errors
     }
     return false;
   }, [item.directUrl, normalizedStreamBase]);
 
+  // Reset per-video transient state cleanly
   useEffect(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     setIsPlaying(false);
+    setIsBuffering(false);
     setCurrentTime(0);
     setDuration(0);
     setBufferedPercent(0);
@@ -200,9 +235,11 @@ export function CinemaPlayer({
     setRetryStatus(null);
     setHasActivated(false);
     setNextCountdown(null);
+    setShowControls(true);
     resumePositionRef.current = 0;
   }, [item.slug]);
 
+  // Live countdown ticker when monthly R2 quota is reached
   useEffect(() => {
     if (!quotaBlock) return;
     const tick = () => {
@@ -218,6 +255,7 @@ export function CinemaPlayer({
     return () => window.clearInterval(id);
   }, [quotaBlock]);
 
+  // Up-next episode countdown
   useEffect(() => {
     if (nextCountdown === null || !nextEpisode || !onSelectEpisode) return;
     if (nextCountdown <= 0) {
@@ -229,6 +267,7 @@ export function CinemaPlayer({
     return () => window.clearTimeout(t);
   }, [nextCountdown, nextEpisode, onSelectEpisode]);
 
+  // Online / Offline recovery
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
@@ -259,6 +298,7 @@ export function CinemaPlayer({
     };
   }, [hasActivated, streamError]);
 
+  // Play request effect — intentionally does NOT depend on audioPreset so changing sound never re-seeks!
   useEffect(() => {
     if (playRequestNonce === 0) return;
     setHasActivated(true);
@@ -269,12 +309,13 @@ export function CinemaPlayer({
       const el = videoRef.current;
       if (!el) return;
 
-      applyAudioPreset(el, audioPreset);
+      applyAudioPreset(el, audioPresetRef.current);
 
       const seekAndPlay = () => {
         if (requestedStartAt > 0 && Number.isFinite(requestedStartAt)) {
           try {
             el.currentTime = requestedStartAt;
+            resumePositionRef.current = requestedStartAt;
           } catch {
             // Wait for metadata
           }
@@ -291,21 +332,32 @@ export function CinemaPlayer({
         };
         el.addEventListener('loadedmetadata', onMeta);
       }
-    }, 25);
+    }, 30);
 
     return () => window.clearTimeout(timer);
-  }, [playRequestNonce, requestedStartAt, audioPreset]);
+  }, [playRequestNonce, requestedStartAt]);
 
+  // Live audio preset switching without interrupting playback
   useEffect(() => {
     if (videoRef.current && hasActivated) {
       applyAudioPreset(videoRef.current, audioPreset);
     }
   }, [audioPreset, hasActivated]);
 
+  // Fullscreen listener
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Cleanup timers on unmount
+  useEffect(() => {
+    return () => {
+      if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+    };
   }, []);
 
   const togglePlay = useCallback(() => {
@@ -314,21 +366,42 @@ export function CinemaPlayer({
       window.setTimeout(() => {
         const el = videoRef.current;
         if (!el) return;
-        applyAudioPreset(el, audioPreset);
-        el.play().catch(() => {});
-      }, 25);
+        applyAudioPreset(el, audioPresetRef.current);
+        const start = requestedStartAt > 0 && Number.isFinite(requestedStartAt) ? requestedStartAt : 0;
+        const begin = () => {
+          if (start > 0) {
+            try {
+              el.currentTime = start;
+              resumePositionRef.current = start;
+            } catch {
+              // Ignore seek before ready
+            }
+          }
+          el.play().catch(() => {});
+        };
+        if (el.readyState >= 1) begin();
+        else {
+          const onMeta = () => {
+            begin();
+            el.removeEventListener('loadedmetadata', onMeta);
+          };
+          el.addEventListener('loadedmetadata', onMeta);
+        }
+      }, 30);
       return;
     }
     const el = videoRef.current;
     if (!el) return;
-    applyAudioPreset(el, audioPreset);
+    applyAudioPreset(el, audioPresetRef.current);
     if (el.paused) {
       el.play().catch(() => {});
+      showHud('Playing');
     } else {
       el.pause();
+      showHud('Paused');
     }
     scheduleHide();
-  }, [audioPreset, hasActivated, scheduleHide]);
+  }, [hasActivated, requestedStartAt, scheduleHide, showHud]);
 
   const seekBy = useCallback(
     (delta: number) => {
@@ -338,9 +411,26 @@ export function CinemaPlayer({
       el.currentTime = next;
       setCurrentTime(next);
       resumePositionRef.current = next;
+      setSeekRipple(delta < 0 ? 'left' : 'right');
+      window.setTimeout(() => setSeekRipple(null), 450);
+      showHud(`${delta > 0 ? '+' : ''}${delta}s • ${formatClock(next)}`);
       scheduleHide();
     },
-    [hasActivated, scheduleHide]
+    [hasActivated, scheduleHide, showHud]
+  );
+
+  const changeVolume = useCallback(
+    (nextVol: number) => {
+      const clamped = Math.max(0, Math.min(1, Number(nextVol.toFixed(2))));
+      setVolume(clamped);
+      setIsMuted(clamped === 0);
+      if (videoRef.current) {
+        videoRef.current.volume = clamped;
+        videoRef.current.muted = clamped === 0;
+      }
+      showHud(clamped === 0 ? 'Muted' : `Volume ${Math.round(clamped * 100)}%`);
+    },
+    [showHud]
   );
 
   const toggleMute = useCallback(() => {
@@ -348,7 +438,8 @@ export function CinemaPlayer({
     if (!el) return;
     el.muted = !el.muted;
     setIsMuted(el.muted);
-  }, []);
+    showHud(el.muted ? 'Muted' : `Volume ${Math.round(volume * 100)}%`);
+  }, [showHud, volume]);
 
   const toggleFullscreen = useCallback(async () => {
     const frame = frameRef.current;
@@ -383,22 +474,72 @@ export function CinemaPlayer({
     const next = SPEED_OPTIONS[(SPEED_OPTIONS.indexOf(playbackRate) + 1) % SPEED_OPTIONS.length];
     setPlaybackRate(next);
     if (el) el.playbackRate = next;
-  }, [playbackRate]);
+    showHud(`Speed ${next}x`);
+  }, [playbackRate, showHud]);
 
   const cycleVisualPreset = useCallback(() => {
     const keys: VisualPreset[] = ['natural', 'crisp', 'vivid', 'comfort'];
-    setVisualPreset((prev) => keys[(keys.indexOf(prev) + 1) % keys.length]);
-  }, []);
+    setVisualPreset((prev) => {
+      const next = keys[(keys.indexOf(prev) + 1) % keys.length];
+      showHud(`Picture: ${VISUAL_LABELS[next]}`);
+      return next;
+    });
+  }, [showHud]);
 
   const cycleAudioPreset = useCallback(() => {
     const keys: AudioPreset[] = ['studio', 'dialogue', 'bass', 'off'];
-    setAudioPreset((prev) => keys[(keys.indexOf(prev) + 1) % keys.length]);
-  }, []);
+    setAudioPreset((prev) => {
+      const next = keys[(keys.indexOf(prev) + 1) % keys.length];
+      showHud(`Sound: ${AUDIO_LABELS[next]}`);
+      return next;
+    });
+  }, [showHud]);
 
+  const toggleVideoFit = useCallback(() => {
+    setVideoFit((prev) => {
+      const next = prev === 'contain' ? 'cover' : 'contain';
+      showHud(next === 'cover' ? 'Zoom to Fill' : 'Fit Screen');
+      return next;
+    });
+  }, [showHud]);
+
+  // Native MediaSession API for lock-screen / keyboard media controls
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: item.title,
+        artist: item.subtitle || item.category,
+        album: 'LUMINA Cinema',
+        artwork: item.poster ? [{ src: item.poster, sizes: '512x512', type: 'image/jpeg' }] : [],
+      });
+      navigator.mediaSession.setActionHandler('play', () => togglePlay());
+      navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+      navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-10));
+      navigator.mediaSession.setActionHandler('seekforward', () => seekBy(10));
+      navigator.mediaSession.setActionHandler(
+        'previoustrack',
+        prevEpisode && onSelectEpisode ? () => onSelectEpisode(prevEpisode) : null
+      );
+      navigator.mediaSession.setActionHandler(
+        'nexttrack',
+        nextEpisode && onSelectEpisode ? () => onSelectEpisode(nextEpisode) : null
+      );
+    } catch {
+      // Ignore MediaSession errors on unsupported browsers
+    }
+  }, [item, prevEpisode, nextEpisode, onSelectEpisode, seekBy, togglePlay]);
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
 
       switch (e.key.toLowerCase()) {
         case ' ':
@@ -413,35 +554,84 @@ export function CinemaPlayer({
           break;
         case 'j':
         case 'arrowleft':
-          if (isPlaying || frameRef.current?.contains(document.activeElement)) {
+          if (hasActivated) {
             e.preventDefault();
             seekBy(-10);
           }
           break;
         case 'l':
         case 'arrowright':
-          if (isPlaying || frameRef.current?.contains(document.activeElement)) {
+          if (hasActivated) {
             e.preventDefault();
             seekBy(10);
           }
           break;
+        case 'arrowup':
+          if (hasActivated) {
+            e.preventDefault();
+            changeVolume(volume + 0.1);
+          }
+          break;
+        case 'arrowdown':
+          if (hasActivated) {
+            e.preventDefault();
+            changeVolume(volume - 0.1);
+          }
+          break;
         case 'm':
-          if (isPlaying) {
+          if (hasActivated) {
             e.preventDefault();
             toggleMute();
           }
           break;
         case 'f':
-          if (isPlaying) {
+          if (hasActivated) {
             e.preventDefault();
             void toggleFullscreen();
           }
+          break;
+        case 't':
+          if (onToggleTheaterMode && !isMobileLayout) {
+            e.preventDefault();
+            onToggleTheaterMode();
+          }
+          break;
+        case 'n':
+          if (nextEpisode && onSelectEpisode) {
+            e.preventDefault();
+            onSelectEpisode(nextEpisode);
+          }
+          break;
+        case 'p':
+          if (prevEpisode && onSelectEpisode) {
+            e.preventDefault();
+            onSelectEpisode(prevEpisode);
+          }
+          break;
+        case '?':
+          setShowShortcuts((v) => !v);
+          break;
+        case 'escape':
+          setShowShortcuts(false);
           break;
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isPlaying, seekBy, toggleFullscreen, toggleMute, togglePlay]);
+  }, [
+    changeVolume,
+    hasActivated,
+    isMobileLayout,
+    nextEpisode,
+    onSelectEpisode,
+    onToggleTheaterMode,
+    prevEpisode,
+    seekBy,
+    toggleFullscreen,
+    toggleMute,
+    togglePlay,
+    volume,
+  ]);
 
   function handleTrackClick(e: MouseEvent<HTMLDivElement>) {
     const track = trackRef.current;
@@ -464,82 +654,76 @@ export function CinemaPlayer({
     setHoverPreview({ pct: ratio * 100, sec: ratio * duration });
   }
 
+  function handleSurfaceTouchEnd(e: TouchEvent<HTMLVideoElement>) {
+    if (!hasActivated || !e.changedTouches.length) return;
+    const frame = frameRef.current;
+    if (!frame) return;
+    const rect = frame.getBoundingClientRect();
+    const x = e.changedTouches[0].clientX - rect.left;
+    const side: 'left' | 'right' = x < rect.width * 0.45 ? 'left' : 'right';
+    const now = Date.now();
+    if (lastTapRef.current && lastTapRef.current.side === side && now - lastTapRef.current.time < 300) {
+      seekBy(side === 'left' ? -10 : 10);
+      lastTapRef.current = null;
+    } else {
+      lastTapRef.current = { time: now, side };
+    }
+  }
+
   async function handleCopyStreamUrl() {
     try {
       await navigator.clipboard.writeText(fullStreamUrl);
       setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 2000);
+      showHud('Stream URL copied');
+      window.setTimeout(() => setCopiedUrl(false), 1800);
     } catch {
-      // Ignore clipboard error
+      // Fallback ignored
     }
   }
 
   const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div className="lm-player-wrapper">
-      {/* Inline SVG Sharpening Matrix for Crisp HD Mode */}
-      <svg className="lm-svg-defs" aria-hidden="true">
-        <defs>
-          <filter id="lm-crisp-sharpen">
-            <feConvolveMatrix
-              order="3"
-              kernelMatrix="0 -0.35 0 -0.35 2.4 -0.35 0 -0.35 0"
-              preserveAlpha="true"
-            />
-          </filter>
-        </defs>
-      </svg>
-
+    <div className="lm-player-shell">
       <div
         ref={frameRef}
-        className={`lm-player-shell ${showControls || !isPlaying ? 'controls-on' : 'controls-off'}`}
+        className={`lm-player-frame ${isFullscreen ? 'is-fullscreen' : ''} ${
+          !showControls && isPlaying ? 'hide-cursor' : ''
+        }`}
         onMouseMove={scheduleHide}
-        onTouchStart={scheduleHide}
         onMouseLeave={() => {
           if (isPlaying) setShowControls(false);
+          setHoverPreview(null);
         }}
-        tabIndex={0}
       >
         <video
           ref={videoRef}
           key={item.slug}
+          className="lm-video"
           src={hasActivated ? mediaSrc : undefined}
-          poster={item.poster}
-          preload={lowDataMode ? 'none' : 'metadata'}
-          crossOrigin="anonymous"
+          poster={item.banner || item.poster}
           playsInline
-          className={`lm-video lm-visual-${visualPreset}`}
+          preload={hasActivated ? (lowDataMode ? 'metadata' : 'auto') : 'none'}
+          crossOrigin={item.directUrl ? 'anonymous' : undefined}
+          style={{
+            filter: VISUAL_FILTERS[visualPreset],
+            objectFit: videoFit,
+          }}
           onClick={togglePlay}
           onDoubleClick={() => void toggleFullscreen()}
+          onTouchEnd={handleSurfaceTouchEnd}
           onPlay={() => {
             setIsPlaying(true);
-            setStreamError(null);
-            setRetryStatus(null);
+            setIsBuffering(false);
             scheduleHide();
           }}
           onPause={() => {
             setIsPlaying(false);
             setShowControls(true);
           }}
-          onWaiting={() => {
-            setIsBuffering(true);
-            if (lowDataMode) {
-              setRetryStatus('Optimizing buffer for slow network...');
-            }
-          }}
-          onStalled={() => {
-            setIsBuffering(true);
-            setRetryStatus('Network dip detected — stabilizing stream...');
-          }}
-          onCanPlay={() => {
-            setIsBuffering(false);
-            setRetryStatus(null);
-          }}
-          onPlaying={() => {
-            setIsBuffering(false);
-            setRetryStatus(null);
-          }}
+          onWaiting={() => setIsBuffering(true)}
+          onPlaying={() => setIsBuffering(false)}
+          onCanPlay={() => setIsBuffering(false)}
           onLoadedMetadata={(e) => {
             const el = e.currentTarget;
             setDuration(el.duration || 0);
@@ -575,11 +759,9 @@ export function CinemaPlayer({
             setIsPlaying(false);
 
             void (async () => {
-              // Browser <video> hides HTTP 429 JSON, so check Worker quota endpoint first
               const isBlocked = await checkQuotaExceeded();
               if (isBlocked) return;
 
-              // Network error (code 2) auto-retries once smoothly
               if (mediaErr === 2 && retryTimerRef.current === null && navigator.onLine) {
                 setRetryStatus('Reconnecting stream...');
                 retryTimerRef.current = window.setTimeout(() => {
@@ -595,13 +777,33 @@ export function CinemaPlayer({
 
               setStreamError(
                 mediaErr === 4 || mediaErr === 3
-                  ? 'This HD codec cannot be decoded in the current browser tab. Tap Retry, switch to Chrome / Edge, or open the stream in VLC.'
-                  : 'Connection interrupted. Check your signal and tap retry to resume from where you left off.'
+                  ? 'This HD codec cannot be decoded in this browser tab. Tap Retry, try Chrome / Edge, or open the stream in VLC.'
+                  : 'Connection interrupted. Check your signal and tap Retry to resume from where you left off.'
               );
             })();
           }}
         />
 
+        {/* Double-tap seek ripples */}
+        {seekRipple === 'left' && (
+          <div className="lm-seek-ripple is-left">
+            <RotateCcw size={22} />
+            <span>-10s</span>
+          </div>
+        )}
+        {seekRipple === 'right' && (
+          <div className="lm-seek-ripple is-right">
+            <RotateCw size={22} />
+            <span>+10s</span>
+          </div>
+        )}
+
+        {/* HUD Toast */}
+        {hudMessage && !quotaBlock && !streamError && (
+          <div className="lm-hud-toast">{hudMessage}</div>
+        )}
+
+        {/* Network Toast */}
         {(retryStatus || !isOnline) && !streamError && !quotaBlock && (
           <div className="lm-network-toast">
             {isOnline ? <Wifi size={13} /> : <WifiOff size={13} />}
@@ -609,6 +811,7 @@ export function CinemaPlayer({
           </div>
         )}
 
+        {/* Center Play / Buffering Trigger */}
         {!streamError && !quotaBlock && (isBuffering || !isPlaying) && (
           <button
             type="button"
@@ -617,40 +820,102 @@ export function CinemaPlayer({
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
             {isBuffering ? (
-              <Loader2 size={30} className="lm-spin" />
+              <Loader2 size={32} className="lm-spin" />
             ) : (
-              <Play size={30} fill="currentColor" style={{ marginLeft: 3 }} />
+              <Play size={32} fill="currentColor" style={{ marginLeft: 3 }} />
             )}
           </button>
         )}
 
-        {nextCountdown !== null && nextEpisode && (
-          <div className="lm-player-error">
-            <p style={{ fontWeight: 700, color: '#fff' }}>
-              Next Episode in {nextCountdown}s: {nextEpisode.title}
-            </p>
-            <div className="lm-error-btns">
-              <button
-                type="button"
-                className="lm-btn-primary"
-                onClick={() => {
-                  setNextCountdown(null);
-                  onSelectEpisode?.(nextEpisode);
-                }}
-              >
-                Play Now
-              </button>
-              <button
-                type="button"
-                className="lm-btn-secondary"
-                onClick={() => setNextCountdown(null)}
-              >
-                Cancel
-              </button>
+        {/* Top Player Title Bar (visible on hover / paused) */}
+        {!quotaBlock && !streamError && (
+          <div className={`lm-player-top ${showControls || !isPlaying ? 'is-visible' : ''}`}>
+            <div className="lm-player-top-info">
+              <strong>{item.title}</strong>
+              <span>{item.quality} • {item.category}</span>
+            </div>
+            <div className="lm-player-top-actions">
+              {onShare && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  title="Share link with timestamp"
+                  aria-label="Share"
+                  onClick={() => onShare(item, currentTime)}
+                >
+                  <Share2 size={16} />
+                </button>
+              )}
+              {!isMobileLayout && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  title="Keyboard shortcuts (?)"
+                  aria-label="Keyboard shortcuts"
+                  onClick={() => setShowShortcuts((v) => !v)}
+                >
+                  <HelpCircle size={16} />
+                </button>
+              )}
             </div>
           </div>
         )}
 
+        {/* Non-blocking Up Next Countdown Card */}
+        {nextCountdown !== null && nextEpisode && !quotaBlock && !streamError && (
+          <div className="lm-upnext-toast" role="status">
+            <img src={nextEpisode.poster} alt={nextEpisode.title} />
+            <div className="lm-upnext-toast-body">
+              <span className="lm-upnext-kicker">Up Next in {nextCountdown}s</span>
+              <strong>{nextEpisode.title}</strong>
+              <div className="lm-upnext-toast-btns">
+                <button
+                  type="button"
+                  className="lm-btn-primary lm-btn-sm"
+                  onClick={() => {
+                    setNextCountdown(null);
+                    onSelectEpisode?.(nextEpisode);
+                  }}
+                >
+                  Play Now
+                </button>
+                <button
+                  type="button"
+                  className="lm-btn-glass lm-btn-sm"
+                  onClick={() => setNextCountdown(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Keyboard Shortcuts Overlay */}
+        {showShortcuts && (
+          <div className="lm-shortcuts-overlay" onClick={() => setShowShortcuts(false)}>
+            <div className="lm-shortcuts-card" onClick={(e) => e.stopPropagation()}>
+              <div className="lm-shortcuts-head">
+                <h3>Keyboard Shortcuts</h3>
+                <button type="button" className="lm-icon-btn" onClick={() => setShowShortcuts(false)} aria-label="Close">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="lm-shortcuts-grid">
+                <div><kbd>Space</kbd> / <kbd>K</kbd> <span>Play / Pause</span></div>
+                <div><kbd>J</kbd> / <kbd>←</kbd> <span>Back 10s</span></div>
+                <div><kbd>L</kbd> / <kbd>→</kbd> <span>Forward 10s</span></div>
+                <div><kbd>↑</kbd> / <kbd>↓</kbd> <span>Volume ±10%</span></div>
+                <div><kbd>M</kbd> <span>Mute / Unmute</span></div>
+                <div><kbd>F</kbd> <span>Fullscreen</span></div>
+                <div><kbd>T</kbd> <span>Theater Mode</span></div>
+                <div><kbd>N</kbd> / <kbd>P</kbd> <span>Next / Prev Episode</span></div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Monthly R2 Quota Completed Overlay */}
         {quotaBlock && (() => {
           const resetFmt = formatResetDateTime(quotaBlock.resetAt);
           return (
@@ -673,13 +938,16 @@ export function CinemaPlayer({
                 </div>
 
                 <div className="lm-quota-bar-wrap">
-                  <div className="lm-quota-bar-fill" style={{ width: `${Math.min(100, quotaBlock.percentUsed || 100)}%` }} />
+                  <div
+                    className="lm-quota-bar-fill"
+                    style={{ width: `${Math.min(100, quotaBlock.percentUsed || 100)}%` }}
+                  />
                 </div>
                 <div className="lm-quota-meta">
                   {quotaBlock.used.toLocaleString()} / {quotaBlock.limit.toLocaleString()} requests used ({quotaBlock.month})
                 </div>
 
-                <div className="lm-error-btns" style={{ justifyContent: 'center', marginTop: 12 }}>
+                <div className="lm-error-btns" style={{ justifyContent: 'center', marginTop: 14 }}>
                   <button
                     type="button"
                     className="lm-btn-primary"
@@ -701,9 +969,10 @@ export function CinemaPlayer({
           );
         })()}
 
+        {/* Stream Error Overlay */}
         {streamError && !quotaBlock && (
           <div className="lm-player-error">
-            <AlertCircle size={30} />
+            <AlertCircle size={32} />
             <p>{streamError}</p>
             <div className="lm-error-btns">
               <button
@@ -719,51 +988,71 @@ export function CinemaPlayer({
                     el.load();
                     if (saved > 0) el.currentTime = saved;
                     el.play().catch(() => {});
-                  }, 30);
+                  }, 40);
                 }}
               >
-                Retry Stream
+                Retry
               </button>
-              <a href={`vlc://${fullStreamUrl}`} className="lm-btn-secondary">
-                <ExternalLink size={15} />
-                <span>Open in VLC</span>
+              <button
+                type="button"
+                className="lm-btn-glass"
+                onClick={() => void handleCopyStreamUrl()}
+              >
+                {copiedUrl ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copiedUrl ? 'Copied' : 'Copy Stream URL'}</span>
+              </button>
+              <a
+                href={fullStreamUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="lm-btn-glass"
+              >
+                <ExternalLink size={14} />
+                <span>Open External</span>
               </a>
-              <button type="button" className="lm-btn-secondary" onClick={() => void handleCopyStreamUrl()}>
-                {copiedUrl ? <Check size={15} /> : <Copy size={15} />}
-                <span>{copiedUrl ? 'Copied' : 'Copy Link'}</span>
-              </button>
             </div>
           </div>
         )}
 
-        <div className="lm-controls">
+        {/* Controls Bar */}
+        <div className={`lm-controls-layer ${showControls || !isPlaying ? 'is-visible' : ''}`}>
           <div
             ref={trackRef}
-            className="lm-track-hit"
+            className="lm-progress-track"
             onClick={handleTrackClick}
             onMouseMove={handleTrackHover}
             onMouseLeave={() => setHoverPreview(null)}
             role="slider"
-            aria-label="Seek video"
+            aria-label="Seek timeline"
             aria-valuemin={0}
-            aria-valuemax={Math.round(duration)}
-            aria-valuenow={Math.round(currentTime)}
+            aria-valuemax={Math.floor(duration)}
+            aria-valuenow={Math.floor(currentTime)}
+            tabIndex={0}
           >
+            <div className="lm-progress-buffered" style={{ width: `${bufferedPercent}%` }} />
+            <div className="lm-progress-played" style={{ width: `${playedPct}%` }} />
+            <div className="lm-progress-knob" style={{ left: `${playedPct}%` }} />
             {hoverPreview && (
-              <div className="lm-hover-pill" style={{ left: `${hoverPreview.pct}%` }}>
-                {formatTime(hoverPreview.sec)}
+              <div className="lm-progress-tooltip" style={{ left: `${hoverPreview.pct}%` }}>
+                {formatClock(hoverPreview.sec)}
               </div>
             )}
-            <div className="lm-track">
-              <div className="lm-track-buffer" style={{ width: `${bufferedPercent}%` }} />
-              <div className="lm-track-fill" style={{ width: `${playedPct}%` }}>
-                <span className="lm-track-knob" />
-              </div>
-            </div>
           </div>
 
           <div className="lm-controls-row">
             <div className="lm-controls-group">
+              {prevEpisode && onSelectEpisode && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  title={`Previous: ${prevEpisode.title}`}
+                  aria-label="Previous episode"
+                  onClick={() => onSelectEpisode(prevEpisode)}
+                >
+                  <SkipBack size={17} />
+                </button>
+              )}
+
               <button
                 type="button"
                 className="lm-ctrl-btn"
@@ -773,45 +1062,24 @@ export function CinemaPlayer({
                 {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
               </button>
 
-              <button
-                type="button"
-                className="lm-ctrl-btn"
-                onClick={() => seekBy(-10)}
-                aria-label="Back 10 seconds"
-              >
-                <RotateCcw size={16} />
-              </button>
-
-              <button
-                type="button"
-                className="lm-ctrl-btn"
-                onClick={() => seekBy(10)}
-                aria-label="Forward 10 seconds"
-              >
-                <RotateCw size={16} />
-              </button>
-
-              {prevEpisode && onSelectEpisode && (
-                <button
-                  type="button"
-                  className="lm-ctrl-btn"
-                  onClick={() => onSelectEpisode(prevEpisode)}
-                  title="Previous Episode"
-                >
-                  <SkipBack size={16} />
-                </button>
-              )}
-
               {nextEpisode && onSelectEpisode && (
                 <button
                   type="button"
                   className="lm-ctrl-btn"
+                  title={`Next: ${nextEpisode.title}`}
+                  aria-label="Next episode"
                   onClick={() => onSelectEpisode(nextEpisode)}
-                  title="Next Episode"
                 >
-                  <SkipForward size={16} />
+                  <SkipForward size={17} />
                 </button>
               )}
+
+              <button type="button" className="lm-ctrl-btn" onClick={() => seekBy(-10)} aria-label="Back 10 seconds">
+                <RotateCcw size={16} />
+              </button>
+              <button type="button" className="lm-ctrl-btn" onClick={() => seekBy(10)} aria-label="Forward 10 seconds">
+                <RotateCw size={16} />
+              </button>
 
               <div className="lm-volume-wrap">
                 <button
@@ -829,15 +1097,7 @@ export function CinemaPlayer({
                     max={1}
                     step={0.05}
                     value={isMuted ? 0 : volume}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      setVolume(next);
-                      setIsMuted(next === 0);
-                      if (videoRef.current) {
-                        videoRef.current.volume = next;
-                        videoRef.current.muted = next === 0;
-                      }
-                    }}
+                    onChange={(e) => changeVolume(Number(e.target.value))}
                     className="lm-volume-slider"
                     aria-label="Volume"
                   />
@@ -845,8 +1105,8 @@ export function CinemaPlayer({
               </div>
 
               <span className="lm-time">
-                {formatTime(currentTime)}
-                <span className="lm-time-muted"> / {formatTime(duration)}</span>
+                {formatClock(currentTime)}
+                <span className="lm-time-muted"> / {formatClock(duration)}</span>
               </span>
             </div>
 
@@ -855,17 +1115,41 @@ export function CinemaPlayer({
                 type="button"
                 className="lm-speed-pill"
                 onClick={cycleSpeed}
+                title="Playback speed"
                 aria-label="Playback speed"
               >
                 <Gauge size={13} />
                 <span>{playbackRate}x</span>
               </button>
 
+              <button
+                type="button"
+                className="lm-ctrl-btn"
+                onClick={toggleVideoFit}
+                title={videoFit === 'contain' ? 'Zoom to fill' : 'Fit to screen'}
+                aria-label="Toggle video fit"
+              >
+                <Scan size={16} />
+              </button>
+
+              {!isMobileLayout && onToggleTheaterMode && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  onClick={onToggleTheaterMode}
+                  title={theaterMode ? 'Exit theater mode (T)' : 'Theater mode (T)'}
+                  aria-label="Toggle theater mode"
+                >
+                  {theaterMode ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
+                </button>
+              )}
+
               {!isMobileLayout && (
                 <button
                   type="button"
                   className="lm-ctrl-btn"
                   onClick={() => void togglePiP()}
+                  title="Picture in Picture"
                   aria-label="Picture in Picture"
                 >
                   <PictureInPicture2 size={17} />
@@ -876,6 +1160,7 @@ export function CinemaPlayer({
                 type="button"
                 className="lm-ctrl-btn"
                 onClick={() => void toggleFullscreen()}
+                title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               >
                 {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
@@ -885,7 +1170,7 @@ export function CinemaPlayer({
         </div>
       </div>
 
-      {/* Studio Audio + Picture Clarity + Low-Speed Controls Bar */}
+      {/* Clean Studio Enhancement Bar */}
       <div className="lm-enhance-bar">
         <button type="button" className="lm-enhance-chip" onClick={cycleVisualPreset}>
           <Sparkles size={14} className="lm-chip-icon-blue" />
@@ -900,17 +1185,25 @@ export function CinemaPlayer({
         <button
           type="button"
           className={`lm-enhance-chip ${lowDataMode ? 'is-active' : ''}`}
-          onClick={() => setLowDataMode((v) => !v)}
+          onClick={() => {
+            setLowDataMode((v) => {
+              showHud(!v ? 'Low-Speed Shield ON' : 'Smooth Auto');
+              return !v;
+            });
+          }}
         >
           <Wifi size={14} className="lm-chip-icon-amber" />
-          <span>Network: <strong>{lowDataMode ? 'Low-Speed Shield' : 'Smooth Auto'}</strong></span>
+          <span>Data: <strong>{lowDataMode ? 'Low-Speed' : 'Smooth'}</strong></span>
         </button>
 
         {onToggleAutoPlayNext && (nextEpisode || prevEpisode) && (
           <button
             type="button"
             className={`lm-enhance-chip ${autoPlayNext ? 'is-active' : ''}`}
-            onClick={onToggleAutoPlayNext}
+            onClick={() => {
+              onToggleAutoPlayNext();
+              showHud(autoPlayNext ? 'Auto-Next OFF' : 'Auto-Next ON');
+            }}
           >
             <Repeat size={14} className="lm-chip-icon-blue" />
             <span>Auto-Next: <strong>{autoPlayNext ? 'ON' : 'OFF'}</strong></span>

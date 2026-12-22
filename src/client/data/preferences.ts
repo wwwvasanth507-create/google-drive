@@ -9,6 +9,16 @@ export interface WatchProgressEntry {
   updatedAt: number;
 }
 
+export interface WatchHistoryEntry {
+  slug: string;
+  showId: string;
+  title: string;
+  subtitle: string;
+  poster: string;
+  category: string;
+  watchedAt: number;
+}
+
 export interface TasteProfile {
   watchCounts: Record<string, number>;
   lastWatchedAt: Record<string, number>;
@@ -24,6 +34,32 @@ export interface UpNextRecommendation {
 const PROGRESS_KEY = 'lumina_progress_v3';
 const THEME_KEY = 'lumina_theme_v3';
 const TASTE_KEY = 'lumina_taste_v1';
+const WATCHLIST_KEY = 'lumina_watchlist_v1';
+const HISTORY_KEY = 'lumina_history_v1';
+const MAX_HISTORY_ITEMS = 60;
+
+export function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  }
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function getProgressPercent(entry?: WatchProgressEntry): number {
+  if (!entry || !Number.isFinite(entry.duration) || entry.duration <= 0) return 0;
+  return Math.max(0, Math.min(100, (entry.currentTime / entry.duration) * 100));
+}
+
+export function isResumableProgress(entry?: WatchProgressEntry): boolean {
+  if (!entry || !Number.isFinite(entry.duration) || entry.duration <= 0) return false;
+  const pct = getProgressPercent(entry);
+  return entry.currentTime >= 10 && pct < 94;
+}
 
 export function loadTasteProfile(): TasteProfile {
   try {
@@ -84,24 +120,20 @@ export function categoryBucket(category: string): string {
 export function nextHeadingForCategory(category: string): string {
   switch (categoryBucket(category)) {
     case 'songs':
-      return 'Recommended Next Songs';
+      return 'Up Next • Songs';
     case 'comedy':
-      return 'Recommended Next Comedy';
+      return 'Up Next • Comedy';
     case 'movies':
-      return 'Recommended Next Movies';
+      return 'Up Next • Movies';
     case 'anime':
-      return 'Recommended Next Anime';
+      return 'Up Next • Anime';
     case 'kids':
-      return 'Recommended Next Kids';
+      return 'Up Next • Kids';
     default:
-      return `Next in ${category}`;
+      return `Up Next • ${category}`;
   }
 }
 
-/**
- * Strictly recommends up to 10 items in the SAME category bucket using only
- * the user's locally learned watch history, tag affinity, and similarity.
- */
 export function getRecommendedUpNext(
   shows: CatalogShow[],
   activeItem: MediaItem,
@@ -152,8 +184,7 @@ export function getRecommendedUpNext(
         score -= 4.0;
       }
 
-      const reason =
-        sharedTags[0] || learnedTags[0]?.tag || rep.quality || 'Recommended Next';
+      const reason = sharedTags[0] || learnedTags[0]?.tag || rep.quality || 'For You';
       return { show, score, reason };
     })
     .sort((a, b) => b.score - a.score)
@@ -164,9 +195,9 @@ export function getRecommendedUpNext(
 export function loadThemeMode(): ThemeMode {
   try {
     const saved = localStorage.getItem(THEME_KEY);
-    return saved === 'dark' ? 'dark' : 'light';
+    return saved === 'light' ? 'light' : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
@@ -211,4 +242,89 @@ export function saveWatchProgress(
   }
 
   return next;
+}
+
+export function removeWatchProgress(slug: string): Record<string, WatchProgressEntry> {
+  const existing = { ...loadWatchProgress() };
+  delete existing[slug];
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(existing));
+  } catch {
+    // Ignore
+  }
+  return existing;
+}
+
+export function loadWatchlist(): string[] {
+  try {
+    const raw = localStorage.getItem(WATCHLIST_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function toggleWatchlistId(showId: string): { list: string[]; added: boolean } {
+  const current = loadWatchlist();
+  const exists = current.includes(showId);
+  const next = exists ? current.filter((id) => id !== showId) : [showId, ...current];
+  try {
+    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return { list: next, added: !exists };
+}
+
+export function loadWatchHistory(): WatchHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function pushWatchHistory(item: MediaItem): WatchHistoryEntry[] {
+  const entry: WatchHistoryEntry = {
+    slug: item.slug,
+    showId: item.seriesId || item.slug,
+    title: item.title,
+    subtitle: item.subtitle,
+    poster: item.poster,
+    category: item.category,
+    watchedAt: Date.now(),
+  };
+  const filtered = loadWatchHistory().filter((h) => h.slug !== item.slug);
+  const next = [entry, ...filtered].slice(0, MAX_HISTORY_ITEMS);
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+export function clearWatchHistory(): WatchHistoryEntry[] {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
+  } catch {
+    // Ignore
+  }
+  return [];
+}
+
+export function buildWatchShareUrl(slug: string, timeSeconds = 0): string {
+  if (typeof window === 'undefined') return `/?watch=${encodeURIComponent(slug)}`;
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.searchParams.set('watch', slug);
+  if (Number.isFinite(timeSeconds) && timeSeconds >= 5) {
+    url.searchParams.set('t', String(Math.floor(timeSeconds)));
+  }
+  return url.toString();
 }
