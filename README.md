@@ -8,13 +8,18 @@ A clean Light/Dark cinema streaming website controlled live from **LUMINA Cloud 
 
 ---
 
-## 1. Architecture
+## 1. Live URLs & Architecture
+
+- **LUMINA Website**: `https://vk.720725115113.workers.dev/`
+- **LUMINA Cloud Studio**: `https://lumina.www-vasanth2025.workers.dev/`
 
 1. **Main Website Worker (`lumina-stream`, root `wrangler.jsonc`)**
    - Serves the React + Vite responsive Desktop & Mobile web UI (`dist/`).
    - `GET /data/catalog.json` pulls the live catalog directly from GitHub (`main`) with a 30s edge cache (use `?fresh=1` to bypass cache) and falls back to bundled `ASSETS`.
    - `GET /api/v/:slug` resolves `src/worker/vault.json` live from GitHub (`main`) and streams via Cloudflare R2 binding (`MEDIA_BUCKET`), R2 public URL, YouTube InnerTube progressive HD, or Google Drive edge-cached 4 MB blocks.
-   - `GET /api/health` returns Worker health and R2 binding status.
+   - **Global Monthly R2 Request Cap (NO D1 database)**: Uses a Cloudflare Free-plan **SQLite-backed Durable Object** (`R2QuotaCounter`, bound as `R2_QUOTA` in `wrangler.jsonc`) with smart isolate batching to enforce **1,000,000 R2 requests/month** combined across all R2 videos. Once exhausted, R2 requests return **HTTP 429** and the player shows **"Sorry, Request Limit Completed"** with the exact reset date/time & live countdown (`00:00 UTC` on the 1st of next month).
+   - `GET /api/quota` returns live monthly usage & reset countdown (`?fresh=1` forces fresh read).
+   - `GET /api/health` returns Worker health, R2 binding status, and quota summary.
    - `GET /posters/*` proxies newly added posters from GitHub (`public/posters/`) automatically if pushed after the last deploy.
 
 2. **LUMINA Cloud Studio (`lumina-studio`, `studio-pages/`)**

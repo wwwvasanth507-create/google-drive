@@ -1,4 +1,5 @@
 import { handleApiRequest, type MediaEnv } from './mediaEdge';
+export { R2QuotaCounter } from './r2Quota';
 
 export interface Env extends MediaEnv {
   ASSETS: Fetcher;

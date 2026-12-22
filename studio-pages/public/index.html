@@ -647,8 +647,22 @@
     <section id="tab-site" class="hidden">
       <div class="card">
         <h3>Live Website Controls</h3>
-        <p class="sub">Control branding, announcements, theme defaults, maintenance mode, footer, and live sync directly from Cloudflare Studio.</p>
+        <p class="sub">Control site URL, branding, announcements, theme defaults, monthly R2 cap, maintenance mode, footer, and live sync directly from Cloudflare Studio.</p>
 
+        <div class="row" style="margin-top:8px;">
+          <div>
+            <label>Website URL (Your Live LUMINA Site)</label>
+            <input id="scSiteUrl" placeholder="https://vk.720725115113.workers.dev" />
+            <div class="hint">Public LUMINA website link (used for Open Website &amp; Health/Quota check).</div>
+          </div>
+          <div>
+            <label>Cloud Studio URL (This Admin Panel)</label>
+            <input id="scStudioUrlReadonly" value="https://lumina.www-vasanth2025.workers.dev" readonly style="opacity:0.75;" />
+            <div class="hint">Your Cloudflare Studio URL for managing LUMINA from anywhere.</div>
+          </div>
+        </div>
+
+        <div class="hr"></div>
         <div class="row">
           <div><label>Brand Name</label><input id="scBrandName" placeholder="LUMINA" oninput="renderSitePreview()" /></div>
           <div><label>Sidebar Tagline</label><input id="scTagline" placeholder="Cinema Studio" oninput="renderSitePreview()" /></div>
@@ -710,12 +724,31 @@
           <div>
             <label>Stream Worker Base URL (optional override)</label>
             <input id="scStreamBase" placeholder="blank = same origin (/api/v/...)" />
+            <div class="hint">Leave blank when videos stream from the same Website URL above.</div>
           </div>
           <div>
             <label>Footer Text (optional)</label>
             <input id="scFooterText" placeholder="e.g. © 2026 LUMINA Cinema" />
           </div>
         </div>
+
+        <div class="hr"></div>
+        <h4 style="font-size:14.5px;">Monthly R2 Video Request Limit (Global — No D1 Database)</h4>
+        <p class="sub">Counts R2 requests across ALL videos combined using a Cloudflare Free-plan Durable Object (no D1). Once reached, R2 videos pause and show a live countdown with exact open date &amp; time until the 1st of next month (00:00 UTC).</p>
+        <div class="row">
+          <div>
+            <label>Monthly R2 Request Cap (combined)</label>
+            <input id="scR2Limit" type="number" min="1" placeholder="1000000" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <label class="check-inline" style="margin-bottom:9px;">
+              <input id="scR2Enabled" type="checkbox" checked />
+              <span>Enforce Monthly R2 Limit</span>
+            </label>
+          </div>
+        </div>
+        <label>Quota Completed Message (shown inside video player)</label>
+        <input id="scR2Message" placeholder="Sorry, monthly video request limit reached. Please come back and try after the countdown ends." />
 
         <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px;">
           <label class="check-inline"><input id="scAutoPlay" type="checkbox" checked /> <span>Auto-Play Next Episode by default</span></label>
@@ -803,12 +836,29 @@
       </div>
 
       <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Live Monthly R2 Quota Monitor (No D1)</h3>
+            <p class="sub">Checks <code>/api/quota?fresh=1</code> on your live LUMINA website Worker.</p>
+          </div>
+          <button class="btn-teal btn-sm" onclick="checkLiveR2Quota()">Check Live Quota</button>
+        </div>
+        <div id="quotaMonitorBox" class="hidden">
+          <div class="diag-grid" id="quotaMonitorGrid"></div>
+          <div style="width:100%;height:9px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;margin-top:8px;">
+            <div id="quotaMonitorBar" style="height:100%;width:0%;background:linear-gradient(90deg,#14b8a6,#eab967,#f43f5e);"></div>
+          </div>
+        </div>
+        <div id="quotaMonitorStatus" class="toast hidden"></div>
+      </div>
+
+      <div class="card">
         <h3>Live Website Worker Health Check</h3>
         <p class="sub">Ping your deployed <code>lumina-stream</code> Cloudflare Worker <code>/api/health</code> endpoint.</p>
         <div class="probe-inline" style="margin-top:8px;">
           <div>
             <label style="margin-top:0;">Worker / Website URL</label>
-            <input id="workerHealthUrl" placeholder="https://lumina-stream.your-subdomain.workers.dev" />
+            <input id="workerHealthUrl" placeholder="https://vk.720725115113.workers.dev" />
           </div>
           <button class="btn-sec" onclick="pingWebsiteWorker()">Test Worker Health</button>
         </div>
@@ -1252,8 +1302,12 @@ async function refreshState() {
     const hasWarn = (d.orphanVaultSlugs?.length || 0) > 0 || (d.missingVaultSlugs?.length || 0) > 0 || (d.brokenHeroSlugs?.length || 0) > 0 || (d.duplicateSlugs?.length || 0) > 0;
     dot.classList.toggle('warn', hasWarn);
 
-    if (state.catalog.streamBaseUrl && !document.getElementById('workerHealthUrl').value) {
-      document.getElementById('workerHealthUrl').value = state.catalog.streamBaseUrl;
+    const activeSiteUrl = state.catalog.siteConfig?.siteUrl || state.siteUrl || 'https://vk.720725115113.workers.dev';
+    const openLink = document.getElementById('openSiteLink');
+    openLink.href = activeSiteUrl;
+    openLink.classList.remove('hidden');
+    if (!document.getElementById('workerHealthUrl').value) {
+      document.getElementById('workerHealthUrl').value = state.catalog.streamBaseUrl || activeSiteUrl;
     }
 
     populateCategoryFilter();
@@ -2412,6 +2466,8 @@ async function saveHeroBanner() {
 /* Site Settings Tab */
 function renderSiteTab() {
   const sc = state.catalog.siteConfig || {};
+  document.getElementById('scSiteUrl').value = sc.siteUrl || state.siteUrl || 'https://vk.720725115113.workers.dev';
+  document.getElementById('scStudioUrlReadonly').value = state.studioUrl || 'https://lumina.www-vasanth2025.workers.dev';
   document.getElementById('scBrandName').value = sc.brandName || 'LUMINA';
   document.getElementById('scTagline').value = sc.tagline || 'Cinema Studio';
   document.getElementById('scLogoUrl').value = sc.logoUrl || '';
@@ -2424,6 +2480,9 @@ function renderSiteTab() {
   document.getElementById('scLiveSync').value = sc.liveSyncSeconds ?? 60;
   document.getElementById('scStreamBase').value = state.catalog.streamBaseUrl || '';
   document.getElementById('scFooterText').value = sc.footerText || '';
+  document.getElementById('scR2Enabled').checked = sc.r2QuotaEnabled !== false;
+  document.getElementById('scR2Limit').value = sc.r2MonthlyLimit ?? 1000000;
+  document.getElementById('scR2Message').value = sc.r2QuotaMessage || '';
   document.getElementById('scAutoPlay').checked = sc.autoPlayNextDefault !== false;
   document.getElementById('scShowHero').checked = sc.showHeroSection !== false;
   document.getElementById('scMaintMode').checked = Boolean(sc.maintenanceMode);
@@ -2471,6 +2530,7 @@ async function saveSiteSettings() {
       body: JSON.stringify({
         streamBaseUrl: document.getElementById('scStreamBase').value.trim(),
         siteConfig: {
+          siteUrl: document.getElementById('scSiteUrl').value.trim().replace(/\/+$/, ''),
           brandName: document.getElementById('scBrandName').value.trim() || 'LUMINA',
           tagline: document.getElementById('scTagline').value.trim(),
           logoUrl: document.getElementById('scLogoUrl').value.trim(),
@@ -2484,6 +2544,9 @@ async function saveSiteSettings() {
           searchPlaceholder: document.getElementById('scSearchPlaceholder').value.trim(),
           footerText: document.getElementById('scFooterText').value.trim(),
           liveSyncSeconds: Number(document.getElementById('scLiveSync').value || 0),
+          r2QuotaEnabled: document.getElementById('scR2Enabled').checked,
+          r2MonthlyLimit: Number(document.getElementById('scR2Limit').value || 1000000),
+          r2QuotaMessage: document.getElementById('scR2Message').value.trim(),
           maintenanceMode: document.getElementById('scMaintMode').checked,
           maintenanceMessage: document.getElementById('scMaintMsg').value.trim(),
         },
@@ -2610,6 +2673,44 @@ function renderHealthTab() {
     null,
     2
   );
+}
+
+async function checkLiveR2Quota() {
+  const targetUrl = document.getElementById('workerHealthUrl').value.trim() || state.catalog.siteConfig?.siteUrl || state.siteUrl || 'https://vk.720725115113.workers.dev';
+  try {
+    showToast('quotaMonitorStatus', `Checking live R2 quota at ${targetUrl}/api/quota ...`);
+    const res = await apiJson('/api/quota-check', { method: 'POST', body: JSON.stringify({ targetUrl }) });
+    if (!res.ok || !res.quota) {
+      showToast('quotaMonitorStatus', `Quota endpoint returned ${res.status || res.error}. Deploy the latest lumina-stream Worker first.`, 'err');
+      return;
+    }
+    const q = res.quota;
+    const grid = document.getElementById('quotaMonitorGrid');
+    grid.innerHTML = '';
+    const resetLocal = q.resetAt ? new Date(q.resetAt).toLocaleString() : '-';
+    const items = [
+      [Number(q.used || 0).toLocaleString(), `Used (${q.month || '-'})`],
+      [Number(q.limit || 1000000).toLocaleString(), 'Monthly Limit'],
+      [Number(q.remaining || 0).toLocaleString(), 'Remaining'],
+      [q.blocked ? 'BLOCKED' : 'ACTIVE', q.enabled ? 'Status' : 'Disabled'],
+      [q.storage || '-', 'Counter Backend (No D1)'],
+      [resetLocal, 'Resets On (Local)'],
+    ];
+    for (const [val, lbl] of items) {
+      const box = makeEl('div', 'diag-box');
+      const strong = makeEl('strong', '', val);
+      strong.style.fontSize = val.length > 14 ? '12.5px' : '17px';
+      if (val === 'BLOCKED') strong.style.color = 'var(--red)';
+      else if (val === 'ACTIVE') strong.style.color = 'var(--teal)';
+      box.append(strong, makeEl('span', '', lbl));
+      grid.appendChild(box);
+    }
+    document.getElementById('quotaMonitorBar').style.width = `${Math.min(100, Number(q.percentUsed || 0))}%`;
+    document.getElementById('quotaMonitorBox').classList.remove('hidden');
+    showToast('quotaMonitorStatus', `Live quota OK — ${Number(q.used || 0).toLocaleString()} / ${Number(q.limit || 1000000).toLocaleString()} (${q.percentUsed || 0}% used).`, q.blocked ? 'warn' : 'ok');
+  } catch (err) {
+    showToast('quotaMonitorStatus', 'Quota check failed: ' + err.message, 'err');
+  }
 }
 
 async function pingWebsiteWorker() {

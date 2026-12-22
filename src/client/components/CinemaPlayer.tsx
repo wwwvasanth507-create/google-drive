@@ -22,7 +22,7 @@ import {
   WifiOff,
   Repeat,
 } from 'lucide-react';
-import type { MediaItem } from '../../shared/catalog';
+import type { MediaItem, R2QuotaStatus } from '../../shared/catalog';
 import type { VisualPreset } from '../data/preferences';
 import { applyAudioPreset, type AudioPreset } from '../utils/audioEnhancer';
 
@@ -55,6 +55,37 @@ const AUDIO_LABELS: Record<AudioPreset, string> = {
   dialogue: 'Clear Voice',
   bass: 'Cinema Bass',
 };
+
+function formatCountdown(secondsLeft: number): string {
+  const s = Math.max(0, Math.floor(secondsLeft));
+  const days = Math.floor(s / 86400);
+  const hrs = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (days > 0) return `${days}d : ${pad(hrs)}h : ${pad(mins)}m : ${pad(secs)}s`;
+  return `${pad(hrs)}h : ${pad(mins)}m : ${pad(secs)}s`;
+}
+
+function formatResetDateTime(iso: string): { local: string; utc: string } {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { local: iso, utc: iso };
+  const local = d.toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+  const utc = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(
+    d.getUTCMinutes()
+  ).padStart(2, '0')} UTC`;
+  return { local, utc };
+}
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -109,6 +140,8 @@ export function CinemaPlayer({
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [quotaBlock, setQuotaBlock] = useState<R2QuotaStatus | null>(null);
+  const [quotaSecondsLeft, setQuotaSecondsLeft] = useState<number>(0);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [hoverPreview, setHoverPreview] = useState<{ pct: number; sec: number } | null>(null);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
@@ -131,17 +164,59 @@ export function CinemaPlayer({
     }, 2600);
   }, []);
 
+  const checkQuotaExceeded = useCallback(async (): Promise<boolean> => {
+    if (item.directUrl) return false;
+    try {
+      const res = await fetch(`${normalizedStreamBase}/api/quota`, { cache: 'no-store' });
+      if (!res.ok) return false;
+      const status = (await res.json()) as R2QuotaStatus;
+      if (status && status.blocked) {
+        setQuotaBlock(status);
+        const resetMs = new Date(status.resetAt).getTime();
+        const left = Number.isFinite(resetMs)
+          ? Math.max(0, Math.ceil((resetMs - Date.now()) / 1000))
+          : Math.max(0, Number(status.retryAfterSeconds) || 0);
+        setQuotaSecondsLeft(left);
+        setStreamError(null);
+        setRetryStatus(null);
+        return true;
+      }
+      setQuotaBlock(null);
+      setQuotaSecondsLeft(0);
+    } catch {
+      // Ignore quota probe errors and fall back to standard stream error UI
+    }
+    return false;
+  }, [item.directUrl, normalizedStreamBase]);
+
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     setBufferedPercent(0);
     setStreamError(null);
+    setQuotaBlock(null);
+    setQuotaSecondsLeft(0);
     setRetryStatus(null);
     setHasActivated(false);
     setNextCountdown(null);
     resumePositionRef.current = 0;
   }, [item.slug]);
+
+  useEffect(() => {
+    if (!quotaBlock) return;
+    const tick = () => {
+      const resetMs = new Date(quotaBlock.resetAt).getTime();
+      if (Number.isFinite(resetMs)) {
+        setQuotaSecondsLeft(Math.max(0, Math.ceil((resetMs - Date.now()) / 1000)));
+      } else {
+        setQuotaSecondsLeft((prev) => Math.max(0, prev - 1));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [quotaBlock]);
 
   useEffect(() => {
     if (nextCountdown === null || !nextEpisode || !onSelectEpisode) return;
@@ -499,36 +574,42 @@ export function CinemaPlayer({
             setIsBuffering(false);
             setIsPlaying(false);
 
-            // Network error (code 2) auto-retries once smoothly
-            if (mediaErr === 2 && retryTimerRef.current === null && navigator.onLine) {
-              setRetryStatus('Reconnecting stream...');
-              retryTimerRef.current = window.setTimeout(() => {
-                retryTimerRef.current = null;
-                if (!videoRef.current) return;
-                const saved = resumePositionRef.current;
-                videoRef.current.load();
-                if (saved > 0) videoRef.current.currentTime = saved;
-                videoRef.current.play().catch(() => {});
-              }, 1600);
-              return;
-            }
+            void (async () => {
+              // Browser <video> hides HTTP 429 JSON, so check Worker quota endpoint first
+              const isBlocked = await checkQuotaExceeded();
+              if (isBlocked) return;
 
-            setStreamError(
-              mediaErr === 4 || mediaErr === 3
-                ? 'This HD codec cannot be decoded in the current browser tab. Tap Retry, switch to Chrome / Edge, or open the stream in VLC.'
-                : 'Connection interrupted. Check your signal and tap retry to resume from where you left off.'
-            );
+              // Network error (code 2) auto-retries once smoothly
+              if (mediaErr === 2 && retryTimerRef.current === null && navigator.onLine) {
+                setRetryStatus('Reconnecting stream...');
+                retryTimerRef.current = window.setTimeout(() => {
+                  retryTimerRef.current = null;
+                  if (!videoRef.current) return;
+                  const saved = resumePositionRef.current;
+                  videoRef.current.load();
+                  if (saved > 0) videoRef.current.currentTime = saved;
+                  videoRef.current.play().catch(() => {});
+                }, 1600);
+                return;
+              }
+
+              setStreamError(
+                mediaErr === 4 || mediaErr === 3
+                  ? 'This HD codec cannot be decoded in the current browser tab. Tap Retry, switch to Chrome / Edge, or open the stream in VLC.'
+                  : 'Connection interrupted. Check your signal and tap retry to resume from where you left off.'
+              );
+            })();
           }}
         />
 
-        {(retryStatus || !isOnline) && !streamError && (
+        {(retryStatus || !isOnline) && !streamError && !quotaBlock && (
           <div className="lm-network-toast">
             {isOnline ? <Wifi size={13} /> : <WifiOff size={13} />}
             <span>{retryStatus || 'Offline — waiting to resume'}</span>
           </div>
         )}
 
-        {!streamError && (isBuffering || !isPlaying) && (
+        {!streamError && !quotaBlock && (isBuffering || !isPlaying) && (
           <button
             type="button"
             className="lm-center-play"
@@ -570,7 +651,57 @@ export function CinemaPlayer({
           </div>
         )}
 
-        {streamError && (
+        {quotaBlock && (() => {
+          const resetFmt = formatResetDateTime(quotaBlock.resetAt);
+          return (
+            <div className="lm-quota-overlay" role="alert">
+              <div className="lm-quota-card">
+                <div className="lm-quota-pill">MONTHLY LIMIT REACHED</div>
+                <h3>Sorry, Request Limit Completed</h3>
+                <p>
+                  {quotaBlock.message ||
+                    `This month's R2 video request limit (${quotaBlock.limit.toLocaleString()}) has been completed. Please come back and try after:`}
+                </p>
+
+                <div className="lm-quota-countdown">
+                  {quotaSecondsLeft > 0 ? formatCountdown(quotaSecondsLeft) : '00h : 00m : 00s'}
+                </div>
+
+                <div className="lm-quota-reset">
+                  <span>Try after:</span> <strong>{resetFmt.local}</strong>
+                  <small>({resetFmt.utc})</small>
+                </div>
+
+                <div className="lm-quota-bar-wrap">
+                  <div className="lm-quota-bar-fill" style={{ width: `${Math.min(100, quotaBlock.percentUsed || 100)}%` }} />
+                </div>
+                <div className="lm-quota-meta">
+                  {quotaBlock.used.toLocaleString()} / {quotaBlock.limit.toLocaleString()} requests used ({quotaBlock.month})
+                </div>
+
+                <div className="lm-error-btns" style={{ justifyContent: 'center', marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="lm-btn-primary"
+                    onClick={() => {
+                      void (async () => {
+                        const stillBlocked = await checkQuotaExceeded();
+                        if (!stillBlocked && videoRef.current) {
+                          videoRef.current.load();
+                          videoRef.current.play().catch(() => {});
+                        }
+                      })();
+                    }}
+                  >
+                    {quotaSecondsLeft <= 0 ? 'Play Now' : 'Recheck Status'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {streamError && !quotaBlock && (
           <div className="lm-player-error">
             <AlertCircle size={30} />
             <p>{streamError}</p>

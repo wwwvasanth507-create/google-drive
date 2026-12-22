@@ -26,6 +26,10 @@ Works out of the box with Cloudflare **Workers & Pages → Connect to Git**:
 
 *(If using classic Cloudflare Pages instead, set Build output directory to `public` and leave Build command empty.)*
 
+## Live URLs
+- **LUMINA Website**: `https://vk.720725115113.workers.dev/`
+- **LUMINA Cloud Studio**: `https://lumina.www-vasanth2025.workers.dev/`
+
 ## 2. Set Required Environment Variables (Secrets)
 In your `lumina-studio` Cloudflare project → **Settings → Variables and Secrets**, add:
 
@@ -36,6 +40,6 @@ In your `lumina-studio` Cloudflare project → **Settings → Variables and Secr
 | `GITHUB_OWNER` | Text (optional) | `wwwvasanth507-create` (default) |
 | `GITHUB_REPO` | Text (optional) | `google-drive` (default) |
 | `GITHUB_BRANCH` | Text (optional) | `main` (default) |
-| `SITE_URL` | Text (optional) | Your live `lumina-stream` website URL (enables **Open Website** button & pre-fills Worker health ping) |
+| `SITE_URL` | Text (optional) | `https://vk.720725115113.workers.dev` (pre-set in `wrangler.jsonc` & editable in **Site Settings**) |
 
 After adding secrets, click **Retry deployment** (or push to `main`).

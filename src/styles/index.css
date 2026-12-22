@@ -1539,4 +1539,109 @@ a {
   line-height: 1.5;
 }
 
+/* Monthly R2 Quota Exceeded Countdown Overlay */
+.lm-quota-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: radial-gradient(circle at center, rgba(15, 23, 42, 0.92), rgba(5, 8, 16, 0.97));
+  backdrop-filter: blur(8px);
+}
+
+.lm-quota-card {
+  max-width: 460px;
+  width: 100%;
+  text-align: center;
+  padding: 22px 20px;
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  color: #f8fafc;
+}
+
+.lm-quota-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(251, 113, 133, 0.5);
+  color: #fda4af;
+  margin-bottom: 10px;
+}
+
+.lm-quota-card h3 {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  margin: 0 0 6px;
+  color: #fff;
+}
+
+.lm-quota-card p {
+  margin: 0 0 14px;
+  font-size: 0.86rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.lm-quota-countdown {
+  font-family: var(--font-mono);
+  font-size: clamp(1.15rem, 3vw, 1.65rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+
+.lm-quota-reset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+  color: #e2e8f0;
+  margin-bottom: 12px;
+}
+
+.lm-quota-reset span {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.lm-quota-reset small {
+  color: #94a3b8;
+  font-size: 0.72rem;
+}
+
+.lm-quota-bar-wrap {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.lm-quota-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #f43f5e);
+}
+
+.lm-quota-meta {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+
 

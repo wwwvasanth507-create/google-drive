@@ -12,5 +12,21 @@
       "/data/catalog.json",
       "/posters/*"
     ]
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "R2_QUOTA",
+        "class_name": "R2QuotaCounter"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "R2QuotaCounter"
+      ]
+    }
+  ]
 }

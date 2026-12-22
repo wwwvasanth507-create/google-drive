@@ -1,4 +1,11 @@
 import vaultData from './vault.json';
+import {
+  DEFAULT_MONTHLY_R2_LIMIT,
+  getR2QuotaStatus,
+  recordR2Request,
+  type QuotaRuntimeConfig,
+} from './r2Quota';
+import type { R2QuotaStatus, SiteConfig } from '../shared/catalog';
 
 export interface VaultMediaSource {
   r2Key?: string;
@@ -11,11 +18,81 @@ export interface VaultMediaSource {
 
 export interface MediaEnv {
   MEDIA_BUCKET?: R2Bucket;
+  R2_QUOTA?: DurableObjectNamespace;
 }
 
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
 const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
 let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> } | null = null;
+let liveQuotaCfgCache: { expiresAt: number; cfg: QuotaRuntimeConfig } | null = null;
+
+async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
+  const now = Date.now();
+  if (liveQuotaCfgCache && now < liveQuotaCfgCache.expiresAt) {
+    return liveQuotaCfgCache.cfg;
+  }
+  const fallback: QuotaRuntimeConfig = liveQuotaCfgCache?.cfg || {
+    enabled: true,
+    limit: DEFAULT_MONTHLY_R2_LIMIT,
+  };
+  try {
+    const res = await fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.ok) {
+      const parsed = (await res.json()) as { siteConfig?: SiteConfig };
+      const sc = parsed.siteConfig || {};
+      const limitNum = Number(sc.r2MonthlyLimit);
+      const cfg: QuotaRuntimeConfig = {
+        enabled: sc.r2QuotaEnabled !== false,
+        limit: Number.isFinite(limitNum) && limitNum > 0 ? Math.floor(limitNum) : DEFAULT_MONTHLY_R2_LIMIT,
+        message: typeof sc.r2QuotaMessage === 'string' ? sc.r2QuotaMessage : undefined,
+      };
+      liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
+      return cfg;
+    }
+  } catch {
+    // Keep last known config or default 1,000,000 cap
+  }
+  liveQuotaCfgCache = { expiresAt: now + 10_000, cfg: fallback };
+  return fallback;
+}
+
+function isR2Source(source: VaultMediaSource, env?: MediaEnv): boolean {
+  if (source.r2Url?.trim()) return true;
+  if (env?.MEDIA_BUCKET && source.r2Key && !source.youtubeId && !source.sourceId) return true;
+  return false;
+}
+
+function quotaExceededResponse(status: R2QuotaStatus): Response {
+  return new Response(
+    JSON.stringify({
+      error: 'R2_MONTHLY_QUOTA_EXCEEDED',
+      message:
+        status.message ||
+        'Sorry, monthly video request limit reached. Please come back and try after the countdown ends.',
+      used: status.used,
+      limit: status.limit,
+      remaining: 0,
+      percentUsed: status.percentUsed,
+      month: status.month,
+      resetAt: status.resetAt,
+      retryAfterSeconds: status.retryAfterSeconds,
+    }),
+    {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Retry-After': String(status.retryAfterSeconds),
+        'X-Lumina-Quota-Used': String(status.used),
+        'X-Lumina-Quota-Limit': String(status.limit),
+        'X-Lumina-Reset-At': status.resetAt,
+        ...BASE_CORS_HEADERS,
+      },
+    }
+  );
+}
 
 async function resolveVaultSource(slug: string): Promise<VaultMediaSource | undefined> {
   const now = Date.now();
@@ -190,7 +267,7 @@ const BASE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
   'Access-Control-Allow-Headers': 'Range, Accept',
   'Access-Control-Expose-Headers':
-    'Content-Range, Content-Length, Accept-Ranges, Content-Type, X-Lumina-Track-Mode, X-Lumina-Qualities',
+    'Content-Range, Content-Length, Accept-Ranges, Content-Type, X-Lumina-Track-Mode, X-Lumina-Qualities, X-Lumina-Quota-Used, X-Lumina-Quota-Limit, X-Lumina-Reset-At, Retry-After',
 };
 
 function jsonError(message: string, status: number, extraHeaders?: Record<string, string>): Response {
@@ -241,12 +318,14 @@ function parseRangeHeader(rangeHeader: string | null): { start: number; end: num
 
 /**
  * Serves directly from Cloudflare R2 Bucket binding if configured and object exists.
+ * Optimized to execute only 1 R2 Class B operation per Range GET (instead of head + get).
  */
 async function tryServeFromR2Binding(
   request: Request,
   slug: string,
   source: VaultMediaSource,
-  env?: MediaEnv
+  env: MediaEnv | undefined,
+  quotaCfg: QuotaRuntimeConfig
 ): Promise<Response | null> {
   if (!env?.MEDIA_BUCKET || !source.r2Key) {
     return null;
@@ -254,6 +333,8 @@ async function tryServeFromR2Binding(
 
   const rangeHeader = request.headers.get('Range');
   if (request.method === 'HEAD') {
+    const quota = await recordR2Request(env.R2_QUOTA, quotaCfg);
+    if (quota.blocked) return quotaExceededResponse(quota);
     const headObj = await env.MEDIA_BUCKET.head(source.r2Key);
     if (!headObj) return null;
     return new Response(null, {
@@ -266,31 +347,36 @@ async function tryServeFromR2Binding(
         'Content-Length': String(headObj.size),
         'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
         'X-Edge-Node': 'lumina-r2',
+        'X-Lumina-Quota-Used': String(quota.used),
+        'X-Lumina-Quota-Limit': String(quota.limit),
       },
     });
   }
 
   if (rangeHeader) {
     const { start, end } = parseRangeHeader(rangeHeader);
-    const headObj = await env.MEDIA_BUCKET.head(source.r2Key);
-    if (!headObj) return null;
+    const requestedLength = end !== null ? Math.min(BLOCK_SIZE, end - start + 1) : BLOCK_SIZE;
+    const quota = await recordR2Request(env.R2_QUOTA, quotaCfg);
+    if (quota.blocked) return quotaExceededResponse(quota);
 
-    if (start >= headObj.size) {
+    const obj = await env.MEDIA_BUCKET.get(source.r2Key, {
+      range: { offset: start, length: Math.max(1, requestedLength) },
+    });
+    if (!obj) return null;
+
+    if (start >= obj.size) {
+      await obj.body.cancel().catch(() => {});
       return new Response(null, {
         status: 416,
         headers: {
-          'Content-Range': `bytes */${headObj.size}`,
+          'Content-Range': `bytes */${obj.size}`,
           ...BASE_CORS_HEADERS,
         },
       });
     }
 
-    const actualEnd = end !== null ? Math.min(end, headObj.size - 1) : Math.min(start + BLOCK_SIZE - 1, headObj.size - 1);
-    const length = actualEnd - start + 1;
-    const obj = await env.MEDIA_BUCKET.get(source.r2Key, {
-      range: { offset: start, length },
-    });
-    if (!obj) return null;
+    const actualEnd = Math.min(start + requestedLength - 1, obj.size - 1);
+    const length = Math.max(0, actualEnd - start + 1);
 
     return new Response(obj.body, {
       status: 206,
@@ -299,13 +385,18 @@ async function tryServeFromR2Binding(
         'Content-Type': getBrowserContentType(source),
         'Content-Disposition': `inline; filename="${slug}.${source.ext}"`,
         'Accept-Ranges': 'bytes',
-        'Content-Range': `bytes ${start}-${actualEnd}/${headObj.size}`,
+        'Content-Range': `bytes ${start}-${actualEnd}/${obj.size}`,
         'Content-Length': String(length),
         'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
         'X-Edge-Node': 'lumina-r2',
+        'X-Lumina-Quota-Used': String(quota.used),
+        'X-Lumina-Quota-Limit': String(quota.limit),
       },
     });
   }
+
+  const quota = await recordR2Request(env.R2_QUOTA, quotaCfg);
+  if (quota.blocked) return quotaExceededResponse(quota);
 
   const fullObj = await env.MEDIA_BUCKET.get(source.r2Key);
   if (!fullObj) return null;
@@ -320,6 +411,8 @@ async function tryServeFromR2Binding(
       'Content-Length': String(fullObj.size),
       'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
       'X-Edge-Node': 'lumina-r2',
+      'X-Lumina-Quota-Used': String(quota.used),
+      'X-Lumina-Quota-Limit': String(quota.limit),
     },
   });
 }
@@ -330,7 +423,9 @@ async function fetchUpstreamBlock(
   blockStart: number,
   blockEnd: number,
   tier: YouTubeTier,
-  track: MediaTrackKind
+  track: MediaTrackKind,
+  env: MediaEnv | undefined,
+  quotaCfg: QuotaRuntimeConfig
 ): Promise<BlockData> {
   const variantKey = source.youtubeId ? `${slug}:${tier}:${track}` : slug;
   const blockedUntil = cooldownUntil.get(variantKey) || 0;
@@ -348,6 +443,10 @@ async function fetchUpstreamBlock(
 
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
+    const quota = await recordR2Request(env?.R2_QUOTA, quotaCfg);
+    if (quota.blocked) {
+      throw new Error('R2_MONTHLY_QUOTA_EXCEEDED');
+    }
   } else if (source.youtubeId?.trim()) {
     const yt = await resolveYouTubeTopStream(source.youtubeId.trim(), tier);
     upstreamUrl = yt.url;
@@ -453,7 +552,9 @@ async function getOrFetchBlock(
   source: VaultMediaSource,
   blockIndex: number,
   tier: YouTubeTier,
-  track: MediaTrackKind
+  track: MediaTrackKind,
+  env: MediaEnv | undefined,
+  quotaCfg: QuotaRuntimeConfig
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
@@ -492,7 +593,7 @@ async function getOrFetchBlock(
   }
 
   const promise = (async () => {
-    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd, tier, track);
+    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd, tier, track, env, quotaCfg);
 
     if (edgeCache && data.buffer.byteLength > 0) {
       const cacheHeaders: Record<string, string> = {
@@ -534,10 +635,19 @@ async function handleMediaStream(
   const reqUrl = new URL(request.url);
   const tier: YouTubeTier = reqUrl.searchParams.get('q') === 'top2' ? 'top2' : 'top1';
   const track: MediaTrackKind = reqUrl.searchParams.get('track') === 'audio' ? 'audio' : 'video';
+  const quotaCfg = await resolveQuotaConfig();
 
   try {
+    // 0. Enforce global monthly R2 request cap across all R2 videos combined
+    if (isR2Source(source, env) && quotaCfg.enabled) {
+      const preCheck = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg);
+      if (preCheck.blocked) {
+        return quotaExceededResponse(preCheck);
+      }
+    }
+
     // 1. Prioritize native Cloudflare R2 binding if attached & object uploaded
-    const r2Response = await tryServeFromR2Binding(request, slug, source, env);
+    const r2Response = await tryServeFromR2Binding(request, slug, source, env, quotaCfg);
     if (r2Response) {
       return r2Response;
     }
@@ -547,7 +657,7 @@ async function handleMediaStream(
     const { start, end: requestedEnd } = parseRangeHeader(request.headers.get('Range'));
     const blockIndex = Math.floor(start / BLOCK_SIZE);
 
-    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track);
+    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track, env, quotaCfg);
 
     if (start >= block.totalSize) {
       return new Response(null, {
@@ -609,6 +719,10 @@ async function handleMediaStream(
     });
   } catch (err) {
     const code = err instanceof Error ? err.message : '';
+    if (code === 'R2_MONTHLY_QUOTA_EXCEEDED') {
+      const qStatus = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, true);
+      return quotaExceededResponse(qStatus);
+    }
     if (code === 'UPSTREAM_COOLDOWN' || code === 'UPSTREAM_RATE_LIMITED') {
       return jsonError('Media edge is cooling down. Please retry shortly.', 503, {
         'Retry-After': '30',
@@ -639,14 +753,32 @@ export async function handleApiRequest(request: Request, env?: MediaEnv): Promis
     return handleMediaStream(request, mediaMatch[1], env);
   }
 
+  if (path === '/api/quota') {
+    const quotaCfg = await resolveQuotaConfig();
+    const forceFresh = url.searchParams.has('fresh');
+    const status = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, forceFresh);
+    return new Response(JSON.stringify(status), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...BASE_CORS_HEADERS,
+      },
+    });
+  }
+
   if (path === '/api/health') {
+    const quotaCfg = await resolveQuotaConfig();
+    const r2Quota = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, false);
     return new Response(
       JSON.stringify({
         ok: true,
         service: 'lumina-stream',
         edgeTime: new Date().toISOString(),
         hasR2Binding: Boolean(env?.MEDIA_BUCKET),
+        hasQuotaObject: Boolean(env?.R2_QUOTA),
         bundledVaultEntries: Object.keys(MEDIA_VAULT).length,
+        r2Quota,
       }),
       {
         status: 200,

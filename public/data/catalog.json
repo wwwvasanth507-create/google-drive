@@ -8,6 +8,20 @@
     "ramayana-rise-of-a-legend",
     "killer"
   ],
+  "siteConfig": {
+    "siteUrl": "https://vk.720725115113.workers.dev",
+    "brandName": "LUMINA",
+    "tagline": "Cinema Studio",
+    "defaultTheme": "dark",
+    "autoPlayNextDefault": true,
+    "showHeroSection": true,
+    "exploreHeading": "Explore",
+    "searchPlaceholder": "Search shows, movies, music...",
+    "liveSyncSeconds": 60,
+    "r2QuotaEnabled": true,
+    "r2MonthlyLimit": 1000000,
+    "r2QuotaMessage": "Sorry, monthly video request limit reached. Please come back and try after the countdown ends."
+  },
   "items": [
     {
       "slug": "varisu-tamil",

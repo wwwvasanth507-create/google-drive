@@ -42,6 +42,7 @@ interface MediaItem {
 }
 
 interface SiteConfig {
+  siteUrl?: string;
   brandName?: string;
   tagline?: string;
   logoUrl?: string;
@@ -59,6 +60,9 @@ interface SiteConfig {
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   liveSyncSeconds?: number;
+  r2QuotaEnabled?: boolean;
+  r2MonthlyLimit?: number;
+  r2QuotaMessage?: string;
 }
 
 interface CatalogDatabase {
@@ -84,6 +88,8 @@ type VaultDatabase = Record<string, VaultMediaSource>;
 const DEFAULT_OWNER = 'wwwvasanth507-create';
 const DEFAULT_REPO = 'google-drive';
 const DEFAULT_BRANCH = 'main';
+const DEFAULT_SITE_URL = 'https://vk.720725115113.workers.dev';
+const DEFAULT_STUDIO_URL = 'https://lumina.www-vasanth2025.workers.dev';
 const SESSION_COOKIE = 'lumina_studio_session';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
@@ -96,7 +102,8 @@ function getRepoConfig(env: StudioEnv) {
     branch: (env.GITHUB_BRANCH || DEFAULT_BRANCH).trim(),
     token: (env.GITHUB_TOKEN || '').trim(),
     passcode: (env.STUDIO_PASSCODE || '').trim(),
-    siteUrl: (env.SITE_URL || '').trim().replace(/\/+$/, ''),
+    siteUrl: (env.SITE_URL || DEFAULT_SITE_URL).trim().replace(/\/+$/, ''),
+    studioUrl: DEFAULT_STUDIO_URL,
   };
 }
 
@@ -969,6 +976,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         repo: cfg.repo,
         branch: cfg.branch,
         siteUrl: cfg.siteUrl,
+        studioUrl: cfg.studioUrl,
       });
     }
 
@@ -1020,9 +1028,22 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         headSha: db.headSha,
         commitMessage: db.commitMessage,
         commitDate: db.commitDate,
-        siteUrl: cfg.siteUrl,
+        siteUrl: (db.catalog.siteConfig?.siteUrl || cfg.siteUrl || DEFAULT_SITE_URL).replace(/\/+$/, ''),
+        studioUrl: cfg.studioUrl,
         diagnostics: computeDiagnostics(db.catalog, db.vault),
       });
+    }
+
+    if (request.method === 'POST' && path === '/api/quota-check') {
+      const body = (await request.json().catch(() => ({}))) as { targetUrl?: string };
+      const target = String(body.targetUrl || cfg.siteUrl || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
+      try {
+        const r = await fetch(`${target}/api/quota?fresh=1`, { signal: AbortSignal.timeout(6000) });
+        const data = await r.json().catch(() => ({}));
+        return json({ ok: r.ok, status: r.status, url: `${target}/api/quota`, quota: data });
+      } catch (e) {
+        return json({ ok: false, error: e instanceof Error ? e.message : 'Unreachable', url: `${target}/api/quota` });
+      }
     }
 
     if (request.method === 'GET' && path === '/api/commits') {
@@ -1591,8 +1612,10 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       }
       const incoming = body.siteConfig || {};
       const color = incoming.announcementColor;
+      const limitNum = Number(incoming.r2MonthlyLimit);
       db.catalog.siteConfig = {
         ...(db.catalog.siteConfig || {}),
+        siteUrl: String(incoming.siteUrl || '').trim().replace(/\/+$/, ''),
         brandName: String(incoming.brandName || 'LUMINA').trim() || 'LUMINA',
         tagline: String(incoming.tagline || '').trim(),
         logoUrl: normalizeExternalPosterUrl(String(incoming.logoUrl || '')),
@@ -1615,6 +1638,10 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         maintenanceMode: Boolean(incoming.maintenanceMode),
         maintenanceMessage: String(incoming.maintenanceMessage || '').trim(),
         liveSyncSeconds: Math.max(0, Math.min(3600, Number(incoming.liveSyncSeconds ?? 60) || 0)),
+        r2QuotaEnabled: incoming.r2QuotaEnabled !== false,
+        r2MonthlyLimit:
+          Number.isFinite(limitNum) && limitNum > 0 ? Math.floor(limitNum) : 1_000_000,
+        r2QuotaMessage: String(incoming.r2QuotaMessage || '').trim(),
       };
       db.catalog.version = bumpCatalogVersion(db.catalog.version);
       const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);

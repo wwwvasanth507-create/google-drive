@@ -32,6 +32,7 @@ export interface MediaItem {
 }
 
 export interface SiteConfig {
+  siteUrl?: string;
   brandName?: string;
   tagline?: string;
   logoUrl?: string;
@@ -49,6 +50,24 @@ export interface SiteConfig {
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   liveSyncSeconds?: number;
+  r2QuotaEnabled?: boolean;
+  r2MonthlyLimit?: number;
+  r2QuotaMessage?: string;
+}
+
+export interface R2QuotaStatus {
+  ok: boolean;
+  enabled: boolean;
+  blocked: boolean;
+  used: number;
+  limit: number;
+  remaining: number;
+  percentUsed: number;
+  month: string;
+  resetAt: string;
+  retryAfterSeconds: number;
+  message?: string;
+  storage: 'durable-object' | 'memory-fallback';
 }
 
 export interface CatalogShow {
