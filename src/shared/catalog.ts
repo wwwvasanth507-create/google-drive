@@ -50,6 +50,7 @@ export interface SiteConfig {
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   liveSyncSeconds?: number;
+  forceInstallApp?: boolean;
   r2QuotaEnabled?: boolean;
   r2MonthlyLimit?: number;
   r2QuotaMessage?: string;

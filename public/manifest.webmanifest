@@ -1,21 +1,53 @@
 {
-  "name": "LUMINA",
+  "id": "/",
+  "name": "LUMINA — Cinema Stream",
   "short_name": "LUMINA",
-  "description": "Private Cinema Stream",
+  "description": "Personal HD Cinema Streaming App — Movies, Series, Anime & Music.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#1a73e8",
+  "display_override": ["standalone", "window-controls-overlay", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#070a12",
+  "theme_color": "#070a12",
+  "prefer_related_applications": false,
+  "categories": ["entertainment", "video", "music"],
   "icons": [
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Discover",
+      "short_name": "Discover",
+      "url": "/"
+    },
+    {
+      "name": "My List",
+      "short_name": "My List",
+      "url": "/?tab=mylist"
     }
   ]
 }

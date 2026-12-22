@@ -2590,3 +2590,732 @@ img {
     padding: 16px;
   }
 }
+
+/* =========================================================================
+   Dedicated Native-App Mobile View (.mob-app)
+   ========================================================================= */
+.mob-app {
+  min-height: 100vh;
+  background: var(--bg-page);
+  overscroll-behavior-y: contain;
+  padding-bottom: calc(88px + env(safe-area-inset-bottom));
+}
+
+.mob-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border);
+}
+
+.mob-brand-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.mob-app-logo {
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  object-fit: cover;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.mob-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.mob-round-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  touch-action: manipulation;
+}
+
+.mob-content {
+  padding: 12px 14px 20px;
+}
+
+.mob-content.has-mini {
+  padding-bottom: 72px;
+}
+
+.mob-announce {
+  margin-bottom: 12px;
+  font-size: 0.8rem;
+  padding: 8px 12px;
+}
+
+.mob-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Swipeable Vertical Poster Hero */
+.mob-hero-skel {
+  height: 410px;
+  border-radius: 24px;
+}
+
+.mob-hero {
+  position: relative;
+  height: 420px;
+  border-radius: 24px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  background: #080c17;
+  touch-action: pan-y;
+}
+
+.mob-hero-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 18%;
+  display: block;
+  animation: lmFadeScale 0.45s ease;
+}
+
+.mob-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 9, 19, 0.08) 0%,
+    rgba(6, 9, 19, 0.25) 38%,
+    rgba(6, 9, 19, 0.92) 82%,
+    rgba(6, 9, 19, 0.98) 100%
+  );
+}
+
+.mob-hero-body {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 20px 18px 18px;
+  color: #fff;
+  text-align: center;
+}
+
+.mob-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-grad);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.mob-hero-title {
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  font-weight: 800;
+  line-height: 1.12;
+  margin: 0 0 5px;
+  letter-spacing: -0.025em;
+}
+
+.mob-hero-meta {
+  margin: 0 0 14px;
+  font-size: 0.78rem;
+  color: rgba(241, 245, 249, 0.78);
+  font-weight: 600;
+}
+
+.mob-hero-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.mob-hero-play {
+  padding: 11px 24px;
+  border-radius: 999px;
+  min-height: 44px;
+  font-size: 0.9rem;
+}
+
+.mob-hero-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.56);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(10px);
+}
+
+.mob-hero-icon.is-saved {
+  border-color: var(--accent-green);
+  color: var(--accent-green);
+}
+
+.mob-hero-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.mob-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.35);
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.mob-dot.is-active {
+  width: 20px;
+  background: #fff;
+}
+
+/* Mobile Category Snap Rail */
+.mob-cat-chip {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-soft);
+  padding: 8px 15px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+.mob-cat-chip.is-active {
+  background: var(--accent-grad);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: var(--shadow-glow);
+}
+
+.mob-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.mob-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mob-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.mob-sec-head h2 {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 800;
+  margin: 0;
+}
+
+.mob-sec-head > span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.mob-h-rail {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 132px;
+  gap: 11px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.mob-h-rail.is-wide {
+  grid-auto-columns: 215px;
+}
+
+.mob-h-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.mob-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mob-cw-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  scroll-snap-align: start;
+}
+
+.mob-cw-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0b1020;
+}
+
+.mob-cw-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mob-cw-x {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(6, 9, 19, 0.76);
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+
+.mob-cw-play {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-grad);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  z-index: 2;
+}
+
+.mob-cw-title {
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mob-cw-sub {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+/* Mobile Watch Edge-to-Edge */
+.mob-player-bleed {
+  margin: -12px -14px 0;
+}
+
+.mob-player-bleed .lm-player-frame {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+}
+
+.mob-player-bleed .lm-enhance-bar {
+  padding: 0 14px;
+}
+
+.mob-watch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mob-watch-title {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  margin: 2px 0 0;
+}
+
+.mob-watch-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.mob-watch-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.mob-flex-1 {
+  flex: 1;
+  min-height: 44px;
+}
+
+.mob-watch-desc {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.mob-panel {
+  padding: 14px;
+  border-radius: 16px;
+}
+
+.mob-season-scroll {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  scrollbar-width: none;
+}
+
+.mob-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+
+/* Sticky Mini-Player Pill */
+.mob-mini-player {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(74px + env(safe-area-inset-bottom));
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-glass);
+  backdrop-filter: blur(22px);
+  box-shadow: var(--shadow-md);
+  text-align: left;
+}
+
+.mob-mini-player img {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.mob-mini-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mob-mini-meta strong {
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mob-mini-meta span {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.mob-mini-play {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-grad);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+/* Floating Pill Bottom Nav */
+.mob-dock {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  z-index: 46;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 6px;
+  border-radius: 22px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(24px);
+  box-shadow: var(--shadow-md);
+}
+
+.mob-dock button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 7px 4px;
+  border-radius: 16px;
+  transition: background-color 0.16s ease, color 0.16s ease;
+  touch-action: manipulation;
+}
+
+.mob-dock button.is-active {
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: var(--shadow-glow);
+}
+
+/* =========================================================================
+   Mandatory Install App Gate (Mobile & Desktop PWA)
+   ========================================================================= */
+.lm-install-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #060911;
+  color: #f8fafc;
+  overflow-y: auto;
+}
+
+.lm-install-glow {
+  position: fixed;
+  width: 380px;
+  height: 380px;
+  border-radius: 50%;
+  filter: blur(90px);
+  pointer-events: none;
+  opacity: 0.42;
+}
+
+.lm-install-glow-1 {
+  top: -80px;
+  left: -80px;
+  background: #2563eb;
+}
+
+.lm-install-glow-2 {
+  right: -80px;
+  bottom: -80px;
+  background: #7c3aed;
+}
+
+.lm-install-card {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 470px;
+  padding: 32px 26px;
+  border-radius: 26px;
+  background: rgba(15, 22, 41, 0.88);
+  border: 1px solid rgba(148, 163, 210, 0.24);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+  text-align: center;
+}
+
+.lm-install-icon-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.lm-install-logo {
+  width: 78px;
+  height: 78px;
+  border-radius: 20px;
+  object-fit: cover;
+  box-shadow: 0 12px 32px rgba(37, 99, 235, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.lm-install-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.42);
+  color: #93c5fd;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lm-install-card h1 {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 800;
+  margin: 0 0 8px;
+  letter-spacing: -0.025em;
+}
+
+.lm-install-lead {
+  margin: 0 0 16px;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.lm-install-perks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin-bottom: 20px;
+}
+
+.lm-install-perks span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+}
+
+.lm-install-cta {
+  width: 100%;
+  min-height: 48px;
+  font-size: 0.95rem;
+}
+
+.lm-install-steps {
+  text-align: left;
+  background: rgba(7, 10, 18, 0.6);
+  border: 1px solid rgba(148, 163, 210, 0.18);
+  border-radius: 16px;
+  padding: 15px 16px;
+}
+
+.lm-install-steps h3 {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  margin: 0 0 10px;
+  color: #fff;
+}
+
+.lm-install-step-note {
+  margin: 0 0 12px;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.lm-install-steps ol {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lm-install-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.84rem;
+  color: #e2e8f0;
+  line-height: 1.4;
+}
+
+.lm-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.lm-install-note {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  font-size: 0.8rem;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+
+.lm-install-note.is-ok {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+
+.lm-install-foot {
+  margin-top: 16px;
+}
+

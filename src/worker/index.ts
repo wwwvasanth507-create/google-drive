@@ -62,6 +62,12 @@ export default {
     }
 
     const assetRes = await env.ASSETS.fetch(request);
+    if (request.method === 'GET' && url.pathname === '/sw.js' && assetRes.ok) {
+      const headers = new Headers(assetRes.headers);
+      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      headers.set('Service-Worker-Allowed', '/');
+      return new Response(assetRes.body, { status: assetRes.status, headers });
+    }
     if (
       assetRes.status === 404 &&
       request.method === 'GET' &&

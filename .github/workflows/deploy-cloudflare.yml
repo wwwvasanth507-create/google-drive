@@ -1,0 +1,95 @@
+name: Auto Deploy to Cloudflare Workers
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'public/data/catalog.json'
+      - 'src/worker/vault.json'
+      - 'public/posters/**'
+      - '*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-website:
+    name: Deploy LUMINA Website Worker (vk)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Website (Vite)
+        run: npm run build
+
+      - name: Deploy Website Worker to Cloudflare
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+
+      - name: Smoke check /api/health
+        run: |
+          echo "Checking live Worker health endpoint..."
+          for i in 1 2 3; do
+            if curl -sf "https://vk.720725115113.workers.dev/api/health"; then
+              echo ""
+              echo "Website Worker is healthy!"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Health check did not respond yet (check Worker URL or subdomain)."
+
+  deploy-studio:
+    name: Deploy LUMINA Cloud Studio Worker
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check Studio Cloudflare secrets
+        id: check_secrets
+        env:
+          STUDIO_TOKEN: ${{ secrets.CLOUDFLARE_STUDIO_API_TOKEN }}
+          STUDIO_ACCOUNT: ${{ secrets.CLOUDFLARE_STUDIO_ACCOUNT_ID }}
+        run: |
+          if [ -n "$STUDIO_TOKEN" ] && [ -n "$STUDIO_ACCOUNT" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "CLOUDFLARE_STUDIO_API_TOKEN / CLOUDFLARE_STUDIO_ACCOUNT_ID not set — skipping separate Studio deploy."
+          fi
+
+      - name: Deploy Studio Worker to Cloudflare
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_STUDIO_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_STUDIO_ACCOUNT_ID }}
+          workingDirectory: studio-pages
+          command: deploy

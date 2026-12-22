@@ -60,6 +60,7 @@ interface SiteConfig {
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   liveSyncSeconds?: number;
+  forceInstallApp?: boolean;
   r2QuotaEnabled?: boolean;
   r2MonthlyLimit?: number;
   r2QuotaMessage?: string;
@@ -1638,6 +1639,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         maintenanceMode: Boolean(incoming.maintenanceMode),
         maintenanceMessage: String(incoming.maintenanceMessage || '').trim(),
         liveSyncSeconds: Math.max(0, Math.min(3600, Number(incoming.liveSyncSeconds ?? 60) || 0)),
+        forceInstallApp: incoming.forceInstallApp !== false,
         r2QuotaEnabled: incoming.r2QuotaEnabled !== false,
         r2MonthlyLimit:
           Number.isFinite(limitNum) && limitNum > 0 ? Math.floor(limitNum) : 1_000_000,

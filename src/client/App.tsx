@@ -9,6 +9,7 @@ import {
 } from '../shared/catalog';
 import { AppToast } from './components/AppToast';
 import { DesktopView, type AppTab, type SortMode } from './components/DesktopView';
+import { InstallAppGate, isRunningAsInstalledApp } from './components/InstallAppGate';
 import { MobileView } from './components/MobileView';
 import { SearchModal } from './components/SearchModal';
 import { ShowDetailModal } from './components/ShowDetailModal';
@@ -74,15 +75,22 @@ export function App() {
   const [siteConfig, setSiteConfig] = useState<SiteConfig>({});
 
   const initialWatchParam = useMemo(() => {
-    if (typeof window === 'undefined') return { slug: '', t: 0 };
+    if (typeof window === 'undefined') return { slug: '', t: 0, tab: '' };
     const params = new URLSearchParams(window.location.search);
     return {
       slug: params.get('watch') || '',
       t: Math.max(0, Number(params.get('t') || 0) || 0),
+      tab: params.get('tab') || '',
     };
   }, []);
 
-  const [activeTab, setActiveTab] = useState<AppTab>(initialWatchParam.slug ? 'watch' : 'discover');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (initialWatchParam.slug) return 'watch';
+    if (initialWatchParam.tab === 'mylist') return 'mylist';
+    if (initialWatchParam.tab === 'history') return 'history';
+    return 'discover';
+  });
+  const [isInstalledApp, setIsInstalledApp] = useState<boolean>(() => isRunningAsInstalledApp());
   const [activeSlug, setActiveSlug] = useState<string>(initialWatchParam.slug || 'varisu-tamil');
   const [playedSlugs, setPlayedSlugs] = useState<string[]>([]);
   const [playbackStack, setPlaybackStack] = useState<string[]>([]);
@@ -133,6 +141,19 @@ export function App() {
     setIsDesktop(mq.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Track installed standalone display-mode dynamically
+  useEffect(() => {
+    const mq = window.matchMedia('(display-mode: standalone)');
+    const sync = () => setIsInstalledApp(isRunningAsInstalledApp());
+    sync();
+    mq.addEventListener('change', sync);
+    window.addEventListener('lumina:app-installed', sync);
+    return () => {
+      mq.removeEventListener('change', sync);
+      window.removeEventListener('lumina:app-installed', sync);
+    };
   }, []);
 
   // Global search shortcut: "/" or Ctrl/Cmd+K
@@ -652,6 +673,20 @@ export function App() {
           <p>{siteConfig.maintenanceMessage || 'We are updating the library. Please check back shortly.'}</p>
         </div>
       </div>
+    );
+  }
+
+  const mustInstallApp = siteConfig.forceInstallApp !== false && !isInstalledApp;
+  if (mustInstallApp) {
+    return (
+      <InstallAppGate
+        brandName={siteConfig.brandName || 'LUMINA'}
+        logoUrl={siteConfig.logoUrl || '/icons/icon-192.png'}
+        onInstalled={() => {
+          setIsInstalledApp(true);
+          showToast('Welcome to the installed LUMINA App!');
+        }}
+      />
     );
   }
 

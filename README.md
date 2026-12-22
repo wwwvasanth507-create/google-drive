@@ -57,7 +57,31 @@ node scripts/add-media.mjs --url "https://youtu.be/VIDEO_ID" --dry-run
 
 ---
 
-## 4. Developer Build & Deploy Commands
+## 4. One-Push Automatic Deploy to Cloudflare Workers
+
+A GitHub Actions workflow is configured at [.github/workflows/deploy-cloudflare.yml](.github/workflows/deploy-cloudflare.yml). Every push to `main` (except `[skip ci]` content commits from Studio) automatically runs **typecheck → Vite build → Cloudflare Workers deploy**.
+
+### One-Time GitHub Secrets Setup
+Go to **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret**:
+
+| Secret Name | Required | Purpose |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Yes | Cloudflare API Token with **Edit Cloudflare Workers** permission |
+| `CLOUDFLARE_ACCOUNT_ID` | Yes | Cloudflare Account ID hosting `vk` (`https://vk.720725115113.workers.dev`) |
+| `CLOUDFLARE_STUDIO_API_TOKEN` | Optional | Separate Cloudflare API Token if Studio (`lumina-studio`) is in a different account |
+| `CLOUDFLARE_STUDIO_ACCOUNT_ID` | Optional | Cloudflare Account ID hosting `lumina-studio` (`https://lumina.www-vasanth2025.workers.dev`) |
+
+After adding those secrets once, just run:
+```powershell
+git add -A
+git commit -m "Your update message"
+git push origin main
+```
+And Cloudflare deploys automatically!
+
+---
+
+## 5. Developer Build & Deploy Commands
 
 ```bash
 # Typecheck + Build + Deploy main Website Worker

@@ -751,6 +751,7 @@
         <input id="scR2Message" placeholder="Sorry, monthly video request limit reached. Please come back and try after the countdown ends." />
 
         <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px;">
+          <label class="check-inline"><input id="scForceInstall" type="checkbox" checked /> <span style="color:var(--teal);">Force App Install (Mobile &amp; Desktop PWA Gate)</span></label>
           <label class="check-inline"><input id="scAutoPlay" type="checkbox" checked /> <span>Auto-Play Next Episode by default</span></label>
           <label class="check-inline"><input id="scShowHero" type="checkbox" checked /> <span>Show Top Hero Section</span></label>
           <label class="check-inline"><input id="scMaintMode" type="checkbox" onchange="renderSitePreview()" /> <span style="color:var(--amber);">Enable Maintenance Mode</span></label>
@@ -2478,6 +2479,7 @@ function renderSiteTab() {
   document.getElementById('scExploreHeading').value = sc.exploreHeading || 'Explore';
   document.getElementById('scSearchPlaceholder').value = sc.searchPlaceholder || 'Search shows, movies, music...';
   document.getElementById('scLiveSync').value = sc.liveSyncSeconds ?? 60;
+  document.getElementById('scForceInstall').checked = sc.forceInstallApp !== false;
   document.getElementById('scStreamBase').value = state.catalog.streamBaseUrl || '';
   document.getElementById('scFooterText').value = sc.footerText || '';
   document.getElementById('scR2Enabled').checked = sc.r2QuotaEnabled !== false;
@@ -2544,6 +2546,7 @@ async function saveSiteSettings() {
           searchPlaceholder: document.getElementById('scSearchPlaceholder').value.trim(),
           footerText: document.getElementById('scFooterText').value.trim(),
           liveSyncSeconds: Number(document.getElementById('scLiveSync').value || 0),
+          forceInstallApp: document.getElementById('scForceInstall').checked,
           r2QuotaEnabled: document.getElementById('scR2Enabled').checked,
           r2MonthlyLimit: Number(document.getElementById('scR2Limit').value || 1000000),
           r2QuotaMessage: document.getElementById('scR2Message').value.trim(),
