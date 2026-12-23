@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.32",
+  "version": "2026.12.23.33",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1758,6 +1758,39 @@
       "sizeLabel": "1.90 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTTCrkJtH1mwnh0Y-tF_u56hbxhKpfTJEckRexTT8QFw&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTTCrkJtH1mwnh0Y-tF_u56hbxhKpfTJEckRexTT8QFw&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "veera-dheera-sooran-part-2",
+      "title": "Veera Dheera Sooran - Part 2",
+      "subtitle": "Main Cast & Crew  • Director & Writer: S. U. Arun Kumar • Music: G. V. Prakash Kumar • Producer: HR Pictures (Riya Shibu, Mumthas M.) • Vikram as Kaali • S. J. Suryah as SP A. Arunagiri • Suraj Venjaramoodu as Kannan • Dushara Vijayan as Kalaivaani • Prudhvi Raj as \"Periyavar\" Ravi",
+      "description": "Veera Dheera Sooran - Part 2 in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "2.28 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQIxe4CjOAE-xd47NPsAvHvSamILlz3CRcU-219EmhBpw&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQIxe4CjOAE-xd47NPsAvHvSamILlz3CRcU-219EmhBpw&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
