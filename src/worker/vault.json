@@ -289,5 +289,12 @@
     "sourceId": "",
     "mimeType": "video/x-matroska",
     "ext": "mkv"
+  },
+  "good-bad-ugly": {
+    "r2Key": "good-bad-ugly.mkv",
+    "r2Url": "https://pub-060f3c9a7f8f4b24ab8f7b430b964ef1.r2.dev/Good%20Bad%20Ugly%20(2025)%20Tamil%C2%A0%20HDRip%201080p%20HEVC.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }

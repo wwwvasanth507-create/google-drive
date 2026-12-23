@@ -1,10 +1,11 @@
 {
-  "version": "2026.12.23.21",
+  "version": "2026.12.23.22",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
     "varisu-tamil",
-    "dragon"
+    "dragon",
+    "good-bad-ugly"
   ],
   "siteConfig": {
     "siteUrl": "https://vk.720725115113.workers.dev",
@@ -1594,6 +1595,39 @@
       "sizeLabel": "1.93 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQQ1Skd4ZSQIZXI5Q-Ur5VxuOZFfaFHZiIz5gLuQ2H_7g&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQQ1Skd4ZSQIZXI5Q-Ur5VxuOZFfaFHZiIz5gLuQ2H_7g&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "good-bad-ugly",
+      "title": "Good Bad Ugly",
+      "subtitle": "Good Bad Ugly is a 2025 Indian Tamil-language gangster action drama directed by Adhik Ravichandran and starring Ajith Kumar, Trisha Krishnan, and Arjun Das. Released in theaters on April 10, 2025, it follows a former gangster trying to live quietly after prison who is pulled back into his old world when his son gets into trouble.",
+      "description": "Good Bad Ugly in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.64 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSohHBy_fW2Lt4erW3FsqE_Pf0Trjj-L4jPqhqENqGqdQ&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSohHBy_fW2Lt4erW3FsqE_Pf0Trjj-L4jPqhqENqGqdQ&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
