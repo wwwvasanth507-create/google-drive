@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.31",
+  "version": "2026.12.23.32",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1725,6 +1725,39 @@
       "sizeLabel": "2.30 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT23zOQFRvUXxU1uC1_ennwXZ8xZqA8nDCZ-yYpYf3AVw&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT23zOQFRvUXxU1uC1_ennwXZ8xZqA8nDCZ-yYpYf3AVw&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "thug-life",
+      "title": "Thug Life",
+      "subtitle": "Thug Life is a 2025 Tamil-language gangster action drama directed by Mani Ratnam and co-written with Kamal Haasan.",
+      "description": "Thug Life in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.90 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTTCrkJtH1mwnh0Y-tF_u56hbxhKpfTJEckRexTT8QFw&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTTCrkJtH1mwnh0Y-tF_u56hbxhKpfTJEckRexTT8QFw&s=10",
       "directUrl": "",
       "tags": [
         "Movies",

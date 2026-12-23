@@ -317,5 +317,12 @@
     "sourceId": "",
     "mimeType": "video/x-matroska",
     "ext": "mkv"
+  },
+  "thug-life": {
+    "r2Key": "thug-life.mkv",
+    "r2Url": "https://pub-1b777e5b50744200ae52b5c92831e393.r2.dev/Thug%20Life%20(2025)%20Tamil%20HDRip%201080p%20HEVC.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }
