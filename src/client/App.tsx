@@ -676,7 +676,8 @@ export function App() {
     );
   }
 
-  const mustInstallApp = siteConfig.forceInstallApp !== false && !isInstalledApp;
+  const mustInstallApp =
+    !isDesktop && siteConfig.forceInstallApp !== false && !isInstalledApp;
   if (mustInstallApp) {
     return (
       <InstallAppGate

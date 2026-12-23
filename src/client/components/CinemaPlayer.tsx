@@ -155,6 +155,7 @@ export function CinemaPlayer({
   const [showControls, setShowControls] = useState(true);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [quotaBlock, setQuotaBlock] = useState<R2QuotaStatus | null>(null);
   const [quotaSecondsLeft, setQuotaSecondsLeft] = useState<number>(0);
@@ -344,12 +345,72 @@ export function CinemaPlayer({
     }
   }, [audioPreset, hasActivated]);
 
-  // Fullscreen listener
-  useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  const unlockOrientation = useCallback(() => {
+    try {
+      const orient = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      orient?.unlock?.();
+    } catch {
+      // Ignore unsupported orientation unlock
+    }
   }, []);
+
+  const lockLandscape = useCallback(() => {
+    try {
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orient?.lock) {
+        void orient.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Ignore unsupported orientation lock
+    }
+  }, []);
+
+  // Fullscreen listeners (standard + webkit + iOS video native fullscreen)
+  useEffect(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+    };
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+      setIsFullscreen(active);
+      if (active) {
+        if (isMobileLayout) lockLandscape();
+      } else {
+        unlockOrientation();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+
+    const videoEl = videoRef.current;
+    const onIosEnter = () => setIsFullscreen(true);
+    const onIosExit = () => {
+      setIsFullscreen(false);
+      unlockOrientation();
+    };
+    videoEl?.addEventListener('webkitbeginfullscreen', onIosEnter);
+    videoEl?.addEventListener('webkitendfullscreen', onIosExit);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      videoEl?.removeEventListener('webkitbeginfullscreen', onIosEnter);
+      videoEl?.removeEventListener('webkitendfullscreen', onIosExit);
+    };
+  }, [isMobileLayout, item.slug, lockLandscape, unlockOrientation]);
+
+  // Lock page scroll during CSS pseudo-fullscreen fallback
+  useEffect(() => {
+    if (!pseudoFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      unlockOrientation();
+    };
+  }, [pseudoFullscreen, unlockOrientation]);
 
   // Cleanup timers on unmount
   useEffect(() => {
@@ -442,18 +503,82 @@ export function CinemaPlayer({
   }, [showHud, volume]);
 
   const toggleFullscreen = useCallback(async () => {
-    const frame = frameRef.current;
+    const frame = frameRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    const videoEl = videoRef.current as (HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+      webkitExitFullscreen?: () => void;
+    }) | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+
     if (!frame) return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await frame.requestFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen denial
+
+    // Exit active fullscreen (native or CSS fallback)
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      setIsFullscreen(false);
+      unlockOrientation();
+      showHud('Exited fullscreen');
+      return;
     }
-  }, []);
+
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } catch {
+        // Ignore exit error
+      }
+      setIsFullscreen(false);
+      unlockOrientation();
+      return;
+    }
+
+    // 1. Try standard Fullscreen API on container (Android Chrome, Edge, Desktop)
+    if (frame.requestFullscreen) {
+      try {
+        await frame.requestFullscreen();
+        setIsFullscreen(true);
+        if (isMobileLayout) lockLandscape();
+        return;
+      } catch {
+        // Fall through to webkit / iOS / CSS fallback
+      }
+    }
+
+    // 2. Try webkitRequestFullscreen on container
+    if (frame.webkitRequestFullscreen) {
+      try {
+        await frame.webkitRequestFullscreen();
+        setIsFullscreen(true);
+        if (isMobileLayout) lockLandscape();
+        return;
+      } catch {
+        // Fall through to iOS native video fullscreen
+      }
+    }
+
+    // 3. iOS Safari native video fullscreen (requires video element)
+    if (videoEl?.webkitEnterFullscreen) {
+      try {
+        if (!hasActivated) setHasActivated(true);
+        videoEl.webkitEnterFullscreen();
+        return;
+      } catch {
+        // Fall through to CSS viewport fullscreen
+      }
+    }
+
+    // 4. Guaranteed CSS viewport fullscreen fallback (works in ALL PWAs / WebViews!)
+    setPseudoFullscreen(true);
+    setIsFullscreen(true);
+    if (isMobileLayout) lockLandscape();
+    showHud('Fullscreen');
+  }, [hasActivated, isMobileLayout, lockLandscape, pseudoFullscreen, showHud, unlockOrientation]);
 
   const togglePiP = useCallback(async () => {
     const el = videoRef.current;
@@ -613,6 +738,11 @@ export function CinemaPlayer({
           break;
         case 'escape':
           setShowShortcuts(false);
+          if (pseudoFullscreen) {
+            setPseudoFullscreen(false);
+            setIsFullscreen(false);
+            unlockOrientation();
+          }
           break;
       }
     };
@@ -626,10 +756,12 @@ export function CinemaPlayer({
     onSelectEpisode,
     onToggleTheaterMode,
     prevEpisode,
+    pseudoFullscreen,
     seekBy,
     toggleFullscreen,
     toggleMute,
     togglePlay,
+    unlockOrientation,
     volume,
   ]);
 
@@ -688,8 +820,8 @@ export function CinemaPlayer({
       <div
         ref={frameRef}
         className={`lm-player-frame ${isFullscreen ? 'is-fullscreen' : ''} ${
-          !showControls && isPlaying ? 'hide-cursor' : ''
-        }`}
+          pseudoFullscreen ? 'is-pseudo-fullscreen' : ''
+        } ${!showControls && isPlaying ? 'hide-cursor' : ''}`}
         onMouseMove={scheduleHide}
         onMouseLeave={() => {
           if (isPlaying) setShowControls(false);
@@ -710,7 +842,7 @@ export function CinemaPlayer({
             objectFit: videoFit,
           }}
           onClick={togglePlay}
-          onDoubleClick={() => void toggleFullscreen()}
+          onDoubleClick={isMobileLayout ? undefined : () => void toggleFullscreen()}
           onTouchEnd={handleSurfaceTouchEnd}
           onPlay={() => {
             setIsPlaying(true);

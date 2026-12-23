@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import {
+  ArrowLeft,
   Bookmark,
   BookmarkCheck,
   Clock,
@@ -204,7 +205,7 @@ export function MobileView(props: SharedViewProps) {
                     <div className="mob-hero-actions">
                       <button
                         type="button"
-                        className="lm-btn-primary mob-hero-play"
+                        className="lm-btn-primary lm-btn-shimmer mob-hero-play"
                         onClick={() => onPlayShow(heroShow, true)}
                       >
                         <Play size={16} fill="currentColor" />
@@ -430,6 +431,16 @@ export function MobileView(props: SharedViewProps) {
         {/* MOBILE WATCH — Edge-to-edge Player */}
         {activeTab === 'watch' && (
           <div className="mob-stack">
+            <div className="mob-watch-back-row">
+              <button
+                type="button"
+                className="mob-back-pill"
+                onClick={() => onTabChange('discover')}
+              >
+                <ArrowLeft size={15} />
+                <span>Back to Home</span>
+              </button>
+            </div>
             <div className="mob-player-bleed">
               <CinemaPlayer
                 item={activeItem}
@@ -461,7 +472,7 @@ export function MobileView(props: SharedViewProps) {
               <div className="mob-watch-btns">
                 <button
                   type="button"
-                  className="lm-btn-primary mob-flex-1"
+                  className="lm-btn-primary lm-btn-shimmer mob-flex-1"
                   onClick={() => onStartPlayback(activeItem.slug, 0)}
                 >
                   <Play size={16} fill="currentColor" />
@@ -715,6 +726,9 @@ export function MobileView(props: SharedViewProps) {
             <strong>{activeItem.title}</strong>
             <span>{canResume ? `Resume ${formatClock(resumeEntry.currentTime)}` : activeItem.category}</span>
           </div>
+          <span className="mob-eq" aria-hidden="true">
+            <i /><i /><i />
+          </span>
           <span className="mob-mini-play">
             <Play size={15} fill="currentColor" style={{ marginLeft: 1 }} />
           </span>
