@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.6",
+  "version": "2026.12.23.7",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -42,7 +42,7 @@
       "quality": "1080p HDRip",
       "sizeLabel": "1.61 GB",
       "formatNote": "MKV HEVC • Best in Chrome / Edge",
-      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRTq1eQAo107rPMp8aCSg9CkcBIvCHp8WZLetzP8cczXA&s=10",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQ8vxvC9L8CB0y-awLhLTvxPKiSwSOmSxpA-rHYF9QY1Q&s=10",
       "directUrl": "",
       "tags": [
         "Tamil"
@@ -73,7 +73,7 @@
           "tint": "#34a853"
         }
       ],
-      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSur-4cKWL0LdwyD6x3bqQK30PcPZwVihu_RJ5XYwzseA&s=10"
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRi2KGEJwU1U5Sal0Iqbq0CT2nAd5aiep9QmX9Nu0A5YQ&s=10"
     },
     {
       "slug": "solo-leveling-s1-e01",
