@@ -1,14 +1,9 @@
 {
-  "version": "2026.12.23.26",
+  "version": "2026.12.23.27",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
-    "varisu-tamil",
-    "dragon",
-    "good-bad-ugly",
-    "retro",
-    "tourist-family",
-    "maaman"
+    "dragon"
   ],
   "siteConfig": {
     "siteUrl": "https://vk.720725115113.workers.dev",
