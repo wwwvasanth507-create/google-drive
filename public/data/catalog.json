@@ -1,9 +1,10 @@
 {
-  "version": "2026.12.23.20",
+  "version": "2026.12.23.21",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
-    "varisu-tamil"
+    "varisu-tamil",
+    "dragon"
   ],
   "siteConfig": {
     "siteUrl": "https://vk.720725115113.workers.dev",
@@ -1564,6 +1565,39 @@
       "directUrl": "",
       "tags": [
         "2026"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "dragon",
+      "title": "Dragon",
+      "subtitle": "Dragon is a 2025 Indian Tamil-language coming-of-age comedy-drama directed by Ashwath Marimuthu and starring Pradeep Ranganathan, Anupama Parameswaran, and Kayadu Lohar.",
+      "description": "Dragon in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.93 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQQ1Skd4ZSQIZXI5Q-Ur5VxuOZFfaFHZiIz5gLuQ2H_7g&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQQ1Skd4ZSQIZXI5Q-Ur5VxuOZFfaFHZiIz5gLuQ2H_7g&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
       ],
       "chapters": [
         {
