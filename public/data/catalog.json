@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.13",
+  "version": "2026.12.23.14",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -26,7 +26,7 @@
     "categoryOrder": [],
     "hiddenCategories": [],
     "maintenanceMode": true,
-    "maintenanceMessage": "Sorry for the delay 😔",
+    "maintenanceMessage": "Sorry for the delay 😔by developer VASANTH V",
     "forceInstallApp": true
   },
   "items": [
