@@ -1,12 +1,13 @@
 {
-  "version": "2026.12.23.23",
+  "version": "2026.12.23.24",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
     "varisu-tamil",
     "dragon",
     "good-bad-ugly",
-    "retro"
+    "retro",
+    "tourist-family"
   ],
   "siteConfig": {
     "siteUrl": "https://vk.720725115113.workers.dev",
@@ -1662,6 +1663,39 @@
       "sizeLabel": "1.80 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQ_m0S7tjWR0xlkfHLlsDcI69KFbPXyXp2fTz2XKIBqOg&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQ_m0S7tjWR0xlkfHLlsDcI69KFbPXyXp2fTz2XKIBqOg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "tourist-family",
+      "title": "Tourist Family",
+      "subtitle": "Tourist Family is a 2025 Indian Tamil-language comedy-drama directed by debutant Abishan Jeevinth, following a Sri Lankan family that seeks refuge in Chennai and ends up drawing a disconnected neighborhood closer together",
+      "description": "Tourist Family in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.60 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTo84mb1PFQE9e0SsGeU4gM3Gc2vqMc4HIHSzhKYXOSg&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTo84mb1PFQE9e0SsGeU4gM3Gc2vqMc4HIHSzhKYXOSg&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
