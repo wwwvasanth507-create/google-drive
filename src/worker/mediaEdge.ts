@@ -58,12 +58,6 @@ async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
   return fallback;
 }
 
-function isR2Source(source: VaultMediaSource, env?: MediaEnv): boolean {
-  if (source.r2Url?.trim()) return true;
-  if (env?.MEDIA_BUCKET && source.r2Key && !source.youtubeId && !source.sourceId) return true;
-  return false;
-}
-
 function quotaExceededResponse(status: R2QuotaStatus): Response {
   return new Response(
     JSON.stringify({
@@ -267,7 +261,7 @@ const BASE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
   'Access-Control-Allow-Headers': 'Range, Accept',
   'Access-Control-Expose-Headers':
-    'Content-Range, Content-Length, Accept-Ranges, Content-Type, X-Lumina-Track-Mode, X-Lumina-Qualities, X-Lumina-Quota-Used, X-Lumina-Quota-Limit, X-Lumina-Reset-At, Retry-After',
+    'Content-Range, Content-Length, Accept-Ranges, Content-Type, X-Lumina-Track-Mode, X-Lumina-Qualities, X-Lumina-Quota-Used, X-Lumina-Quota-Limit, X-Lumina-Reset-At, X-Lumina-InApp, X-Lumina-Source-Kind, Retry-After',
 };
 
 function jsonError(message: string, status: number, extraHeaders?: Record<string, string>): Response {
@@ -638,8 +632,8 @@ async function handleMediaStream(
   const quotaCfg = await resolveQuotaConfig();
 
   try {
-    // 0. Enforce global monthly R2 request cap across all R2 videos combined
-    if (isR2Source(source, env) && quotaCfg.enabled) {
+    // 0. Enforce global monthly request cap across all videos (play + download)
+    if (quotaCfg.enabled) {
       const preCheck = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg);
       if (preCheck.blocked) {
         return quotaExceededResponse(preCheck);
@@ -732,6 +726,90 @@ async function handleMediaStream(
   }
 }
 
+function getSafeSourceKind(
+  source: VaultMediaSource,
+  env?: MediaEnv
+): 'youtube' | 'drive' | 'r2' {
+  if (source.r2Url?.trim()) return 'r2';
+  if (source.youtubeId?.trim()) return 'youtube';
+  if (source.sourceId?.trim()) return 'drive';
+  if (env?.MEDIA_BUCKET && source.r2Key?.trim()) return 'r2';
+  return 'r2';
+}
+
+async function handleSourceInfo(slug: string, env?: MediaEnv): Promise<Response> {
+  const source = await resolveVaultSource(slug);
+  if (!source) {
+    return jsonError('Media not found', 404);
+  }
+  const sourceKind = getSafeSourceKind(source, env);
+  const downloadable = sourceKind === 'r2' || sourceKind === 'drive';
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      slug,
+      sourceKind,
+      downloadable,
+      mimeType: getBrowserContentType(source),
+      ext: source.ext || 'mp4',
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...BASE_CORS_HEADERS,
+      },
+    }
+  );
+}
+
+async function handleInAppDownload(
+  request: Request,
+  slug: string,
+  env?: MediaEnv
+): Promise<Response> {
+  const source = await resolveVaultSource(slug);
+  if (!source) {
+    return jsonError('Media not found', 404);
+  }
+
+  const sourceKind = getSafeSourceKind(source, env);
+  if (sourceKind === 'youtube') {
+    return jsonError('DOWNLOAD_NOT_ALLOWED_FOR_SOURCE', 403);
+  }
+
+  const quotaCfg = await resolveQuotaConfig();
+  if (quotaCfg.enabled) {
+    const preCheck = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg);
+    if (preCheck.blocked) {
+      return quotaExceededResponse(preCheck);
+    }
+    // Count every non-cached Drive/R2 download chunk against the global monthly limit
+    if (sourceKind === 'drive') {
+      const q = await recordR2Request(env?.R2_QUOTA, quotaCfg);
+      if (q.blocked) {
+        return quotaExceededResponse(q);
+      }
+    }
+  }
+
+  const streamRes = await handleMediaStream(request, slug, env);
+  if (!streamRes.ok && streamRes.status !== 206) {
+    return streamRes;
+  }
+
+  const headers = new Headers(streamRes.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  headers.set('Content-Disposition', 'inline');
+  headers.set('X-Lumina-InApp', '1');
+  headers.set('X-Lumina-Source-Kind', sourceKind);
+  return new Response(streamRes.body, {
+    status: streamRes.status,
+    headers,
+  });
+}
+
 export async function handleApiRequest(request: Request, env?: MediaEnv): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -746,6 +824,16 @@ export async function handleApiRequest(request: Request, env?: MediaEnv): Promis
 
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return jsonError('Method not allowed', 405);
+  }
+
+  const sourceInfoMatch = path.match(/^\/api\/source-info\/([a-z0-9-]+)$/);
+  if (sourceInfoMatch?.[1]) {
+    return handleSourceInfo(sourceInfoMatch[1], env);
+  }
+
+  const downloadMatch = path.match(/^\/api\/download\/([a-z0-9-]+)$/);
+  if (downloadMatch?.[1]) {
+    return handleInAppDownload(request, downloadMatch[1], env);
   }
 
   const mediaMatch = path.match(/^\/api\/v\/([a-z0-9-]+)$/);

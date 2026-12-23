@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   Copy,
   ExternalLink,
@@ -21,6 +22,7 @@ import {
   Share2,
   SkipBack,
   SkipForward,
+  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -35,6 +37,7 @@ import { applyAudioPreset, type AudioPreset } from '../utils/audioEnhancer';
 interface CinemaPlayerProps {
   item: MediaItem;
   streamBaseUrl?: string;
+  offlineBlobUrl?: string | null;
   prevEpisode?: MediaItem | null;
   nextEpisode?: MediaItem | null;
   autoPlayNext?: boolean;
@@ -42,6 +45,7 @@ interface CinemaPlayerProps {
   playRequestNonce: number;
   requestedStartAt: number;
   isMobileLayout: boolean;
+  onBack?: () => void;
   onToggleTheaterMode?: () => void;
   onToggleAutoPlayNext?: () => void;
   onSelectEpisode?: (ep: MediaItem) => void;
@@ -106,6 +110,7 @@ function formatResetDateTime(iso: string): { local: string; utc: string } {
 export function CinemaPlayer({
   item,
   streamBaseUrl = '',
+  offlineBlobUrl = null,
   prevEpisode = null,
   nextEpisode = null,
   autoPlayNext = true,
@@ -113,6 +118,7 @@ export function CinemaPlayer({
   playRequestNonce,
   requestedStartAt,
   isMobileLayout,
+  onBack,
   onToggleTheaterMode,
   onToggleAutoPlayNext,
   onSelectEpisode,
@@ -156,6 +162,7 @@ export function CinemaPlayer({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const [rotatedLandscape, setRotatedLandscape] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [quotaBlock, setQuotaBlock] = useState<R2QuotaStatus | null>(null);
   const [quotaSecondsLeft, setQuotaSecondsLeft] = useState<number>(0);
@@ -167,9 +174,14 @@ export function CinemaPlayer({
 
   const normalizedStreamBase = streamBaseUrl.trim().replace(/\/+$/, '');
   const mediaSrc =
-    item.directUrl || `${normalizedStreamBase}/api/v/${encodeURIComponent(item.slug)}`;
-  const fullStreamUrl =
-    typeof window !== 'undefined' ? new URL(mediaSrc, window.location.origin).toString() : mediaSrc;
+    offlineBlobUrl ||
+    item.directUrl ||
+    `${normalizedStreamBase}/api/v/${encodeURIComponent(item.slug)}`;
+  const fullStreamUrl = offlineBlobUrl
+    ? ''
+    : typeof window !== 'undefined'
+    ? new URL(mediaSrc, window.location.origin).toString()
+    : mediaSrc;
 
   const showHud = useCallback((msg: string) => {
     setHudMessage(msg);
@@ -195,7 +207,7 @@ export function CinemaPlayer({
   }, []);
 
   const checkQuotaExceeded = useCallback(async (): Promise<boolean> => {
-    if (item.directUrl) return false;
+    if (offlineBlobUrl || item.directUrl) return false;
     try {
       const res = await fetch(`${normalizedStreamBase}/api/quota`, { cache: 'no-store' });
       if (!res.ok) return false;
@@ -217,7 +229,7 @@ export function CinemaPlayer({
       // Ignore quota probe errors
     }
     return false;
-  }, [item.directUrl, normalizedStreamBase]);
+  }, [item.directUrl, normalizedStreamBase, offlineBlobUrl]);
 
   // Reset per-video transient state cleanly
   useEffect(() => {
@@ -821,7 +833,9 @@ export function CinemaPlayer({
         ref={frameRef}
         className={`lm-player-frame ${isFullscreen ? 'is-fullscreen' : ''} ${
           pseudoFullscreen ? 'is-pseudo-fullscreen' : ''
-        } ${!showControls && isPlaying ? 'hide-cursor' : ''}`}
+        } ${rotatedLandscape && isFullscreen ? 'is-rotated' : ''} ${
+          !showControls && isPlaying ? 'hide-cursor' : ''
+        }`}
         onMouseMove={scheduleHide}
         onMouseLeave={() => {
           if (isPlaying) setShowControls(false);
@@ -835,8 +849,10 @@ export function CinemaPlayer({
           src={hasActivated ? mediaSrc : undefined}
           poster={item.banner || item.poster}
           playsInline
+          controlsList="nodownload"
+          onContextMenu={(e) => e.preventDefault()}
           preload={hasActivated ? (lowDataMode ? 'metadata' : 'auto') : 'none'}
-          crossOrigin={item.directUrl ? 'anonymous' : undefined}
+          crossOrigin={!offlineBlobUrl && item.directUrl ? 'anonymous' : undefined}
           style={{
             filter: VISUAL_FILTERS[visualPreset],
             objectFit: videoFit,
@@ -962,12 +978,72 @@ export function CinemaPlayer({
         {/* Top Player Title Bar (visible on hover / paused) */}
         {!quotaBlock && !streamError && (
           <div className={`lm-player-top ${showControls || !isPlaying ? 'is-visible' : ''}`}>
-            <div className="lm-player-top-info">
-              <strong>{item.title}</strong>
-              <span>{item.quality} • {item.category}</span>
+            <div className="lm-player-top-left">
+              {isMobileLayout && onBack && !isFullscreen && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn lm-top-back-btn"
+                  aria-label="Back"
+                  onClick={onBack}
+                >
+                  <ArrowLeft size={18} />
+                </button>
+              )}
+              <div className="lm-player-top-info">
+                <strong>
+                  {offlineBlobUrl && <span className="lm-offline-tag">OFFLINE</span>}
+                  {item.title}
+                </strong>
+                <span>{item.quality} • {item.category}</span>
+              </div>
             </div>
             <div className="lm-player-top-actions">
-              {onShare && (
+              {isMobileLayout && isFullscreen && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  title="Rotate Landscape"
+                  aria-label="Rotate screen"
+                  onClick={() => {
+                    const doc = document as Document & {
+                      webkitFullscreenElement?: Element | null;
+                      webkitExitFullscreen?: () => Promise<void> | void;
+                    };
+                    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+                      const exitFn = document.exitFullscreen
+                        ? document.exitFullscreen.bind(document)
+                        : doc.webkitExitFullscreen?.bind(doc);
+                      void Promise.resolve(exitFn?.()).catch(() => {}).finally(() => {
+                        setPseudoFullscreen(true);
+                        setIsFullscreen(true);
+                        setRotatedLandscape((v) => !v);
+                      });
+                      return;
+                    }
+                    if (!pseudoFullscreen) {
+                      setPseudoFullscreen(true);
+                      setIsFullscreen(true);
+                    }
+                    setRotatedLandscape((v) => !v);
+                  }}
+                >
+                  <Smartphone size={17} />
+                </button>
+              )}
+              {isMobileLayout && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn lm-top-fs-btn"
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                  onClick={() => {
+                    if (isFullscreen) setRotatedLandscape(false);
+                    void toggleFullscreen();
+                  }}
+                >
+                  {isFullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+                </button>
+              )}
+              {onShare && !isFullscreen && (
                 <button
                   type="button"
                   className="lm-ctrl-btn"
@@ -1125,23 +1201,27 @@ export function CinemaPlayer({
               >
                 Retry
               </button>
-              <button
-                type="button"
-                className="lm-btn-glass"
-                onClick={() => void handleCopyStreamUrl()}
-              >
-                {copiedUrl ? <Check size={14} /> : <Copy size={14} />}
-                <span>{copiedUrl ? 'Copied' : 'Copy Stream URL'}</span>
-              </button>
-              <a
-                href={fullStreamUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="lm-btn-glass"
-              >
-                <ExternalLink size={14} />
-                <span>Open External</span>
-              </a>
+              {!isMobileLayout && (
+                <>
+                  <button
+                    type="button"
+                    className="lm-btn-glass"
+                    onClick={() => void handleCopyStreamUrl()}
+                  >
+                    {copiedUrl ? <Check size={14} /> : <Copy size={14} />}
+                    <span>{copiedUrl ? 'Copied' : 'Copy Stream URL'}</span>
+                  </button>
+                  <a
+                    href={fullStreamUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="lm-btn-glass"
+                  >
+                    <ExternalLink size={14} />
+                    <span>Open External</span>
+                  </a>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1206,35 +1286,37 @@ export function CinemaPlayer({
                 </button>
               )}
 
-              <button type="button" className="lm-ctrl-btn" onClick={() => seekBy(-10)} aria-label="Back 10 seconds">
-                <RotateCcw size={16} />
-              </button>
-              <button type="button" className="lm-ctrl-btn" onClick={() => seekBy(10)} aria-label="Forward 10 seconds">
-                <RotateCw size={16} />
-              </button>
+              {!isMobileLayout && (
+                <>
+                  <button type="button" className="lm-ctrl-btn" onClick={() => seekBy(-10)} aria-label="Back 10 seconds">
+                    <RotateCcw size={16} />
+                  </button>
+                  <button type="button" className="lm-ctrl-btn" onClick={() => seekBy(10)} aria-label="Forward 10 seconds">
+                    <RotateCw size={16} />
+                  </button>
 
-              <div className="lm-volume-wrap">
-                <button
-                  type="button"
-                  className="lm-ctrl-btn"
-                  onClick={toggleMute}
-                  aria-label={isMuted ? 'Unmute' : 'Mute'}
-                >
-                  {isMuted || volume === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}
-                </button>
-                {!isMobileLayout && (
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={isMuted ? 0 : volume}
-                    onChange={(e) => changeVolume(Number(e.target.value))}
-                    className="lm-volume-slider"
-                    aria-label="Volume"
-                  />
-                )}
-              </div>
+                  <div className="lm-volume-wrap">
+                    <button
+                      type="button"
+                      className="lm-ctrl-btn"
+                      onClick={toggleMute}
+                      aria-label={isMuted ? 'Unmute' : 'Mute'}
+                    >
+                      {isMuted || volume === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={isMuted ? 0 : volume}
+                      onChange={(e) => changeVolume(Number(e.target.value))}
+                      className="lm-volume-slider"
+                      aria-label="Volume"
+                    />
+                  </div>
+                </>
+              )}
 
               <span className="lm-time">
                 {formatClock(currentTime)}
@@ -1254,15 +1336,17 @@ export function CinemaPlayer({
                 <span>{playbackRate}x</span>
               </button>
 
-              <button
-                type="button"
-                className="lm-ctrl-btn"
-                onClick={toggleVideoFit}
-                title={videoFit === 'contain' ? 'Zoom to fill' : 'Fit to screen'}
-                aria-label="Toggle video fit"
-              >
-                <Scan size={16} />
-              </button>
+              {!isMobileLayout && (
+                <button
+                  type="button"
+                  className="lm-ctrl-btn"
+                  onClick={toggleVideoFit}
+                  title={videoFit === 'contain' ? 'Zoom to fill' : 'Fit to screen'}
+                  aria-label="Toggle video fit"
+                >
+                  <Scan size={16} />
+                </button>
+              )}
 
               {!isMobileLayout && onToggleTheaterMode && (
                 <button
@@ -1290,42 +1374,52 @@ export function CinemaPlayer({
 
               <button
                 type="button"
-                className="lm-ctrl-btn"
-                onClick={() => void toggleFullscreen()}
+                className={`lm-ctrl-btn lm-fs-btn ${isFullscreen ? 'is-active' : ''}`}
+                onClick={() => {
+                  if (isFullscreen) setRotatedLandscape(false);
+                  void toggleFullscreen();
+                }}
                 title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               >
-                {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+                {isFullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Clean Studio Enhancement Bar */}
+      {/* Clean Single-Row Scrollable Enhancement Bar */}
       <div className="lm-enhance-bar">
         <button type="button" className="lm-enhance-chip" onClick={cycleVisualPreset}>
-          <Sparkles size={14} className="lm-chip-icon-blue" />
-          <span>Picture: <strong>{VISUAL_LABELS[visualPreset]}</strong></span>
+          <Sparkles size={13} className="lm-chip-icon-accent" />
+          <span>{VISUAL_LABELS[visualPreset]}</span>
         </button>
 
         <button type="button" className="lm-enhance-chip" onClick={cycleAudioPreset}>
-          <Volume2 size={14} className="lm-chip-icon-green" />
-          <span>Sound: <strong>{AUDIO_LABELS[audioPreset]}</strong></span>
+          <Volume2 size={13} className="lm-chip-icon-green" />
+          <span>{AUDIO_LABELS[audioPreset]}</span>
         </button>
+
+        {isMobileLayout && (
+          <button type="button" className="lm-enhance-chip" onClick={toggleVideoFit}>
+            <Scan size={13} className="lm-chip-icon-muted" />
+            <span>{videoFit === 'cover' ? 'Zoomed' : 'Fit'}</span>
+          </button>
+        )}
 
         <button
           type="button"
           className={`lm-enhance-chip ${lowDataMode ? 'is-active' : ''}`}
           onClick={() => {
             setLowDataMode((v) => {
-              showHud(!v ? 'Low-Speed Shield ON' : 'Smooth Auto');
+              showHud(!v ? 'Low-Data ON' : 'Smooth Auto');
               return !v;
             });
           }}
         >
-          <Wifi size={14} className="lm-chip-icon-amber" />
-          <span>Data: <strong>{lowDataMode ? 'Low-Speed' : 'Smooth'}</strong></span>
+          <Wifi size={13} className="lm-chip-icon-amber" />
+          <span>{lowDataMode ? 'Low-Data' : 'Smooth'}</span>
         </button>
 
         {onToggleAutoPlayNext && (nextEpisode || prevEpisode) && (
@@ -1337,8 +1431,8 @@ export function CinemaPlayer({
               showHud(autoPlayNext ? 'Auto-Next OFF' : 'Auto-Next ON');
             }}
           >
-            <Repeat size={14} className="lm-chip-icon-blue" />
-            <span>Auto-Next: <strong>{autoPlayNext ? 'ON' : 'OFF'}</strong></span>
+            <Repeat size={13} className="lm-chip-icon-accent" />
+            <span>Auto-Next {autoPlayNext ? 'ON' : 'OFF'}</span>
           </button>
         )}
       </div>

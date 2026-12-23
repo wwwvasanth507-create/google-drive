@@ -14,6 +14,15 @@ import { MobileView } from './components/MobileView';
 import { SearchModal } from './components/SearchModal';
 import { ShowDetailModal } from './components/ShowDetailModal';
 import {
+  deleteOfflineVideo,
+  downloadOfflineVideo,
+  getOfflineVideoBlobUrl,
+  listOfflineVideos,
+  type OfflineDownloadProgress,
+  type OfflineVideoMeta,
+  type QuotaBlockedError,
+} from './data/offlineStore';
+import {
   buildWatchShareUrl,
   clearWatchHistory,
   getRecommendedUpNext,
@@ -112,6 +121,16 @@ export function App() {
   const [watchProgress, setWatchProgress] = useState<Record<string, WatchProgressEntry>>(() =>
     loadWatchProgress()
   );
+  const [offlineVideos, setOfflineVideos] = useState<OfflineVideoMeta[]>([]);
+  const [activeOfflineBlobUrl, setActiveOfflineBlobUrl] = useState<string | null>(null);
+  const [activeSourceInfo, setActiveSourceInfo] = useState<{
+    slug: string;
+    sourceKind: 'r2' | 'drive' | 'youtube';
+    downloadable: boolean;
+  } | null>(null);
+  const [activeDownloadProgress, setActiveDownloadProgress] =
+    useState<OfflineDownloadProgress | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 960px)').matches : true
   );
@@ -608,6 +627,140 @@ export function App() {
     showToast('Watch history cleared');
   }, [showToast]);
 
+  // Load offline downloads list on Mobile ONLY (completely disabled on Desktop!)
+  useEffect(() => {
+    if (isDesktop) {
+      setOfflineVideos([]);
+      setActiveSourceInfo(null);
+      return;
+    }
+    listOfflineVideos()
+      .then((list) => setOfflineVideos(list))
+      .catch(() => {});
+  }, [isDesktop]);
+
+  // Resolve whether current video is downloadable (R2 / Google Drive ONLY, never YouTube!) on Mobile
+  useEffect(() => {
+    if (isDesktop || !activeItem?.slug) {
+      setActiveSourceInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const base = streamBaseUrl.trim().replace(/\/+$/, '');
+    fetch(`${base}/api/source-info/${encodeURIComponent(activeItem.slug)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { sourceKind?: 'r2' | 'drive' | 'youtube'; downloadable?: boolean } | null) => {
+        if (!cancelled && data?.sourceKind) {
+          setActiveSourceInfo({
+            slug: activeItem.slug,
+            sourceKind: data.sourceKind,
+            downloadable: Boolean(data.downloadable),
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setActiveSourceInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktop, activeItem?.slug, streamBaseUrl]);
+
+  // Resolve internal in-app IndexedDB blob URL when active video is downloaded offline
+  useEffect(() => {
+    if (isDesktop || !activeItem?.slug) {
+      setActiveOfflineBlobUrl(null);
+      return;
+    }
+    const isSaved = offlineVideos.some((v) => v.slug === activeItem.slug);
+    if (!isSaved) {
+      setActiveOfflineBlobUrl(null);
+      return;
+    }
+    let revoked = false;
+    let createdUrl: string | null = null;
+    getOfflineVideoBlobUrl(activeItem.slug)
+      .then((url) => {
+        if (!revoked) {
+          createdUrl = url;
+          setActiveOfflineBlobUrl(url);
+        } else if (url) {
+          URL.revokeObjectURL(url);
+        }
+      })
+      .catch(() => {
+        if (!revoked) setActiveOfflineBlobUrl(null);
+      });
+    return () => {
+      revoked = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [isDesktop, activeItem?.slug, offlineVideos]);
+
+  const handleStartDownload = useCallback(
+    (item: MediaItem) => {
+      if (isDesktop) return;
+      if (!activeSourceInfo || activeSourceInfo.slug !== item.slug || !activeSourceInfo.downloadable) {
+        showToast('Downloads are only available for R2 & Google Drive videos.');
+        return;
+      }
+      if (activeSourceInfo.sourceKind === 'youtube') {
+        showToast('YouTube videos cannot be downloaded.');
+        return;
+      }
+      downloadAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      downloadAbortRef.current = ctrl;
+      setActiveDownloadProgress({ slug: item.slug, loadedBytes: 0, totalBytes: 1, percent: 1 });
+      showToast(`Saving "${item.title}" offline in app...`);
+
+      void downloadOfflineVideo({
+        item,
+        sourceKind: activeSourceInfo.sourceKind,
+        streamBaseUrl,
+        signal: ctrl.signal,
+        onProgress: (p) => setActiveDownloadProgress(p),
+      })
+        .then(async (meta) => {
+          const list = await listOfflineVideos();
+          setOfflineVideos(list);
+          showToast(`Saved "${meta.title}" for offline in-app playback!`);
+        })
+        .catch((err) => {
+          const e = err as Partial<QuotaBlockedError> & { name?: string; message?: string };
+          if (e?.name === 'AbortError') {
+            showToast('Download cancelled');
+          } else if (e?.code === 'QUOTA_EXCEEDED') {
+            showToast('Monthly request limit reached — try after reset.');
+          } else {
+            showToast(e?.message || 'Download failed');
+          }
+        })
+        .finally(() => {
+          downloadAbortRef.current = null;
+          setActiveDownloadProgress(null);
+        });
+    },
+    [isDesktop, activeSourceInfo, streamBaseUrl, showToast]
+  );
+
+  const handleCancelDownload = useCallback(() => {
+    downloadAbortRef.current?.abort();
+  }, []);
+
+  const handleDeleteOffline = useCallback(
+    (slug: string) => {
+      void deleteOfflineVideo(slug)
+        .then(async () => {
+          setOfflineVideos(await listOfflineVideos());
+          if (activeItem.slug === slug) setActiveOfflineBlobUrl(null);
+          showToast('Offline copy removed');
+        })
+        .catch(() => showToast('Failed to delete offline copy'));
+    },
+    [activeItem.slug, showToast]
+  );
+
   const sharedProps = {
     loading,
     activeTab,
@@ -638,6 +791,18 @@ export function App() {
     watchProgress,
     playRequestNonce,
     requestedStartAt,
+    offlineVideos,
+    activeOfflineBlobUrl,
+    activeDownloadable: Boolean(
+      !isDesktop &&
+        activeSourceInfo &&
+        activeSourceInfo.slug === activeItem.slug &&
+        activeSourceInfo.downloadable
+    ),
+    activeDownloadProgress,
+    onStartDownload: handleStartDownload,
+    onCancelDownload: handleCancelDownload,
+    onDeleteOffline: handleDeleteOffline,
     onTabChange: handleTabChange,
     onReshuffle: () => {
       setShuffleSeed(Date.now());

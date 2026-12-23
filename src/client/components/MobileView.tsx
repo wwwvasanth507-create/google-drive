@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import {
-  ArrowLeft,
   Bookmark,
   BookmarkCheck,
+  Check,
   Clock,
   Compass,
+  Download,
   Film,
+  HardDrive,
   History,
   Info,
   Moon,
@@ -20,6 +22,7 @@ import {
   Tv,
   X,
 } from 'lucide-react';
+import { formatBytes } from '../data/offlineStore';
 import {
   formatClock,
   getProgressPercent,
@@ -28,6 +31,20 @@ import {
 import { CinemaPlayer } from './CinemaPlayer';
 import type { SharedViewProps } from './DesktopView';
 import { PosterCard } from './PosterCard';
+
+function getUniqueChips(values: Array<string | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const clean = String(raw || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
 
 export function MobileView(props: SharedViewProps) {
   const {
@@ -58,6 +75,13 @@ export function MobileView(props: SharedViewProps) {
     watchProgress,
     playRequestNonce,
     requestedStartAt,
+    offlineVideos,
+    activeOfflineBlobUrl,
+    activeDownloadable,
+    activeDownloadProgress,
+    onStartDownload,
+    onCancelDownload,
+    onDeleteOffline,
     onTabChange,
     onReshuffle,
     onToggleAutoPlayNext,
@@ -77,6 +101,7 @@ export function MobileView(props: SharedViewProps) {
   } = props;
 
   const [selectedSeason, setSelectedSeason] = useState<number>(activeItem.season || 1);
+  const [savedMode, setSavedMode] = useState<'list' | 'downloads'>('list');
   const [heroIdx, setHeroIdx] = useState(0);
   const touchStartXRef = useRef<number | null>(null);
 
@@ -84,7 +109,6 @@ export function MobileView(props: SharedViewProps) {
     if (activeItem.season) setSelectedSeason(activeItem.season);
   }, [activeItem.slug, activeItem.season]);
 
-  // Auto-advance mobile hero slides
   useEffect(() => {
     if (activeTab !== 'discover' || featuredShows.length <= 1) return;
     const t = window.setInterval(() => {
@@ -106,6 +130,23 @@ export function MobileView(props: SharedViewProps) {
   const canResume = isResumableProgress(resumeEntry);
   const activeSaved = activeShow ? watchlistIds.has(activeShow.id) : false;
   const showMiniPlayer = activeTab !== 'watch' && Boolean(activeItem) && history.length > 0;
+  const isItemDownloaded = offlineVideos.some((v) => v.slug === activeItem.slug);
+  const isDownloadingThis = activeDownloadProgress?.slug === activeItem.slug;
+  const totalOfflineBytes = offlineVideos.reduce((acc, v) => acc + (v.totalBytes || 0), 0);
+
+  const cleanChips = getUniqueChips([
+    activeItem.badge,
+    activeItem.quality,
+    activeItem.year,
+    activeItem.durationLabel && activeItem.durationLabel.toLowerCase() !== 'hd stream'
+      ? activeItem.durationLabel
+      : undefined,
+  ]);
+  const cleanDescription =
+    activeItem.description &&
+    activeItem.description.trim().toLowerCase() !== `${activeItem.title.toLowerCase()} in lumina cinema.`
+      ? activeItem.description
+      : '';
 
   function onHeroTouchStart(e: TouchEvent<HTMLElement>) {
     touchStartXRef.current = e.touches[0]?.clientX ?? null;
@@ -121,41 +162,41 @@ export function MobileView(props: SharedViewProps) {
     else setHeroIdx((i) => (i - 1 + featuredShows.length) % featuredShows.length);
   }
 
-  const showMobileShelves =
-    activeCategory === 'All' && !activeTag && !searchQuery.trim();
+  const showMobileShelves = activeCategory === 'All' && !activeTag && !searchQuery.trim();
 
   return (
     <div className="mob-app">
-      {/* Native Mobile App Header */}
-      <header className="mob-topbar">
-        <button
-          type="button"
-          className="mob-brand-btn"
-          onClick={() => {
-            onCategoryChange('All');
-            onTagChange(null);
-            onTabChange('discover');
-          }}
-        >
-          <img src={logoUrl} alt={brandName} className="mob-app-logo" />
-          <strong>{brandName}</strong>
-        </button>
+      {activeTab !== 'watch' && (
+        <header className="mob-topbar">
+          <button
+            type="button"
+            className="mob-brand-btn"
+            onClick={() => {
+              onCategoryChange('All');
+              onTagChange(null);
+              onTabChange('discover');
+            }}
+          >
+            <img src={logoUrl} alt={brandName} className="mob-app-logo" />
+            <strong>{brandName}</strong>
+          </button>
 
-        <div className="mob-topbar-actions">
-          <button type="button" className="mob-round-btn" onClick={onOpenSearch} aria-label="Search">
-            <Search size={17} />
-          </button>
-          <button type="button" className="mob-round-btn" onClick={onReshuffle} aria-label="Shuffle">
-            <Shuffle size={16} />
-          </button>
-          <button type="button" className="mob-round-btn" onClick={onToggleTheme} aria-label="Toggle theme">
-            {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
-          </button>
-        </div>
-      </header>
+          <div className="mob-topbar-actions">
+            <button type="button" className="mob-round-btn" onClick={onOpenSearch} aria-label="Search">
+              <Search size={17} />
+            </button>
+            <button type="button" className="mob-round-btn" onClick={onReshuffle} aria-label="Shuffle">
+              <Shuffle size={16} />
+            </button>
+            <button type="button" className="mob-round-btn" onClick={onToggleTheme} aria-label="Toggle theme">
+              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
+            </button>
+          </div>
+        </header>
+      )}
 
-      <main className={`mob-content ${showMiniPlayer ? 'has-mini' : ''}`}>
-        {showAnnouncement && (
+      <main className={`mob-content ${showMiniPlayer ? 'has-mini' : ''} ${activeTab === 'watch' ? 'is-watch' : ''}`}>
+        {showAnnouncement && activeTab !== 'watch' && (
           <div className={`lm-announce mob-announce lm-announce-${siteConfig.announcementColor || 'blue'}`}>
             {siteConfig.announcementText}
           </div>
@@ -164,7 +205,6 @@ export function MobileView(props: SharedViewProps) {
         {/* MOBILE DISCOVER */}
         {activeTab === 'discover' && (
           <div className="mob-stack">
-            {/* Swipeable Vertical Poster Hero */}
             {loading ? (
               <div className="lm-skel-hero mob-hero-skel" />
             ) : (
@@ -251,7 +291,6 @@ export function MobileView(props: SharedViewProps) {
               )
             )}
 
-            {/* Category Snap Rail */}
             <div className="mob-cat-rail" role="tablist" aria-label="Categories">
               {categories.map((cat) => (
                 <button
@@ -289,7 +328,6 @@ export function MobileView(props: SharedViewProps) {
               </div>
             )}
 
-            {/* Continue Watching Rail */}
             {continueWatching.length > 0 && (
               <section className="mob-section">
                 <div className="mob-sec-head">
@@ -340,7 +378,6 @@ export function MobileView(props: SharedViewProps) {
               </section>
             )}
 
-            {/* Horizontal Category Shelves */}
             {!loading &&
               showMobileShelves &&
               categories
@@ -379,7 +416,6 @@ export function MobileView(props: SharedViewProps) {
                   );
                 })}
 
-            {/* Full Mobile Grid */}
             <section className="mob-section">
               <div className="mob-sec-head">
                 <h2>{activeCategory === 'All' ? exploreHeading : activeCategory}</h2>
@@ -428,29 +464,21 @@ export function MobileView(props: SharedViewProps) {
           </div>
         )}
 
-        {/* MOBILE WATCH — Edge-to-edge Player */}
+        {/* MOBILE WATCH — Clean, Decluttered, Edge-to-Edge */}
         {activeTab === 'watch' && (
-          <div className="mob-stack">
-            <div className="mob-watch-back-row">
-              <button
-                type="button"
-                className="mob-back-pill"
-                onClick={() => onTabChange('discover')}
-              >
-                <ArrowLeft size={15} />
-                <span>Back to Home</span>
-              </button>
-            </div>
+          <div className="mob-stack mob-watch-stack">
             <div className="mob-player-bleed">
               <CinemaPlayer
                 item={activeItem}
                 streamBaseUrl={streamBaseUrl}
+                offlineBlobUrl={activeOfflineBlobUrl}
                 prevEpisode={prevEpisode}
                 nextEpisode={nextEpisode}
                 autoPlayNext={autoPlayNext}
                 playRequestNonce={playRequestNonce}
                 requestedStartAt={requestedStartAt}
                 isMobileLayout={true}
+                onBack={() => onTabChange('discover')}
                 onToggleAutoPlayNext={onToggleAutoPlayNext}
                 onSelectEpisode={(ep) =>
                   onStartPlayback(ep.slug, 0, ep.slug === prevEpisode?.slug ? 'prev' : 'next')
@@ -461,33 +489,64 @@ export function MobileView(props: SharedViewProps) {
             </div>
 
             <section className="mob-watch-info">
-              <div className="lm-hero-chips">
-                <span className="lm-chip lm-chip-accent">{activeItem.badge}</span>
-                {activeItem.quality && <span className="lm-chip">{activeItem.quality}</span>}
-                {activeItem.durationLabel && <span className="lm-chip">{activeItem.durationLabel}</span>}
-              </div>
               <h1 className="mob-watch-title">{activeItem.title}</h1>
-              <p className="mob-watch-sub">{activeItem.subtitle}</p>
+              <div className="mob-meta-line">
+                {cleanChips.map((chip, idx) => (
+                  <span key={`${chip}-${idx}`} className={idx === 0 ? 'is-pill' : ''}>
+                    {chip}
+                  </span>
+                ))}
+              </div>
+              {activeItem.subtitle && <p className="mob-watch-sub">{activeItem.subtitle}</p>}
 
               <div className="mob-watch-btns">
                 <button
                   type="button"
                   className="lm-btn-primary lm-btn-shimmer mob-flex-1"
-                  onClick={() => onStartPlayback(activeItem.slug, 0)}
+                  onClick={() =>
+                    onStartPlayback(activeItem.slug, canResume ? resumeEntry.currentTime : 0)
+                  }
                 >
-                  <Play size={16} fill="currentColor" />
-                  <span>Play</span>
+                  {canResume ? <RotateCcw size={15} /> : <Play size={16} fill="currentColor" />}
+                  <span>{canResume ? `Resume ${formatClock(resumeEntry.currentTime)}` : 'Play'}</span>
                 </button>
-                {canResume && (
+
+                {/* Mobile-only In-App Download (R2 & Google Drive ONLY, hidden for YouTube!) */}
+                {activeDownloadable && (
                   <button
                     type="button"
-                    className="lm-btn-secondary mob-flex-1"
-                    onClick={() => onStartPlayback(activeItem.slug, resumeEntry.currentTime)}
+                    className={`lm-icon-btn mob-dl-btn ${isItemDownloaded ? 'is-saved' : ''} ${
+                      isDownloadingThis ? 'is-loading' : ''
+                    }`}
+                    aria-label={
+                      isItemDownloaded
+                        ? 'Downloaded offline in app'
+                        : isDownloadingThis
+                        ? 'Cancel download'
+                        : 'Download for offline viewing inside app'
+                    }
+                    title={isItemDownloaded ? 'Saved Offline (In-App)' : 'Download In-App'}
+                    onClick={() => {
+                      if (isItemDownloaded) {
+                        setSavedMode('downloads');
+                        onTabChange('mylist');
+                      } else if (isDownloadingThis) {
+                        onCancelDownload();
+                      } else {
+                        onStartDownload(activeItem);
+                      }
+                    }}
                   >
-                    <RotateCcw size={14} />
-                    <span>{formatClock(resumeEntry.currentTime)}</span>
+                    {isItemDownloaded ? (
+                      <Check size={17} />
+                    ) : isDownloadingThis ? (
+                      <span className="mob-dl-pct">{activeDownloadProgress?.percent ?? 0}%</span>
+                    ) : (
+                      <Download size={17} />
+                    )}
                   </button>
                 )}
+
                 {activeShow && (
                   <button
                     type="button"
@@ -495,32 +554,33 @@ export function MobileView(props: SharedViewProps) {
                     onClick={() => onToggleBookmark(activeShow)}
                     aria-label="Save to My List"
                   >
-                    {activeSaved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
+                    {activeSaved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
                   </button>
                 )}
+
                 <button
                   type="button"
                   className="lm-icon-btn"
                   onClick={() => onShare(activeItem, resumeEntry?.currentTime || 0)}
                   aria-label="Share"
                 >
-                  <Share2 size={17} />
+                  <Share2 size={16} />
                 </button>
               </div>
 
-              {activeItem.description && (
-                <p className="mob-watch-desc">{activeItem.description}</p>
+              {isDownloadingThis && (
+                <div className="mob-dl-bar">
+                  <div className="mob-dl-bar-fill" style={{ width: `${activeDownloadProgress?.percent ?? 0}%` }} />
+                </div>
               )}
-              {activeItem.formatNote && (
-                <p className="lm-modal-note">{activeItem.formatNote}</p>
-              )}
+
+              {cleanDescription && <p className="mob-watch-desc">{cleanDescription}</p>}
             </section>
 
-            {/* Series Seasons & Episodes */}
             {activeShow?.isSeries ? (
               <section className="lm-panel mob-panel">
                 <div className="lm-panel-head">
-                  <h3>{activeShow.title}</h3>
+                  <h3>Episodes</h3>
                   <span>{activeShow.episodes.length} Ep</span>
                 </div>
                 <div className="mob-season-scroll">
@@ -534,7 +594,7 @@ export function MobileView(props: SharedViewProps) {
                         className={`lm-season-pill ${selectedSeason === sNum ? 'is-active' : ''}`}
                         onClick={() => setSelectedSeason(sNum)}
                       >
-                        S{sNum} ({activeShow.seasons[sNum].length})
+                        S{sNum}
                       </button>
                     ))}
                 </div>
@@ -617,37 +677,103 @@ export function MobileView(props: SharedViewProps) {
           </div>
         )}
 
-        {/* MOBILE MY LIST */}
+        {/* MOBILE SAVED — Segmented: My List | Offline Downloads (In-App Only) */}
         {activeTab === 'mylist' && (
           <section className="mob-section">
-            <div className="mob-sec-head">
-              <h2>My List</h2>
-              <span>{watchlistShows.length}</span>
+            <div className="mob-seg-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={savedMode === 'list'}
+                className={savedMode === 'list' ? 'is-active' : ''}
+                onClick={() => setSavedMode('list')}
+              >
+                My List ({watchlistShows.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={savedMode === 'downloads'}
+                className={savedMode === 'downloads' ? 'is-active' : ''}
+                onClick={() => setSavedMode('downloads')}
+              >
+                Downloads ({offlineVideos.length})
+              </button>
             </div>
-            {watchlistShows.length > 0 ? (
-              <div className="mob-grid">
-                {watchlistShows.map((show) => (
-                  <PosterCard
-                    key={show.id}
-                    show={show}
-                    isActive={show.episodes.some((e) => e.slug === activeItem.slug)}
-                    isBookmarked={true}
-                    progressEntry={watchProgress[show.primaryItem.slug]}
-                    compact
-                    onPlay={onPlayShow}
-                    onInfo={onOpenInfo}
-                    onToggleBookmark={onToggleBookmark}
-                  />
-                ))}
-              </div>
+
+            {savedMode === 'list' ? (
+              watchlistShows.length > 0 ? (
+                <div className="mob-grid">
+                  {watchlistShows.map((show) => (
+                    <PosterCard
+                      key={show.id}
+                      show={show}
+                      isActive={show.episodes.some((e) => e.slug === activeItem.slug)}
+                      isBookmarked={true}
+                      progressEntry={watchProgress[show.primaryItem.slug]}
+                      compact
+                      onPlay={onPlayShow}
+                      onInfo={onOpenInfo}
+                      onToggleBookmark={onToggleBookmark}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="lm-empty-state">
+                  <Bookmark size={32} />
+                  <h3>Your list is empty</h3>
+                  <p>Tap the bookmark button on any poster to save it here.</p>
+                  <button type="button" className="lm-btn-primary lm-btn-sm" onClick={() => onTabChange('discover')}>
+                    Discover
+                  </button>
+                </div>
+              )
             ) : (
-              <div className="lm-empty-state">
-                <Bookmark size={32} />
-                <h3>Your list is empty</h3>
-                <p>Tap the bookmark button on any poster to save it here.</p>
-                <button type="button" className="lm-btn-primary lm-btn-sm" onClick={() => onTabChange('discover')}>
-                  Discover
-                </button>
+              <div className="mob-dl-wrap">
+                <div className="mob-dl-storage">
+                  <HardDrive size={14} />
+                  <span>In-App Offline Vault • {formatBytes(totalOfflineBytes)} used</span>
+                </div>
+                {offlineVideos.length > 0 ? (
+                  <div className="lm-history-list">
+                    {offlineVideos.map((v) => (
+                      <div key={v.slug} className="lm-history-row mob-dl-row">
+                        <img src={v.poster} alt={v.title} loading="lazy" />
+                        <div
+                          className="lm-history-meta"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onStartPlayback(v.slug, 0)}
+                        >
+                          <strong>{v.title}</strong>
+                          <span>{formatBytes(v.totalBytes)} • Offline Ready</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="lm-btn-primary lm-btn-sm"
+                          onClick={() => onStartPlayback(v.slug, 0)}
+                          aria-label={`Play ${v.title} offline`}
+                        >
+                          <Play size={12} fill="currentColor" />
+                        </button>
+                        <button
+                          type="button"
+                          className="lm-icon-btn"
+                          onClick={() => onDeleteOffline(v.slug)}
+                          aria-label={`Delete ${v.title}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="lm-empty-state">
+                    <Download size={32} />
+                    <h3>No offline downloads</h3>
+                    <p>R2 &amp; Google Drive videos can be saved here to watch offline inside LUMINA only.</p>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -713,7 +839,6 @@ export function MobileView(props: SharedViewProps) {
         )}
       </main>
 
-      {/* Sticky Mini-Player Pill when browsing while a title is loaded */}
       {showMiniPlayer && (
         <button
           type="button"
@@ -735,7 +860,6 @@ export function MobileView(props: SharedViewProps) {
         </button>
       )}
 
-      {/* Floating Native-App Bottom Nav Pill */}
       <nav className="mob-dock" aria-label="Mobile navigation">
         <button
           type="button"

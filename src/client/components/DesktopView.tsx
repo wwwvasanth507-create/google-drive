@@ -32,6 +32,11 @@ import { CinemaPlayer } from './CinemaPlayer';
 import { HeroCarousel } from './HeroCarousel';
 import { PosterCard } from './PosterCard';
 
+import type {
+  OfflineDownloadProgress,
+  OfflineVideoMeta,
+} from '../data/offlineStore';
+
 export type AppTab = 'discover' | 'watch' | 'mylist' | 'history';
 export type SortMode = 'for-you' | 'newest' | 'title-asc' | 'shuffle';
 
@@ -65,6 +70,13 @@ export interface SharedViewProps {
   watchProgress: Record<string, WatchProgressEntry>;
   playRequestNonce: number;
   requestedStartAt: number;
+  offlineVideos: OfflineVideoMeta[];
+  activeOfflineBlobUrl: string | null;
+  activeDownloadable: boolean;
+  activeDownloadProgress: OfflineDownloadProgress | null;
+  onStartDownload: (item: MediaItem) => void;
+  onCancelDownload: () => void;
+  onDeleteOffline: (slug: string) => void;
   onTabChange: (tab: AppTab) => void;
   onReshuffle: () => void;
   onToggleAutoPlayNext: () => void;
