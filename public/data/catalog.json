@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.39",
+  "version": "2026.12.23.40",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1824,6 +1824,39 @@
       "sizeLabel": "1.90 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSl8m5YYEatRyOWtar3pEX3tNHGG5tSfBF7UTK3-evJeg&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSl8m5YYEatRyOWtar3pEX3tNHGG5tSfBF7UTK3-evJeg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2024"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "3bhk",
+      "title": "3BHK",
+      "subtitle": "3BHK is a 2025 Indian Tamil-language family drama directed by Sri Ganesh, following a middle-class family's years-long struggle to buy a home of their own.",
+      "description": "3BHK in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2024",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.99 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQE3QtyHLSnhRL6DNWXIGomNDvJ82dbJ2UmbCcdWJPuSg&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQE3QtyHLSnhRL6DNWXIGomNDvJ82dbJ2UmbCcdWJPuSg&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
