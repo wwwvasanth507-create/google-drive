@@ -310,5 +310,12 @@
     "sourceId": "",
     "mimeType": "video/x-matroska",
     "ext": "mkv"
+  },
+  "maaman": {
+    "r2Key": "maaman.mkv",
+    "r2Url": "https://pub-060f3c9a7f8f4b24ab8f7b430b964ef1.r2.dev/%5BMM%5D%20Maaman%20(2025)%20Tamil%C2%A0%20WEB-DL%201080p%202.3GB.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }
