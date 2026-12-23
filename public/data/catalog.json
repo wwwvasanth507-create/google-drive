@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.19",
+  "version": "2026.12.23.20",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -19,9 +19,9 @@
     "r2MonthlyLimit": 10000,
     "r2QuotaMessage": "Sorry, monthly video request limit reached. Please come back and try after the countdown ends.",
     "logoUrl": "",
-    "announcementEnabled": false,
-    "announcementText": "HAI",
-    "announcementColor": "rose",
+    "announcementEnabled": true,
+    "announcementText": "New movies are comming soon......",
+    "announcementColor": "green",
     "footerText": "",
     "categoryOrder": [],
     "hiddenCategories": [],
