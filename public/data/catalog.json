@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.38",
+  "version": "2026.12.23.39",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1795,6 +1795,39 @@
       "tags": [
         "Movies",
         "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "meiyazhagan",
+      "title": "Meiyazhagan",
+      "subtitle": "Meiyazhagan is a 2024 Tamil-language drama written and directed by C. Prem Kumar, starring Karthi and Arvind Swamy in a quiet, nostalgic story about returning to one's roots.",
+      "description": "Meiyazhagan in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2024",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.90 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSl8m5YYEatRyOWtar3pEX3tNHGG5tSfBF7UTK3-evJeg&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSl8m5YYEatRyOWtar3pEX3tNHGG5tSfBF7UTK3-evJeg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2024"
       ],
       "chapters": [
         {
