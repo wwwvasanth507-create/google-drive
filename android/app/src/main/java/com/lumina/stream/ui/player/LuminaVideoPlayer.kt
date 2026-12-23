@@ -3,6 +3,7 @@ package com.lumina.stream.ui.player
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -85,10 +86,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -173,6 +177,16 @@ fun LuminaVideoPlayer(
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .build()
+            .apply {
+                // Always keep subtitles/CC OFF and strongly prefer Tamil audio track
+                trackSelectionParameters = trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+                    .setPreferredAudioLanguages("ta", "tam", "ta-IN", "tamil")
+                    .setPreferredAudioRoleFlags(C.ROLE_FLAG_MAIN)
+                    .build()
+            }
     }
 
     // Apply orientation & immersive system bars cleanly when fullscreen changes
@@ -290,6 +304,58 @@ fun LuminaVideoPlayer(
                 }
             }
 
+            override fun onTracksChanged(tracks: Tracks) {
+                // Guarantee subtitles/CC stay disabled on every track update
+                val currentParams = exoPlayer.trackSelectionParameters
+                val builder = currentParams.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+                    .setPreferredAudioLanguages("ta", "tam", "ta-IN", "tamil")
+                    .setPreferredAudioRoleFlags(C.ROLE_FLAG_MAIN)
+
+                var paramsChanged = !currentParams.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+
+                // Explicitly lock Tamil audio track even when files only label it in metadata (no ISO code)
+                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audioGroups.size > 1 || (audioGroups.size == 1 && audioGroups[0].length > 1)) {
+                    var foundTamilGroup: Tracks.Group? = null
+                    var foundTamilTrackIdx = -1
+                    var alreadySelected = false
+
+                    outer@ for (group in audioGroups) {
+                        for (i in 0 until group.length) {
+                            val fmt = group.getTrackFormat(i)
+                            val lang = fmt.language.orEmpty().trim().lowercase()
+                            val label = fmt.label.orEmpty().trim().lowercase()
+                            val isTamil = lang == "ta" ||
+                                lang == "tam" ||
+                                lang.startsWith("ta-") ||
+                                lang.contains("tamil") ||
+                                label.contains("tamil") ||
+                                label.contains("தமிழ்") ||
+                                Regex("\\btam\\b").containsMatchIn(label)
+                            if (isTamil && group.isTrackSupported(i)) {
+                                foundTamilGroup = group
+                                foundTamilTrackIdx = i
+                                alreadySelected = group.isTrackSelected(i)
+                                break@outer
+                            }
+                        }
+                    }
+
+                    if (foundTamilGroup != null && foundTamilTrackIdx >= 0 && !alreadySelected) {
+                        builder.setOverrideForType(
+                            TrackSelectionOverride(foundTamilGroup.mediaTrackGroup, foundTamilTrackIdx)
+                        )
+                        paramsChanged = true
+                    }
+                }
+
+                if (paramsChanged) {
+                    exoPlayer.trackSelectionParameters = builder.build()
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 isPlaying = false
@@ -361,6 +427,7 @@ fun LuminaVideoPlayer(
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    subtitleView?.visibility = View.GONE
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,

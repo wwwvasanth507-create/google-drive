@@ -107,6 +107,62 @@ function formatResetDateTime(iso: string): { local: string; utc: string } {
   return { local, utc };
 }
 
+interface HtmlAudioTrackLike {
+  language?: string;
+  label?: string;
+  enabled: boolean;
+}
+
+interface HtmlVideoWithAudioTracks extends HTMLVideoElement {
+  audioTracks?: ArrayLike<HtmlAudioTrackLike>;
+}
+
+function enforceTamilAndNoCaptions(el: HTMLVideoElement | null): void {
+  if (!el) return;
+  // Always keep subtitles / captions (CC) turned off
+  const textTracks = el.textTracks;
+  if (textTracks) {
+    for (let i = 0; i < textTracks.length; i++) {
+      try {
+        textTracks[i].mode = 'disabled';
+      } catch {
+        // Ignore read-only track errors
+      }
+    }
+  }
+  // When browser exposes multiple audio tracks, lock onto Tamil automatically
+  const audioTracks = (el as HtmlVideoWithAudioTracks).audioTracks;
+  if (audioTracks && audioTracks.length > 1) {
+    let tamilIndex = -1;
+    for (let i = 0; i < audioTracks.length; i++) {
+      const tr = audioTracks[i];
+      const lang = (tr.language || '').trim().toLowerCase();
+      const label = (tr.label || '').trim().toLowerCase();
+      if (
+        lang === 'ta' ||
+        lang === 'tam' ||
+        lang.startsWith('ta-') ||
+        lang.includes('tamil') ||
+        label.includes('tamil') ||
+        label.includes('தமிழ்') ||
+        /\btam\b/.test(label)
+      ) {
+        tamilIndex = i;
+        break;
+      }
+    }
+    if (tamilIndex >= 0) {
+      for (let i = 0; i < audioTracks.length; i++) {
+        try {
+          audioTracks[i].enabled = i === tamilIndex;
+        } catch {
+          // Ignore immutable track errors
+        }
+      }
+    }
+  }
+}
+
 export function CinemaPlayer({
   item,
   streamBaseUrl = '',
@@ -860,9 +916,10 @@ export function CinemaPlayer({
           onClick={togglePlay}
           onDoubleClick={isMobileLayout ? undefined : () => void toggleFullscreen()}
           onTouchEnd={handleSurfaceTouchEnd}
-          onPlay={() => {
+          onPlay={(e) => {
             setIsPlaying(true);
             setIsBuffering(false);
+            enforceTamilAndNoCaptions(e.currentTarget);
             scheduleHide();
           }}
           onPause={() => {
@@ -871,13 +928,17 @@ export function CinemaPlayer({
           }}
           onWaiting={() => setIsBuffering(true)}
           onPlaying={() => setIsBuffering(false)}
-          onCanPlay={() => setIsBuffering(false)}
+          onCanPlay={(e) => {
+            setIsBuffering(false);
+            enforceTamilAndNoCaptions(e.currentTarget);
+          }}
           onLoadedMetadata={(e) => {
             const el = e.currentTarget;
             setDuration(el.duration || 0);
             el.volume = volume;
             el.muted = isMuted;
             el.playbackRate = playbackRate;
+            enforceTamilAndNoCaptions(el);
           }}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
