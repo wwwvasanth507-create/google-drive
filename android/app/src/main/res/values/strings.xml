@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LUMINA</string>
+    <string name="download_channel_name">Offline Downloads</string>
+    <string name="download_channel_desc">Shows progress for private in-app offline downloads</string>
+</resources>

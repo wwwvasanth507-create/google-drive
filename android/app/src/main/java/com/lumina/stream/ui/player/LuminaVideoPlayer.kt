@@ -1,0 +1,772 @@
+package com.lumina.stream.ui.player
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.lumina.stream.data.BufferProfile
+import com.lumina.stream.data.LuminaNetwork
+import com.lumina.stream.data.MediaItem
+import com.lumina.stream.data.R2QuotaStatus
+import com.lumina.stream.data.formatClock
+import com.lumina.stream.data.formatCountdown
+import com.lumina.stream.ui.theme.LuminaColors
+import kotlinx.coroutines.delay
+import java.io.File
+
+private val SPEED_STEPS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+@OptIn(UnstableApi::class)
+@Composable
+fun LuminaVideoPlayer(
+    item: MediaItem,
+    streamUrl: String,
+    offlineFile: File?,
+    bufferProfile: BufferProfile,
+    autoReconnect: Boolean,
+    startPositionMs: Long,
+    isFullscreen: Boolean,
+    onFullscreenChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    network: LuminaNetwork,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onProgress: (slug: String, currentMs: Long, durationMs: Long) -> Unit,
+    onEnded: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var isPlaying by remember { mutableStateOf(true) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var currentMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var seekFraction by remember { mutableFloatStateOf(0f) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var speedIdx by remember { mutableIntStateOf(1) } // 1.0x
+    var zoomMode by remember { mutableStateOf(false) }
+    var portraitFullscreen by remember { mutableStateOf(false) }
+    var seekFlash by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var quotaBlock by remember { mutableStateOf<R2QuotaStatus?>(null) }
+    var retryCount by remember { mutableIntStateOf(0) }
+    var hideTrigger by remember { mutableIntStateOf(0) }
+    var quotaTick by remember { mutableLongStateOf(0L) }
+
+    val isOffline = offlineFile != null && offlineFile.exists()
+    val currentItem by rememberUpdatedState(item)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+
+    val exoPlayer = remember(bufferProfile) {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                bufferProfile.minMs,
+                bufferProfile.maxMs,
+                bufferProfile.playbackMs,
+                bufferProfile.rebufferMs
+            )
+            .build()
+
+        val httpFactory = OkHttpDataSource.Factory(network.streamClient)
+        val dsFactory = DefaultDataSource.Factory(context, httpFactory)
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .setLoadControl(loadControl)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+    }
+
+    // Apply orientation & immersive system bars cleanly when fullscreen changes
+    DisposableEffect(isFullscreen, portraitFullscreen) {
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (isFullscreen) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.requestedOrientation = if (portraitFullscreen) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        onDispose {
+            val w = activity?.window
+            if (w != null && !isFullscreen) {
+                w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    // Cleanly restore orientation when leaving watch screen
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.window?.let { w ->
+                WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+                w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            latestOnProgress(currentItem.slug, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            exoPlayer.release()
+        }
+    }
+
+    // Handle Android system Back button cleanly in fullscreen
+    BackHandler(enabled = isFullscreen) {
+        portraitFullscreen = false
+        onFullscreenChange(false)
+    }
+
+    // Lifecycle pause/resume handling
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    onProgress(item.slug, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                    exoPlayer.pause()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    // Pre-check quota when playing online
+    LaunchedEffect(item.slug, isOffline, retryCount) {
+        errorMsg = null
+        quotaBlock = null
+        if (!isOffline && item.directUrl.isBlank()) {
+            val q = network.fetchQuotaStatus(false)
+            if (q != null && q.blocked) {
+                quotaBlock = q
+                quotaTick = q.retryAfterSeconds
+                exoPlayer.pause()
+                return@LaunchedEffect
+            }
+        }
+
+        val uri = if (isOffline && offlineFile != null) Uri.fromFile(offlineFile) else Uri.parse(streamUrl)
+        val mediaItem = ExoMediaItem.fromUri(uri)
+        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.prepare()
+        if (startPositionMs > 5_000L) {
+            exoPlayer.seekTo(startPositionMs)
+        }
+        exoPlayer.playbackParameters = PlaybackParameters(SPEED_STEPS[speedIdx])
+        exoPlayer.playWhenReady = true
+    }
+
+    // Live quota countdown tick
+    LaunchedEffect(quotaBlock) {
+        if (quotaBlock != null) {
+            while (quotaTick > 0L) {
+                delay(1000L)
+                quotaTick = (quotaTick - 1L).coerceAtLeast(0L)
+            }
+        }
+    }
+
+    // Player listener
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) {
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    errorMsg = null
+                } else if (state == Player.STATE_ENDED) {
+                    onProgress(item.slug, exoPlayer.duration, exoPlayer.duration)
+                    onEnded()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                isPlaying = false
+                if (!isOffline && error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                    (error.message?.contains("429") == true)
+                ) {
+                    errorMsg = "Monthly request limit completed. Tap Check Status."
+                } else if (autoReconnect && !isOffline && retryCount < 2 &&
+                    (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+                ) {
+                    retryCount += 1
+                } else {
+                    errorMsg = if (isOffline) {
+                        "Unable to play offline copy. Try re-downloading."
+                    } else {
+                        "Stream interrupted. Check your network and tap Retry."
+                    }
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
+
+    // Progress polling & periodic auto-save
+    LaunchedEffect(exoPlayer, item.slug) {
+        var lastSavedAt = 0L
+        while (true) {
+            if (!isSeeking) {
+                currentMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            }
+            val now = System.currentTimeMillis()
+            if (exoPlayer.isPlaying && durationMs > 0L && now - lastSavedAt >= 2500L) {
+                lastSavedAt = now
+                onProgress(item.slug, currentMs, durationMs)
+            }
+            delay(400L)
+        }
+    }
+
+    // Auto-hide controls after 3.2s when playing
+    LaunchedEffect(controlsVisible, isPlaying, hideTrigger) {
+        if (controlsVisible && isPlaying && errorMsg == null && quotaBlock == null) {
+            delay(3200L)
+            controlsVisible = false
+        }
+    }
+
+    // Clear seek flash ripple
+    LaunchedEffect(seekFlash) {
+        if (seekFlash != null) {
+            delay(500L)
+            seekFlash = null
+        }
+    }
+
+    val containerMod = if (isFullscreen) {
+        modifier.fillMaxSize().background(Color.Black)
+    } else {
+        modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
+    }
+
+    Box(modifier = containerMod) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) view.player = exoPlayer
+                view.resizeMode = if (zoomMode) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            }
+        )
+
+        // Tap & double-tap gesture layer
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            controlsVisible = !controlsVisible
+                            if (controlsVisible) hideTrigger += 1
+                        },
+                        onDoubleTap = { offset ->
+                            val isLeft = offset.x < size.width * 0.45f
+                            val delta = if (isLeft) -10_000L else 10_000L
+                            val target = (exoPlayer.currentPosition + delta)
+                                .coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
+                            exoPlayer.seekTo(target)
+                            currentMs = target
+                            seekFlash = if (isLeft) "-10s" else "+10s"
+                            hideTrigger += 1
+                        }
+                    )
+                }
+        )
+
+        // Seek flash indicator
+        AnimatedVisibility(
+            visible = seekFlash != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(if (seekFlash == "-10s") Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 36.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.65f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (seekFlash == "-10s") Icons.Rounded.FastRewind else Icons.Rounded.FastForward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(seekFlash.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+        }
+
+        // Top & Bottom Controls Overlay
+        AnimatedVisibility(
+            visible = (controlsVisible || !isPlaying) && quotaBlock == null && errorMsg == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top scrim & bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent))
+                        )
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (isFullscreen) {
+                                portraitFullscreen = false
+                                onFullscreenChange(false)
+                            } else {
+                                onBack()
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (isOffline) {
+                                Text(
+                                    text = "OFFLINE",
+                                    color = Color(0xFF022C22),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(LuminaColors.Emerald)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = item.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "${item.quality} • ${item.category}",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (isFullscreen) {
+                        IconButton(onClick = { portraitFullscreen = !portraitFullscreen }) {
+                            Icon(
+                                imageVector = Icons.Rounded.ScreenRotation,
+                                contentDescription = "Rotate",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (isFullscreen) portraitFullscreen = false
+                            onFullscreenChange(!isFullscreen)
+                        },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                // Center Play / Pause / Buffering
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                hideTrigger += 1
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            color = LuminaColors.RubyLight,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+
+                // Bottom scrim & controls
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))
+                        )
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    val progress = if (isSeeking) seekFraction
+                    else if (durationMs > 0L) (currentMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    else 0f
+
+                    Slider(
+                        value = progress,
+                        onValueChange = {
+                            isSeeking = true
+                            seekFraction = it
+                            hideTrigger += 1
+                        },
+                        onValueChangeFinished = {
+                            val target = (seekFraction * durationMs).toLong()
+                            exoPlayer.seekTo(target)
+                            currentMs = target
+                            isSeeking = false
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = LuminaColors.Ruby,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(26.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasPrev) {
+                            IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White)
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                hideTrigger += 1
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = Color.White
+                            )
+                        }
+                        if (hasNext) {
+                            IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White)
+                            }
+                        }
+
+                        Text(
+                            text = "${formatClock(if (isSeeking) (seekFraction * durationMs).toLong() else currentMs)} / ${formatClock(durationMs)}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        // Speed toggle pill
+                        Surface(
+                            onClick = {
+                                speedIdx = (speedIdx + 1) % SPEED_STEPS.size
+                                exoPlayer.playbackParameters = PlaybackParameters(SPEED_STEPS[speedIdx])
+                                hideTrigger += 1
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.White.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                Text("${SPEED_STEPS[speedIdx]}x", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        // Aspect Ratio toggle
+                        IconButton(
+                            onClick = {
+                                zoomMode = !zoomMode
+                                hideTrigger += 1
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AspectRatio,
+                                contentDescription = "Fit/Zoom",
+                                tint = if (zoomMode) LuminaColors.RubyLight else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(2.dp))
+
+                        // Prominent Fullscreen toggle
+                        IconButton(
+                            onClick = {
+                                if (isFullscreen) portraitFullscreen = false
+                                onFullscreenChange(!isFullscreen)
+                            },
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LuminaColors.Ruby.copy(alpha = if (isFullscreen) 0.9f else 0.72f))
+                        ) {
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = "Fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Monthly Quota Exceeded Overlay
+        quotaBlock?.let { q ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xF00A0A0D))
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "MONTHLY LIMIT REACHED",
+                        color = LuminaColors.RubySoft,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(LuminaColors.Ruby.copy(alpha = 0.22f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Sorry, Request Limit Completed",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Try after: ${formatCountdown(quotaTick)}",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LuminaColors.Ruby.copy(alpha = 0.18f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                    if (q.resetAt.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(q.resetAt, color = LuminaColors.InkMuted, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { retryCount += 1 },
+                        colors = ButtonDefaults.buttonColors(containerColor = LuminaColors.CtaBg, contentColor = LuminaColors.CtaInk)
+                    ) {
+                        Text("Recheck Status", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Error Overlay
+        if (errorMsg != null && quotaBlock == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xE80A0A0D))
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = LuminaColors.RubyLight, modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text(errorMsg.orEmpty(), color = Color.White, textAlign = TextAlign.Center, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            errorMsg = null
+                            retryCount += 1
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = LuminaColors.CtaBg, contentColor = LuminaColors.CtaInk)
+                    ) {
+                        Text("Retry", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
