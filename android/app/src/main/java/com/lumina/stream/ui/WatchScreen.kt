@@ -94,6 +94,7 @@ fun WatchScreen(
     onOpenDownloads: () -> Unit,
     onProgress: (slug: String, currentMs: Long, durationMs: Long) -> Unit,
     nextAutoPlayItem: MediaItem? = nextEpisode ?: recommended.firstOrNull()?.primaryItem,
+    resumePlaybackEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var selectedSeason by remember(show?.id) { mutableIntStateOf(item.season.coerceAtLeast(1)) }
@@ -193,7 +194,7 @@ fun WatchScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    val resumePos = if (progressEntry?.isResumable == true) progressEntry.currentTimeMs else 0L
+                                    val resumePos = if (resumePlaybackEnabled && progressEntry?.isResumable == true) progressEntry.currentTimeMs else 0L
                                     onPlayItem(item, resumePos)
                                 },
                                 colors = ButtonDefaults.buttonColors(
@@ -208,7 +209,7 @@ fun WatchScreen(
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (progressEntry?.isResumable == true) "Resume ${formatClock(progressEntry.currentTimeMs)}" else "Play",
+                                    text = if (resumePlaybackEnabled && progressEntry?.isResumable == true) "Resume ${formatClock(progressEntry.currentTimeMs)}" else "Play",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )

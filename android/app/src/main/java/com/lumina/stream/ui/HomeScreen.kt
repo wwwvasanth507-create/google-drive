@@ -103,7 +103,8 @@ fun HomeScreen(
         }
     }
 
-    val continueItems = remember(shows, progressMap) {
+    val continueItems = remember(shows, progressMap, siteConfig.resumePlaybackEnabled) {
+        if (!siteConfig.resumePlaybackEnabled) return@remember emptyList()
         buildList {
             for (s in shows) {
                 for (ep in s.episodes) {

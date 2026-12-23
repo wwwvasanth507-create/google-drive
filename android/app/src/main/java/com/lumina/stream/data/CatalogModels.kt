@@ -64,6 +64,7 @@ data class SiteConfig(
     val announcementEnabled: Boolean = false,
     val announcementColor: String = "blue",
     val autoPlayNextDefault: Boolean = true,
+    val resumePlaybackEnabled: Boolean = true,
     val showHeroSection: Boolean = true,
     val exploreHeading: String = "Explore",
     val searchPlaceholder: String = "Search shows, movies, music...",

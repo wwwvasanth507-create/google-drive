@@ -753,6 +753,7 @@
         <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px;">
           <label class="check-inline"><input id="scForceInstall" type="checkbox" checked /> <span style="color:var(--teal);">Force App Install (Mobile &amp; Desktop PWA Gate)</span></label>
           <label class="check-inline"><input id="scAutoPlay" type="checkbox" checked /> <span>Auto-Play Next Episode by default</span></label>
+          <label class="check-inline"><input id="scResumePlayback" type="checkbox" checked /> <span style="color:var(--teal);">Enable Resume Playback (Continue Watching)</span></label>
           <label class="check-inline"><input id="scShowHero" type="checkbox" checked /> <span>Show Top Hero Section</span></label>
           <label class="check-inline"><input id="scMaintMode" type="checkbox" onchange="renderSitePreview()" /> <span style="color:var(--amber);">Enable Maintenance Mode</span></label>
         </div>
@@ -2486,6 +2487,7 @@ function renderSiteTab() {
   document.getElementById('scR2Limit').value = sc.r2MonthlyLimit ?? 1000000;
   document.getElementById('scR2Message').value = sc.r2QuotaMessage || '';
   document.getElementById('scAutoPlay').checked = sc.autoPlayNextDefault !== false;
+  document.getElementById('scResumePlayback').checked = sc.resumePlaybackEnabled !== false;
   document.getElementById('scShowHero').checked = sc.showHeroSection !== false;
   document.getElementById('scMaintMode').checked = Boolean(sc.maintenanceMode);
   document.getElementById('scMaintMsg').value = sc.maintenanceMessage || '';
@@ -2541,6 +2543,7 @@ async function saveSiteSettings() {
           announcementColor: document.getElementById('scAnnColor').value,
           defaultTheme: document.getElementById('scDefaultTheme').value,
           autoPlayNextDefault: document.getElementById('scAutoPlay').checked,
+          resumePlaybackEnabled: document.getElementById('scResumePlayback').checked,
           showHeroSection: document.getElementById('scShowHero').checked,
           exploreHeading: document.getElementById('scExploreHeading').value.trim() || 'Explore',
           searchPlaceholder: document.getElementById('scSearchPlaceholder').value.trim(),

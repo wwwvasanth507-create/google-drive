@@ -239,6 +239,20 @@ private fun LuminaRootApp() {
         sourceInfo = info
     }
 
+    // Live-sync Studio Site Settings (resume toggle, banners, maintenance mode, quota, etc.)
+    LaunchedEffect(catalogDb?.siteConfig?.liveSyncSeconds) {
+        val configured = catalogDb?.siteConfig?.liveSyncSeconds ?: 60
+        if (configured <= 0) return@LaunchedEffect
+        val intervalMs = configured.coerceAtLeast(15).toLong() * 1000L
+        while (true) {
+            kotlinx.coroutines.delay(intervalMs)
+            val res = repo.syncLive(fresh = false)
+            res.onSuccess { db ->
+                applyDb(db)
+            }
+        }
+    }
+
     // Surface vault feedback via snackbar
     LaunchedEffect(vaultMsg) {
         val msg = vaultMsg
@@ -271,9 +285,11 @@ private fun LuminaRootApp() {
         shows.filter { watchlistIds.contains(it.id) }
     }
 
+    val resumeEnabled = siteConfig.resumePlaybackEnabled
+
     fun playItem(item: MediaItem, startAtMs: Long = 0L) {
         activeItem = item
-        startPosMs = startAtMs
+        startPosMs = if (resumeEnabled) startAtMs else 0L
         prefs.addHistory(item)
         currentTab = AppTab.WATCH
     }
@@ -283,7 +299,7 @@ private fun LuminaRootApp() {
             .sortedByDescending { progressMap[it.slug]?.updatedAt ?: 0L }
             .firstOrNull() ?: show.primaryItem
         val prog = progressMap[latestEp.slug]
-        val start = if (prog?.isResumable == true) prog.currentTimeMs else 0L
+        val start = if (resumeEnabled && prog?.isResumable == true) prog.currentTimeMs else 0L
         playItem(latestEp, start)
     }
 
@@ -375,6 +391,7 @@ private fun LuminaRootApp() {
                             prevEpisode = findAdjacentEpisode(allItems, curr, -1),
                             nextEpisode = nextEp,
                             nextAutoPlayItem = nextAutoPlay,
+                            resumePlaybackEnabled = resumeEnabled,
                             onFullscreenChange = { isFullscreen = it },
                             onBack = { currentTab = AppTab.HOME },
                             onPlayItem = { next, pos -> playItem(next, pos) },
@@ -386,7 +403,9 @@ private fun LuminaRootApp() {
                             onPauseDownload = { vault.pauseDownload(curr.slug, "Paused") },
                             onResumeDownload = { vault.resumeBySlug(curr.slug, catalogDb?.streamBaseUrl.orEmpty()) },
                             onOpenDownloads = { currentTab = AppTab.LIBRARY },
-                            onProgress = { slug, posMs, durMs -> prefs.saveProgress(slug, posMs, durMs) }
+                            onProgress = { slug, posMs, durMs ->
+                                if (resumeEnabled) prefs.saveProgress(slug, posMs, durMs)
+                            }
                         )
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

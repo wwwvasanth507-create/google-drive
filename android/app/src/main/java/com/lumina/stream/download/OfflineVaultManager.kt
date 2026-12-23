@@ -15,11 +15,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +29,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class OfflineVaultManager(
     private val context: Context,
@@ -42,6 +45,12 @@ class OfflineVaultManager(
     private val manifestFile = File(vaultDir, "offline_library.json")
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val activeTokens = ConcurrentHashMap<String, Long>()
+    private val tokenGen = AtomicLong(0L)
+    private val manifestLock = Any()
+
+    private fun isRunValid(slug: String, token: Long): Boolean = activeTokens[slug] == token
 
     private val _items = MutableStateFlow<List<OfflineDownloadItem>>(emptyList())
     val items: StateFlow<List<OfflineDownloadItem>> = _items.asStateFlow()
@@ -137,7 +146,7 @@ class OfflineVaultManager(
             _lastMessage.value = "\"${mediaItem.title}\" is already saved offline."
             return
         }
-        if (activeJobs.containsKey(mediaItem.slug)) return
+        if (activeTokens.containsKey(mediaItem.slug)) return
 
         ensurePrivateDirs()
         val idHash = existing?.idHash ?: sha256Short(mediaItem.slug)
@@ -179,7 +188,7 @@ class OfflineVaultManager(
     fun resumeBySlug(slug: String, catalogStreamBase: String) {
         val existing = getItem(slug) ?: return
         if (existing.status == DownloadStatus.COMPLETED) return
-        if (activeJobs.containsKey(slug)) return
+        if (activeTokens.containsKey(slug)) return
         val (allowed, reason) = network.canDownloadNow()
         if (!allowed) {
             upsertItem(existing.copy(status = DownloadStatus.PAUSED, errorMessage = reason, speedBytesPerSec = 0L))
@@ -196,38 +205,72 @@ class OfflineVaultManager(
     }
 
     fun pauseDownload(slug: String, reason: String = "") {
+        // Invalidate token FIRST so any blocked reader immediately stops touching state/disk
+        activeTokens.remove(slug)
+        val call = activeCalls.remove(slug)
+        runCatching { call?.cancel() }
         activeJobs.remove(slug)?.cancel()
-        val existing = getItem(slug) ?: return
-        if (existing.status == DownloadStatus.COMPLETED) return
-        val diskBytes = File(existing.localMediaPath).takeIf { it.exists() }?.length() ?: existing.downloadedBytes
-        upsertItem(
-            existing.copy(
-                downloadedBytes = diskBytes,
-                speedBytesPerSec = 0L,
-                status = DownloadStatus.PAUSED,
-                errorMessage = reason,
-                updatedAt = System.currentTimeMillis()
+
+        synchronized(manifestLock) {
+            val existing = getItem(slug) ?: run {
+                if (activeTokens.isEmpty()) stopService()
+                return
+            }
+            if (existing.status == DownloadStatus.COMPLETED) return
+            val diskBytes = File(existing.localMediaPath).takeIf { it.exists() }?.length() ?: existing.downloadedBytes
+            upsertItemLocked(
+                existing.copy(
+                    downloadedBytes = diskBytes,
+                    speedBytesPerSec = 0L,
+                    status = DownloadStatus.PAUSED,
+                    errorMessage = reason,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
-        )
-        if (activeJobs.isEmpty()) stopService()
+        }
+        if (activeTokens.isEmpty()) stopService()
     }
 
     fun pauseAll() {
-        activeJobs.keys.toList().forEach { pauseDownload(it, "Paused") }
+        val slugs = (activeTokens.keys + activeJobs.keys).toSet()
+        slugs.forEach { pauseDownload(it, "Paused") }
+        stopService()
     }
 
     fun deleteDownload(slug: String) {
+        // Invalidate token FIRST & abort active OkHttp socket immediately
+        activeTokens.remove(slug)
+        val call = activeCalls.remove(slug)
+        runCatching { call?.cancel() }
         activeJobs.remove(slug)?.cancel()
-        val existing = getItem(slug)
-        if (existing != null) {
-            runCatching { File(existing.localMediaPath).delete() }
-            runCatching { File(existing.localThumbPath).delete() }
+
+        var mediaPath: String? = null
+        var thumbPath: String? = null
+        synchronized(manifestLock) {
+            val existing = getItem(slug)
+            mediaPath = existing?.localMediaPath
+            thumbPath = existing?.localThumbPath
+            val next = _items.value.filterNot { it.slug == slug }
+            _items.value = next
+            persistManifest(next)
         }
-        val next = _items.value.filterNot { it.slug == slug }
-        _items.value = next
-        persistManifest(next)
+        if (!mediaPath.isNullOrBlank()) {
+            runCatching { File(mediaPath!!).delete() }
+        }
+        if (!thumbPath.isNullOrBlank()) {
+            runCatching { File(thumbPath!!).delete() }
+            runCatching { File("$thumbPath.tmp").delete() }
+        }
+        // Second sweep after socket unwinds so zero stray bytes remain
+        scope.launch {
+            delay(350L)
+            if (!activeTokens.containsKey(slug)) {
+                if (!mediaPath.isNullOrBlank()) runCatching { File(mediaPath!!).delete() }
+                if (!thumbPath.isNullOrBlank()) runCatching { File(thumbPath!!).delete() }
+            }
+        }
         _lastMessage.value = "Removed from offline vault"
-        if (activeJobs.isEmpty()) stopService()
+        if (activeTokens.isEmpty()) stopService()
     }
 
     fun clearIncomplete() {
@@ -236,11 +279,16 @@ class OfflineVaultManager(
     }
 
     private fun launchWorker(initial: OfflineDownloadItem, catalogStreamBase: String) {
+        val token = tokenGen.incrementAndGet()
+        activeTokens[initial.slug] = token
         startService(initial.title, initial.percent, initial.slug)
+
         val job = scope.launch {
             try {
                 // Save thumbnail privately for 100% offline library display
+                if (!isRunValid(initial.slug, token)) return@launch
                 downloadThumbnailIfNeeded(initial.posterUrl, File(initial.localThumbPath))
+                if (!isRunValid(initial.slug, token)) return@launch
 
                 val endpoint = network.buildDownloadUrl(initial.slug, catalogStreamBase)
                 val targetFile = File(initial.localMediaPath)
@@ -253,21 +301,25 @@ class OfflineVaultManager(
                 var windowStart = System.currentTimeMillis()
                 var currentSpeed = 0L
 
-                while (true) {
+                while (isRunValid(initial.slug, token)) {
                     val (canContinue, netReason) = network.canDownloadNow()
                     if (!canContinue) {
-                        upsertItem(
-                            initial.copy(
-                                downloadedBytes = offset,
-                                totalBytes = totalBytes,
-                                mimeType = mimeType,
-                                speedBytesPerSec = 0L,
-                                status = DownloadStatus.PAUSED,
-                                errorMessage = netReason,
-                                updatedAt = System.currentTimeMillis()
+                        if (isRunValid(initial.slug, token)) {
+                            upsertItemIfValid(
+                                initial.slug,
+                                token,
+                                initial.copy(
+                                    downloadedBytes = offset,
+                                    totalBytes = totalBytes,
+                                    mimeType = mimeType,
+                                    speedBytesPerSec = 0L,
+                                    status = DownloadStatus.PAUSED,
+                                    errorMessage = netReason,
+                                    updatedAt = System.currentTimeMillis()
+                                )
                             )
-                        )
-                        _lastMessage.value = netReason
+                            _lastMessage.value = netReason
+                        }
                         return@launch
                     }
 
@@ -279,12 +331,23 @@ class OfflineVaultManager(
                         .get()
                         .build()
 
-                    network.downloadClient.newCall(req).execute().use { res ->
+                    val call = network.downloadClient.newCall(req)
+                    activeCalls[initial.slug] = call
+                    if (!isRunValid(initial.slug, token)) {
+                        call.cancel()
+                        return@launch
+                    }
+
+                    call.execute().use { res ->
+                        if (!isRunValid(initial.slug, token)) return@launch
+
                         if (res.code == 429) {
                             val raw = res.body?.string().orEmpty()
                             val parsed = runCatching { network.parseQuotaJson(JSONObject(raw)) }.getOrNull()
-                            if (parsed != null) _quotaAlert.value = parsed
-                            upsertItem(
+                            if (parsed != null && isRunValid(initial.slug, token)) _quotaAlert.value = parsed
+                            upsertItemIfValid(
+                                initial.slug,
+                                token,
                                 initial.copy(
                                     downloadedBytes = offset,
                                     totalBytes = totalBytes,
@@ -296,12 +359,16 @@ class OfflineVaultManager(
                                     updatedAt = System.currentTimeMillis()
                                 )
                             )
-                            _lastMessage.value = "Monthly request limit reached — download paused."
+                            if (isRunValid(initial.slug, token)) {
+                                _lastMessage.value = "Monthly request limit reached — download paused."
+                            }
                             return@launch
                         }
 
                         if (res.code == 403) {
-                            upsertItem(
+                            upsertItemIfValid(
+                                initial.slug,
+                                token,
                                 initial.copy(
                                     downloadedBytes = offset,
                                     totalBytes = totalBytes,
@@ -311,7 +378,9 @@ class OfflineVaultManager(
                                     updatedAt = System.currentTimeMillis()
                                 )
                             )
-                            _lastMessage.value = "YouTube videos cannot be downloaded."
+                            if (isRunValid(initial.slug, token)) {
+                                _lastMessage.value = "YouTube videos cannot be downloaded."
+                            }
                             return@launch
                         }
 
@@ -337,11 +406,14 @@ class OfflineVaultManager(
 
                         val bodyStream = res.body?.byteStream() ?: throw IllegalStateException("Empty stream")
                         var bytesReadThisChunk = 0L
+                        if (!isRunValid(initial.slug, token)) return@launch
+
                         RandomAccessFile(targetFile, "rw").use { raf ->
                             raf.seek(offset)
-                            while (true) {
+                            while (isRunValid(initial.slug, token)) {
                                 val read = bodyStream.read(buffer)
                                 if (read == -1) break
+                                if (!isRunValid(initial.slug, token)) return@launch
                                 raf.write(buffer, 0, read)
                                 offset += read
                                 bytesReadThisChunk += read
@@ -365,11 +437,16 @@ class OfflineVaultManager(
                                         errorMessage = "",
                                         updatedAt = now
                                     )
-                                    upsertItem(updated)
-                                    startService(updated.title, updated.percent, updated.slug)
+                                    if (upsertItemIfValid(initial.slug, token, updated)) {
+                                        startService(updated.title, updated.percent, updated.slug)
+                                    } else {
+                                        return@launch
+                                    }
                                 }
                             }
                         }
+
+                        if (!isRunValid(initial.slug, token)) return@launch
 
                         if (res.code == 200 && totalBytes <= 0L) {
                             totalBytes = offset
@@ -384,18 +461,25 @@ class OfflineVaultManager(
                                 errorMessage = "",
                                 updatedAt = System.currentTimeMillis()
                             )
-                            upsertItem(completed)
-                            prefs.saveInternalAutoBackup(_items.value.filter { it.status == DownloadStatus.COMPLETED }.map { it.slug })
-                            _lastMessage.value = "Saved \"${completed.title}\" offline inside LUMINA!"
+                            if (upsertItemIfValid(initial.slug, token, completed)) {
+                                prefs.saveInternalAutoBackup(
+                                    _items.value.filter { it.status == DownloadStatus.COMPLETED }.map { it.slug }
+                                )
+                                _lastMessage.value = "Saved \"${completed.title}\" offline inside LUMINA!"
+                            }
                             return@launch
                         }
                     }
                 }
             } catch (_: CancellationException) {
-                // Pause handled by pauseDownload() / deleteDownload()
+                // Pause/Delete handled cleanly
             } catch (e: Exception) {
+                // CRITICAL: If paused/deleted, silently exit — NEVER overwrite PAUSED or resurrect DELETED!
+                if (!isRunValid(initial.slug, token)) return@launch
                 val diskBytes = File(initial.localMediaPath).takeIf { it.exists() }?.length() ?: initial.downloadedBytes
-                upsertItem(
+                upsertItemIfValid(
+                    initial.slug,
+                    token,
                     initial.copy(
                         downloadedBytes = diskBytes,
                         speedBytesPerSec = 0L,
@@ -405,8 +489,12 @@ class OfflineVaultManager(
                     )
                 )
             } finally {
-                activeJobs.remove(initial.slug)
-                if (activeJobs.isEmpty()) stopService()
+                if (activeTokens[initial.slug] == token) {
+                    activeTokens.remove(initial.slug)
+                    activeCalls.remove(initial.slug)
+                    activeJobs.remove(initial.slug)
+                }
+                if (activeTokens.isEmpty()) stopService()
             }
         }
         activeJobs[initial.slug] = job
@@ -432,6 +520,7 @@ class OfflineVaultManager(
     }
 
     private fun startService(title: String, percent: Int, slug: String) {
+        if (activeTokens.isEmpty()) return
         runCatching {
             val intent = Intent(context, OfflineDownloadService::class.java).apply {
                 action = OfflineDownloadService.ACTION_PROGRESS
@@ -456,8 +545,21 @@ class OfflineVaultManager(
         }
     }
 
-    @Synchronized
     private fun upsertItem(item: OfflineDownloadItem) {
+        synchronized(manifestLock) {
+            upsertItemLocked(item)
+        }
+    }
+
+    private fun upsertItemIfValid(slug: String, token: Long, item: OfflineDownloadItem): Boolean {
+        synchronized(manifestLock) {
+            if (!isRunValid(slug, token)) return false
+            upsertItemLocked(item)
+            return true
+        }
+    }
+
+    private fun upsertItemLocked(item: OfflineDownloadItem) {
         val current = _items.value.toMutableList()
         val idx = current.indexOfFirst { it.slug == item.slug }
         if (idx >= 0) current[idx] = item else current.add(0, item)

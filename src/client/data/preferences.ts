@@ -1,7 +1,7 @@
 import type { CatalogShow, MediaItem } from '../../shared/catalog';
 
 export type ThemeMode = 'light' | 'dark';
-export type VisualPreset = 'natural' | 'crisp' | 'vivid' | 'comfort';
+export type VisualPreset = 'natural' | 'crisp' | 'ultra4k' | 'vivid' | 'comfort';
 
 export interface WatchProgressEntry {
   currentTime: number;

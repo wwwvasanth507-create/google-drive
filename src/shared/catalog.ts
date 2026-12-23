@@ -41,6 +41,7 @@ export interface SiteConfig {
   announcementColor?: 'blue' | 'amber' | 'rose' | 'green';
   defaultTheme?: 'light' | 'dark';
   autoPlayNextDefault?: boolean;
+  resumePlaybackEnabled?: boolean;
   showHeroSection?: boolean;
   exploreHeading?: string;
   searchPlaceholder?: string;

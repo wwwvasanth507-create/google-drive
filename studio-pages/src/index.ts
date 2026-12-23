@@ -51,6 +51,7 @@ interface SiteConfig {
   announcementColor?: 'blue' | 'amber' | 'rose' | 'green';
   defaultTheme?: 'light' | 'dark';
   autoPlayNextDefault?: boolean;
+  resumePlaybackEnabled?: boolean;
   showHeroSection?: boolean;
   exploreHeading?: string;
   searchPlaceholder?: string;
@@ -1626,6 +1627,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
           color === 'amber' || color === 'rose' || color === 'green' ? color : 'blue',
         defaultTheme: incoming.defaultTheme === 'dark' ? 'dark' : 'light',
         autoPlayNextDefault: incoming.autoPlayNextDefault !== false,
+        resumePlaybackEnabled: incoming.resumePlaybackEnabled !== false,
         showHeroSection: incoming.showHeroSection !== false,
         exploreHeading: String(incoming.exploreHeading || 'Explore').trim() || 'Explore',
         searchPlaceholder: String(incoming.searchPlaceholder || '').trim(),

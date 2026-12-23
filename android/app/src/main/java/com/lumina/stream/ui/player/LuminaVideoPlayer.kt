@@ -2,7 +2,12 @@ package com.lumina.stream.ui.player
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
 import android.net.Uri
+import android.os.Build
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -101,6 +106,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.lumina.stream.R
 import com.lumina.stream.data.BufferProfile
 import com.lumina.stream.data.LuminaNetwork
 import com.lumina.stream.data.MediaItem
@@ -147,6 +153,7 @@ fun LuminaVideoPlayer(
     var controlsVisible by remember { mutableStateOf(true) }
     var speedIdx by remember { mutableIntStateOf(1) } // 1.0x
     var zoomMode by remember { mutableStateOf(false) }
+    var clarity4kEnabled by remember { mutableStateOf(true) }
     var portraitFullscreen by remember { mutableStateOf(false) }
     var seekFlash by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -178,13 +185,16 @@ fun LuminaVideoPlayer(
             .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
-                // Always keep subtitles/CC OFF and strongly prefer Tamil audio track
+                // Always keep subtitles/CC OFF, strongly prefer Tamil audio, and lock max available HD/4K quality
                 trackSelectionParameters = trackSelectionParameters
                     .buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
                     .setPreferredAudioLanguages("ta", "tam", "ta-IN", "tamil")
                     .setPreferredAudioRoleFlags(C.ROLE_FLAG_MAIN)
+                    .setMaxVideoSize(3840, 2160)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                    .setForceHighestSupportedBitrate(true)
                     .build()
             }
     }
@@ -424,7 +434,9 @@ fun LuminaVideoPlayer(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                val inflated = LayoutInflater.from(ctx)
+                    .inflate(R.layout.lumina_player_view, null, false) as PlayerView
+                inflated.apply {
                     player = exoPlayer
                     useController = false
                     subtitleView?.visibility = View.GONE
@@ -441,6 +453,29 @@ fun LuminaVideoPlayer(
                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 } else {
                     AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+                // Hardware-accelerated cinema clarity & contrast boost on Android 12+ (API 31+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val targetSurface = view.videoSurfaceView ?: view
+                    if (clarity4kEnabled) {
+                        val satMatrix = ColorMatrix().apply { setSaturation(1.16f) }
+                        val contrast = 1.12f
+                        val offset = (-0.5f * contrast + 0.5f) * 255f + 4f
+                        val contrastMatrix = ColorMatrix(
+                            floatArrayOf(
+                                contrast, 0f, 0f, 0f, offset,
+                                0f, contrast, 0f, 0f, offset,
+                                0f, 0f, contrast, 0f, offset,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                        satMatrix.postConcat(contrastMatrix)
+                        targetSurface.setRenderEffect(
+                            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(satMatrix))
+                        )
+                    } else {
+                        targetSurface.setRenderEffect(null)
+                    }
                 }
             }
         )
@@ -764,6 +799,26 @@ fun LuminaVideoPlayer(
                         )
 
                         Spacer(modifier = Modifier.weight(1f))
+
+                        // 4K Clarity Enhancer pill
+                        Surface(
+                            onClick = {
+                                clarity4kEnabled = !clarity4kEnabled
+                                hideTrigger += 1
+                            },
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (clarity4kEnabled) LuminaColors.Ruby.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = if (clarity4kEnabled) "4K" else "HD",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
 
                         // Speed toggle pill
                         Surface(

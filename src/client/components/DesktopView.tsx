@@ -163,7 +163,8 @@ export function DesktopView(props: SharedViewProps) {
   );
 
   const resumeEntry = watchProgress[activeItem.slug];
-  const canResume = isResumableProgress(resumeEntry);
+  const canResume =
+    siteConfig.resumePlaybackEnabled !== false && isResumableProgress(resumeEntry);
   const activeSaved = activeShow ? watchlistIds.has(activeShow.id) : false;
 
   const showCategoryShelves =

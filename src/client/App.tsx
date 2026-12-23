@@ -408,7 +408,10 @@ export function App() {
     [watchlist, shows]
   );
 
+  const resumeEnabled = siteConfig.resumePlaybackEnabled !== false;
+
   const continueWatching = useMemo(() => {
+    if (!resumeEnabled) return [];
     return Object.entries(watchProgress)
       .filter(([, entry]) => isResumableProgress(entry))
       .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
@@ -423,7 +426,7 @@ export function App() {
         (x): x is { show: CatalogShow; item: MediaItem; entry: WatchProgressEntry } => x !== null
       )
       .slice(0, 12);
-  }, [watchProgress, items, shows]);
+  }, [watchProgress, items, shows, resumeEnabled]);
 
   const activeItem = useMemo<MediaItem>(
     () => items.find((item) => item.slug === activeSlug) || items[0],
@@ -575,9 +578,10 @@ export function App() {
 
   const handlePlayShow = useCallback(
     (show: CatalogShow, resume = true) => {
+      const allowResume = resume && resumeEnabled;
       if (!show.isSeries) {
         const entry = watchProgress[show.primaryItem.slug];
-        const start = resume && isResumableProgress(entry) ? entry.currentTime : 0;
+        const start = allowResume && isResumableProgress(entry) ? entry.currentTime : 0;
         handleStartPlayback(show.primaryItem.slug, start);
         return;
       }
@@ -586,10 +590,10 @@ export function App() {
         .sort((a, b) => (watchProgress[b.slug]?.updatedAt || 0) - (watchProgress[a.slug]?.updatedAt || 0))[0];
       const target = recent || show.primaryItem;
       const entry = watchProgress[target.slug];
-      const start = resume && isResumableProgress(entry) ? entry.currentTime : 0;
+      const start = allowResume && isResumableProgress(entry) ? entry.currentTime : 0;
       handleStartPlayback(target.slug, start);
     },
-    [handleStartPlayback, watchProgress]
+    [handleStartPlayback, watchProgress, resumeEnabled]
   );
 
   const handleToggleBookmark = useCallback(
@@ -616,9 +620,13 @@ export function App() {
     [showToast]
   );
 
-  const handleProgressUpdate = useCallback((slug: string, currentTime: number, duration: number) => {
-    setWatchProgress(saveWatchProgress(slug, currentTime, duration));
-  }, []);
+  const handleProgressUpdate = useCallback(
+    (slug: string, currentTime: number, duration: number) => {
+      if (!resumeEnabled) return;
+      setWatchProgress(saveWatchProgress(slug, currentTime, duration));
+    },
+    [resumeEnabled]
+  );
 
   const handleRemoveContinue = useCallback(
     (slug: string) => {

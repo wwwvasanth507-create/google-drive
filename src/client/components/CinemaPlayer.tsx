@@ -58,6 +58,7 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
 const VISUAL_LABELS: Record<VisualPreset, string> = {
   natural: 'Natural',
   crisp: 'Crisp HD',
+  ultra4k: 'Ultra 4K',
   vivid: 'Vivid',
   comfort: 'Eye Comfort',
 };
@@ -65,6 +66,7 @@ const VISUAL_LABELS: Record<VisualPreset, string> = {
 const VISUAL_FILTERS: Record<VisualPreset, string> = {
   natural: 'none',
   crisp: 'contrast(1.06) saturate(1.06) brightness(1.02)',
+  ultra4k: 'url(#lumina-uhd-sharpen) contrast(1.1) saturate(1.14) brightness(1.03)',
   vivid: 'contrast(1.12) saturate(1.22) brightness(1.04)',
   comfort: 'sepia(0.14) contrast(0.96) brightness(0.94)',
 };
@@ -201,7 +203,7 @@ export function CinemaPlayer({
   const [volume, setVolume] = useState(0.95);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [visualPreset, setVisualPreset] = useState<VisualPreset>('crisp');
+  const [visualPreset, setVisualPreset] = useState<VisualPreset>('ultra4k');
   const [audioPreset, setAudioPreset] = useState<AudioPreset>('studio');
   const [videoFit, setVideoFit] = useState<'contain' | 'cover'>('contain');
   const [lowDataMode, setLowDataMode] = useState<boolean>(() => {
@@ -671,7 +673,7 @@ export function CinemaPlayer({
   }, [playbackRate, showHud]);
 
   const cycleVisualPreset = useCallback(() => {
-    const keys: VisualPreset[] = ['natural', 'crisp', 'vivid', 'comfort'];
+    const keys: VisualPreset[] = ['ultra4k', 'crisp', 'vivid', 'natural', 'comfort'];
     setVisualPreset((prev) => {
       const next = keys[(keys.indexOf(prev) + 1) % keys.length];
       showHud(`Picture: ${VISUAL_LABELS[next]}`);
@@ -885,6 +887,24 @@ export function CinemaPlayer({
 
   return (
     <div className="lm-player-shell">
+      {/* Hidden GPU SVG unsharp-mask filter for crisp 4K-like clarity on low-bitrate 240p/480p video */}
+      <svg
+        width="0"
+        height="0"
+        aria-hidden="true"
+        style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }}
+      >
+        <defs>
+          <filter id="lumina-uhd-sharpen" colorInterpolationFilters="sRGB">
+            <feConvolveMatrix
+              order="3"
+              preserveAlpha="true"
+              divisor="1"
+              kernelMatrix="0 -0.45 0 -0.45 2.8 -0.45 0 -0.45 0"
+            />
+          </filter>
+        </defs>
+      </svg>
       <div
         ref={frameRef}
         className={`lm-player-frame ${isFullscreen ? 'is-fullscreen' : ''} ${

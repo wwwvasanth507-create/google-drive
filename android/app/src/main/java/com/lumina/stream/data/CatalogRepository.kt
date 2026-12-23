@@ -65,6 +65,7 @@ class CatalogRepository(
             announcementEnabled = scObj.optBoolean("announcementEnabled", false),
             announcementColor = scObj.optString("announcementColor", "blue"),
             autoPlayNextDefault = scObj.optBoolean("autoPlayNextDefault", true),
+            resumePlaybackEnabled = scObj.optBoolean("resumePlaybackEnabled", true),
             showHeroSection = scObj.optBoolean("showHeroSection", true),
             exploreHeading = scObj.optString("exploreHeading", "Explore").ifBlank { "Explore" },
             searchPlaceholder = scObj.optString("searchPlaceholder", "Search shows, movies, music..."),

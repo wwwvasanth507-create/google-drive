@@ -127,7 +127,8 @@ export function MobileView(props: SharedViewProps) {
   const safeHeroIdx = featuredShows.length > 0 ? heroIdx % featuredShows.length : 0;
   const heroShow = featuredShows[safeHeroIdx];
   const resumeEntry = watchProgress[activeItem.slug];
-  const canResume = isResumableProgress(resumeEntry);
+  const canResume =
+    siteConfig.resumePlaybackEnabled !== false && isResumableProgress(resumeEntry);
   const activeSaved = activeShow ? watchlistIds.has(activeShow.id) : false;
   const showMiniPlayer = activeTab !== 'watch' && Boolean(activeItem) && history.length > 0;
   const isItemDownloaded = offlineVideos.some((v) => v.slug === activeItem.slug);
