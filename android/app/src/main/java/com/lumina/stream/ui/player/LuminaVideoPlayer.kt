@@ -12,16 +12,20 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,8 +50,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,8 +68,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -433,15 +438,21 @@ fun LuminaVideoPlayer(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top scrim & bar
+                // Top scrim & bar (strong dark fade so text stays readable on bright frames)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(
-                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent))
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xE6000000),
+                                    Color(0x99000000),
+                                    Color.Transparent
+                                )
+                            )
                         )
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -452,14 +463,18 @@ fun LuminaVideoPlayer(
                             } else {
                                 onBack()
                             }
-                        }
+                        },
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    Spacer(Modifier.width(4.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -472,7 +487,7 @@ fun LuminaVideoPlayer(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(LuminaColors.Emerald)
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                             Text(
@@ -481,42 +496,45 @@ fun LuminaVideoPlayer(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(shadow = Shadow(Color.Black, Offset(0f, 1f), 4f))
                             )
                         }
                         Text(
                             text = "${item.quality} • ${item.category}",
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 11.sp,
-                            maxLines = 1
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            style = TextStyle(shadow = Shadow(Color.Black, Offset(0f, 1f), 3f))
                         )
                     }
 
                     if (isFullscreen) {
-                        IconButton(onClick = { portraitFullscreen = !portraitFullscreen }) {
+                        IconButton(onClick = { portraitFullscreen = !portraitFullscreen }, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.ScreenRotation,
                                 contentDescription = "Rotate",
-                                tint = Color.White
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (isFullscreen) portraitFullscreen = false
-                            onFullscreenChange(!isFullscreen)
-                        },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(
-                            imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
-                            tint = Color.White
-                        )
+                        IconButton(
+                            onClick = {
+                                portraitFullscreen = false
+                                onFullscreenChange(false)
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FullscreenExit,
+                                contentDescription = "Exit fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 
@@ -551,48 +569,102 @@ fun LuminaVideoPlayer(
                     }
                 }
 
-                // Bottom scrim & controls
+                // Bottom scrim & sleek YouTube/Netflix-style controls
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color(0xB8000000),
+                                    Color(0xF0000000)
+                                )
+                            )
                         )
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = 6.dp)
                 ) {
                     val progress = if (isSeeking) seekFraction
                     else if (durationMs > 0L) (currentMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     else 0f
 
-                    Slider(
-                        value = progress,
-                        onValueChange = {
-                            isSeeking = true
-                            seekFraction = it
-                            hideTrigger += 1
-                        },
-                        onValueChangeFinished = {
-                            val target = (seekFraction * durationMs).toLong()
-                            exoPlayer.seekTo(target)
-                            currentMs = target
-                            isSeeking = false
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = LuminaColors.Ruby,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
-                        ),
-                        modifier = Modifier.fillMaxWidth().height(26.dp)
-                    )
+                    // Ultra-slim custom cinema scrubber (3dp track + crisp 11dp circular thumb)
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(20.dp)
+                            .pointerInput(durationMs) {
+                                detectTapGestures { offset ->
+                                    if (durationMs > 0L && size.width > 0) {
+                                        val ratio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val target = (ratio * durationMs).toLong()
+                                        exoPlayer.seekTo(target)
+                                        currentMs = target
+                                        hideTrigger += 1
+                                    }
+                                }
+                            }
+                            .pointerInput(durationMs) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        if (durationMs > 0L && size.width > 0) {
+                                            isSeeking = true
+                                            seekFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            hideTrigger += 1
+                                        }
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        if (durationMs > 0L && size.width > 0) {
+                                            change.consume()
+                                            seekFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            hideTrigger += 1
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (isSeeking && durationMs > 0L) {
+                                            val target = (seekFraction * durationMs).toLong()
+                                            exoPlayer.seekTo(target)
+                                            currentMs = target
+                                        }
+                                        isSeeking = false
+                                    },
+                                    onDragCancel = { isSeeking = false }
+                                )
+                            },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        val trackW = maxWidth
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.28f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                    .fillMaxHeight()
+                                    .background(LuminaColors.Ruby)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(x = ((trackW - 11.dp) * progress.coerceIn(0f, 1f)))
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasPrev) {
-                            IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White)
+                            IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
                         IconButton(
@@ -600,17 +672,18 @@ fun LuminaVideoPlayer(
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                 hideTrigger += 1
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = "Play/Pause",
-                                tint = Color.White
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         if (hasNext) {
-                            IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White)
+                            IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
 
@@ -620,7 +693,7 @@ fun LuminaVideoPlayer(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            modifier = Modifier.padding(start = 4.dp)
+                            modifier = Modifier.padding(start = 2.dp)
                         )
 
                         Spacer(modifier = Modifier.weight(1f))
@@ -632,20 +705,20 @@ fun LuminaVideoPlayer(
                                 exoPlayer.playbackParameters = PlaybackParameters(SPEED_STEPS[speedIdx])
                                 hideTrigger += 1
                             },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(7.dp),
                             color = Color.White.copy(alpha = 0.14f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Text("${SPEED_STEPS[speedIdx]}x", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                Text("${SPEED_STEPS[speedIdx]}x", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
 
                         // Aspect Ratio toggle
                         IconButton(
@@ -653,34 +726,34 @@ fun LuminaVideoPlayer(
                                 zoomMode = !zoomMode
                                 hideTrigger += 1
                             },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AspectRatio,
                                 contentDescription = "Fit/Zoom",
                                 tint = if (zoomMode) LuminaColors.RubyLight else Color.White,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
                         Spacer(modifier = Modifier.width(2.dp))
 
-                        // Prominent Fullscreen toggle
+                        // Single prominent Fullscreen toggle
                         IconButton(
                             onClick = {
                                 if (isFullscreen) portraitFullscreen = false
                                 onFullscreenChange(!isFullscreen)
                             },
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(LuminaColors.Ruby.copy(alpha = if (isFullscreen) 0.9f else 0.72f))
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(LuminaColors.Ruby.copy(alpha = 0.85f))
                         ) {
                             Icon(
                                 imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                                 contentDescription = "Fullscreen",
                                 tint = Color.White,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }

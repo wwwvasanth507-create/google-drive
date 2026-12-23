@@ -61,6 +61,7 @@ import com.lumina.stream.data.SourceInfo
 import com.lumina.stream.data.WatchProgressEntry
 import com.lumina.stream.data.formatBytes
 import com.lumina.stream.data.formatClock
+import com.lumina.stream.data.upNextHeadingForCategory
 import com.lumina.stream.ui.player.LuminaVideoPlayer
 import com.lumina.stream.ui.theme.LuminaColors
 import com.lumina.stream.ui.theme.OutfitFamily
@@ -92,6 +93,7 @@ fun WatchScreen(
     onResumeDownload: () -> Unit,
     onOpenDownloads: () -> Unit,
     onProgress: (slug: String, currentMs: Long, durationMs: Long) -> Unit,
+    nextAutoPlayItem: MediaItem? = nextEpisode ?: recommended.firstOrNull()?.primaryItem,
     modifier: Modifier = Modifier
 ) {
     var selectedSeason by remember(show?.id) { mutableIntStateOf(item.season.coerceAtLeast(1)) }
@@ -126,13 +128,13 @@ fun WatchScreen(
             onBack = onBack,
             network = network,
             hasPrev = prevEpisode != null,
-            hasNext = nextEpisode != null,
+            hasNext = nextAutoPlayItem != null,
             onPrev = { prevEpisode?.let { onPlayItem(it, 0L) } },
-            onNext = { nextEpisode?.let { onPlayItem(it, 0L) } },
+            onNext = { nextAutoPlayItem?.let { onPlayItem(it, 0L) } },
             onProgress = onProgress,
             onEnded = {
-                if (networkSettings.autoPlayNext && nextEpisode != null) {
-                    onPlayItem(nextEpisode, 0L)
+                if (networkSettings.autoPlayNext && nextAutoPlayItem != null) {
+                    onPlayItem(nextAutoPlayItem, 0L)
                 }
             },
             modifier = if (isFullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
@@ -141,8 +143,8 @@ fun WatchScreen(
         if (!isFullscreen) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 104.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 86.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "info_${item.slug}") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -442,10 +444,16 @@ fun WatchScreen(
                     }
                 }
 
-                // Up Next Recommendations
+                // Up Next Recommendations (strictly same category!)
                 if (recommended.isNotEmpty()) {
                     item(key = "upnext_head") {
-                        Text("Up Next", fontFamily = OutfitFamily, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = LuminaColors.Ink)
+                        Text(
+                            upNextHeadingForCategory(item.category),
+                            fontFamily = OutfitFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp,
+                            color = LuminaColors.Ink
+                        )
                     }
                     items(recommended, key = { "rec_${it.id}" }) { rec ->
                         Row(

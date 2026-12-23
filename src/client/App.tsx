@@ -242,7 +242,10 @@ export function App() {
 
     const loadCatalog = (isInitial: boolean) => {
       lastFetchedAt = Date.now();
-      fetch('/data/catalog.json', { cache: 'no-cache' })
+      fetch('/data/catalog.json', {
+        cache: 'no-cache',
+        headers: { 'X-Lumina-Client': 'web' },
+      })
         .then((res) => (res.ok ? res.json() : null))
         .then((db: CatalogDatabase | null) => {
           if (!cancelled && db) applyCatalogDatabase(db, isInitial);
@@ -279,7 +282,10 @@ export function App() {
 
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      fetch('/data/catalog.json', { cache: 'no-cache' })
+      fetch('/data/catalog.json', {
+        cache: 'no-cache',
+        headers: { 'X-Lumina-Client': 'web' },
+      })
         .then((res) => (res.ok ? res.json() : null))
         .then((db: CatalogDatabase | null) => {
           if (db) applyCatalogDatabase(db, false);

@@ -141,9 +141,9 @@ export class R2QuotaCounter {
 
 /* Isolate-level smart batching keeps Durable Object requests low while staying exact near the cap */
 const DO_ID_NAME = 'global-monthly-r2-quota-v1';
-const STATUS_CACHE_TTL_MS = 10_000;
-const BATCH_FLUSH_THRESHOLD = 10;
-const BATCH_FLUSH_INTERVAL_MS = 5_000;
+const STATUS_CACHE_TTL_MS = 2_000;
+const BATCH_FLUSH_THRESHOLD = 1;
+const BATCH_FLUSH_INTERVAL_MS = 1_000;
 const STRICT_ZONE_REMAINING = 50_000;
 
 let isolateMonth = '';
@@ -215,7 +215,8 @@ export async function getR2QuotaStatus(
 
 export async function recordR2Request(
   namespace: DurableObjectNamespace | undefined,
-  cfg: QuotaRuntimeConfig
+  cfg: QuotaRuntimeConfig,
+  forceFlush = false
 ): Promise<R2QuotaStatus> {
   if (!cfg.enabled) {
     return buildStatus(isolateKnownUsed + isolatePendingHits, cfg, namespace ? 'durable-object' : 'memory-fallback');
@@ -233,6 +234,7 @@ export async function recordR2Request(
   const approxTotal = isolateKnownUsed + isolatePendingHits;
   const remaining = cfg.limit - approxTotal;
   const shouldFlush =
+    forceFlush ||
     remaining <= STRICT_ZONE_REMAINING ||
     isolatePendingHits >= BATCH_FLUSH_THRESHOLD ||
     now - isolateLastFlushAt >= BATCH_FLUSH_INTERVAL_MS ||

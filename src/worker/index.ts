@@ -13,15 +13,57 @@ function extractCatalogVersion(rawJson: string): string {
   return m?.[1] || '';
 }
 
+const FORBIDDEN_PATH_PATTERN =
+  /(?:^\/(?:\.env|\.git|src\/|functions\/|studio-pages\/|scripts\/|android\/|node_modules\/|wrangler|package|tsconfig))|vault\.json/i;
+
+function forbiddenResponse(): Response {
+  return new Response(JSON.stringify({ error: 'Access denied' }), {
+    status: 403,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+function isDirectBrowserJsonNavigation(request: Request): boolean {
+  const clientHeader = request.headers.get('X-Lumina-Client') || request.headers.get('X-Lumina-App');
+  if (clientHeader) return false;
+  const secDest = (request.headers.get('Sec-Fetch-Dest') || '').toLowerCase();
+  const secMode = (request.headers.get('Sec-Fetch-Mode') || '').toLowerCase();
+  const accept = (request.headers.get('Accept') || '').toLowerCase();
+  return secDest === 'document' || secMode === 'navigate' || accept.includes('text/html');
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const lowerPath = url.pathname.toLowerCase();
+
+    // Hard-block secret files, source files, and vault.json from public viewing/downloading
+    if (FORBIDDEN_PATH_PATTERN.test(lowerPath)) {
+      return forbiddenResponse();
+    }
+
+    // Block arbitrary raw .json / .jsonc downloads (allow only internal /data/catalog.json for app fetches)
+    if (
+      (lowerPath.endsWith('.json') || lowerPath.endsWith('.jsonc')) &&
+      lowerPath !== '/data/catalog.json'
+    ) {
+      return forbiddenResponse();
+    }
+
     const apiResponse = await handleApiRequest(request, env);
     if (apiResponse) {
       return apiResponse;
     }
 
-    const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/data/catalog.json') {
+      if (isDirectBrowserJsonNavigation(request)) {
+        return forbiddenResponse();
+      }
       const now = Date.now();
       const bypassCache = url.searchParams.has('fresh');
       if (!bypassCache && catalogCache && now < catalogCache.expiresAt) {
@@ -29,7 +71,9 @@ export default {
           status: 200,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'no-cache',
+            'Cache-Control': 'private, no-store',
+            'X-Robots-Tag': 'noindex, nofollow, noarchive',
+            'X-Content-Type-Options': 'nosniff',
             'X-Catalog-Source': 'live-cache',
             ...(catalogCache.version ? { 'X-Catalog-Version': catalogCache.version } : {}),
           },
@@ -50,7 +94,9 @@ export default {
             status: 200,
             headers: {
               'Content-Type': 'application/json; charset=utf-8',
-              'Cache-Control': 'no-cache',
+              'Cache-Control': 'private, no-store',
+              'X-Robots-Tag': 'noindex, nofollow, noarchive',
+              'X-Content-Type-Options': 'nosniff',
               'X-Catalog-Source': 'live-github',
               ...(version ? { 'X-Catalog-Version': version } : {}),
             },

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
@@ -65,6 +66,7 @@ import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.SiteConfig
 import com.lumina.stream.data.SourceInfo
 import com.lumina.stream.data.WorkerHealth
+import com.lumina.stream.data.categoryBucket
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.ui.HomeScreen
@@ -307,7 +309,7 @@ private fun LuminaRootApp() {
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = if (isFullscreen) Modifier else Modifier.padding(bottom = 84.dp)
+                modifier = if (isFullscreen) Modifier else Modifier.padding(bottom = 66.dp)
             )
         }
     ) { _ ->
@@ -347,7 +349,12 @@ private fun LuminaRootApp() {
                     val curr = activeItem ?: allItems.firstOrNull()
                     if (curr != null) {
                         val currShow = shows.firstOrNull { s -> s.episodes.any { it.slug == curr.slug } }
-                        val recommended = shows.filter { it.id != currShow?.id }.take(10)
+                        val targetBucket = categoryBucket(curr.category)
+                        val recommended = shows.filter { s ->
+                            s.id != currShow?.id && categoryBucket(s.category) == targetBucket
+                        }.take(12)
+                        val nextEp = findAdjacentEpisode(allItems, curr, 1)
+                        val nextAutoPlay = nextEp ?: recommended.firstOrNull()?.primaryItem
                         val offlineFile = vault.getCompletedMediaFile(curr.slug)
                         val dlEntry = downloads.firstOrNull { it.slug == curr.slug }
                         val streamUrl = network.buildStreamUrl(curr.slug, curr.directUrl, catalogDb?.streamBaseUrl.orEmpty())
@@ -366,7 +373,8 @@ private fun LuminaRootApp() {
                             networkSettings = networkSettings,
                             network = network,
                             prevEpisode = findAdjacentEpisode(allItems, curr, -1),
-                            nextEpisode = findAdjacentEpisode(allItems, curr, 1),
+                            nextEpisode = nextEp,
+                            nextAutoPlayItem = nextAutoPlay,
                             onFullscreenChange = { isFullscreen = it },
                             onBack = { currentTab = AppTab.HOME },
                             onPlayItem = { next, pos -> playItem(next, pos) },
@@ -466,43 +474,45 @@ private fun LuminaRootApp() {
                 }
             }
 
-            // Floating Obsidian Pill Bottom Dock (hidden in fullscreen!)
+            // Slim, compact centered Floating Obsidian Pill Bottom Dock
             if (!isFullscreen) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(bottom = 2.dp, start = 28.dp, end = 28.dp)
+                        .widthIn(max = 288.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(LuminaColors.BgGlass)
-                        .border(1.dp, LuminaColors.BorderStrong, RoundedCornerShape(24.dp))
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xF5111116))
+                        .border(1.dp, LuminaColors.BorderStrong, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     AppTab.entries.forEach { tab ->
                         val active = currentTab == tab
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(15.dp))
                                 .background(if (active) LuminaColors.Ruby else Color.Transparent)
                                 .clickable { currentTab = tab }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
                                 tint = if (active) Color.White else LuminaColors.InkMuted,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
                                 text = tab.label,
                                 color = if (active) Color.White else LuminaColors.InkMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
                     }

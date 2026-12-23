@@ -113,6 +113,7 @@ export function categoryBucket(category: string): string {
   if (c.includes('comedy') || c.includes('funny')) return 'comedy';
   if (c.includes('anime')) return 'anime';
   if (c.includes('kid') || c.includes('cartoon')) return 'kids';
+  if (c.includes('series') || c.includes('show') || c.includes('drama')) return 'series';
   if (c.includes('movie') || c.includes('film')) return 'movies';
   return c;
 }
@@ -125,6 +126,8 @@ export function nextHeadingForCategory(category: string): string {
       return 'Up Next • Comedy';
     case 'movies':
       return 'Up Next • Movies';
+    case 'series':
+      return 'Up Next • Series';
     case 'anime':
       return 'Up Next • Anime';
     case 'kids':

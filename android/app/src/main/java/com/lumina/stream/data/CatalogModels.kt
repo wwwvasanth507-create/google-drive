@@ -236,6 +236,29 @@ fun findAdjacentEpisode(items: List<MediaItem>, current: MediaItem, offset: Int)
     return eps.getOrNull(idx + offset)
 }
 
+fun categoryBucket(category: String): String {
+    val c = category.trim().lowercase()
+    return when {
+        c.contains("music") || c.contains("song") -> "songs"
+        c.contains("comedy") || c.contains("funny") -> "comedy"
+        c.contains("anime") -> "anime"
+        c.contains("kid") || c.contains("cartoon") -> "kids"
+        c.contains("series") || c.contains("show") || c.contains("drama") -> "series"
+        c.contains("movie") || c.contains("film") -> "movies"
+        else -> c
+    }
+}
+
+fun upNextHeadingForCategory(category: String): String = when (categoryBucket(category)) {
+    "songs" -> "Up Next • Songs"
+    "comedy" -> "Up Next • Comedy"
+    "movies" -> "Up Next • Movies"
+    "series" -> "Up Next • Series"
+    "anime" -> "Up Next • Anime"
+    "kids" -> "Up Next • Kids"
+    else -> "Up Next • $category"
+}
+
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
     val mb = bytes.toDouble() / (1024.0 * 1024.0)

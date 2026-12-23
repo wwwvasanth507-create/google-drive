@@ -32,6 +32,7 @@ class CatalogRepository(
         val req = Request.Builder()
             .url(url)
             .header("Cache-Control", "no-cache")
+            .header("X-Lumina-App", "android")
             .get()
             .build()
         try {
