@@ -188,14 +188,6 @@
     "mimeType": "video/x-matroska",
     "ext": "mkv"
   },
-  "carol-of-the-bells": {
-    "r2Key": "carol-of-the-bells.mp4",
-    "r2Url": "",
-    "youtubeId": "EKkzbbLYPuI",
-    "sourceId": "",
-    "mimeType": "video/mp4",
-    "ext": "mp4"
-  },
   "roundtable-rival": {
     "r2Key": "roundtable-rival.mp4",
     "r2Url": "",
