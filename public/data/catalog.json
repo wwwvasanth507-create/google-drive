@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.23.12",
+  "version": "2026.12.23.13",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -25,7 +25,7 @@
     "footerText": "",
     "categoryOrder": [],
     "hiddenCategories": [],
-    "maintenanceMode": false,
+    "maintenanceMode": true,
     "maintenanceMessage": "Sorry for the delay 😔",
     "forceInstallApp": true
   },
