@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.11",
+  "version": "2026.12.24.12",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -74,7 +74,8 @@
           "tint": "#34a853"
         }
       ],
-      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRi2KGEJwU1U5Sal0Iqbq0CT2nAd5aiep9QmX9Nu0A5YQ&s=10"
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRi2KGEJwU1U5Sal0Iqbq0CT2nAd5aiep9QmX9Nu0A5YQ&s=10",
+      "hidden": true
     },
     {
       "slug": "solo-leveling-s1-e01",
