@@ -14,6 +14,8 @@ export interface TelegramEnv {
   TG_API_HASH?: string;
   TG_SESSION?: string;
   TG_STORAGE_CHANNEL?: string;
+  TG_BRIDGE_URL?: string;
+  TG_BRIDGE_KEY?: string;
 }
 
 const PROD_DC_HOSTS: Record<string, string> = {
@@ -163,6 +165,8 @@ export async function handleTelegramRequest(
     const hasApiHash = Boolean(env?.TG_API_HASH?.trim());
     const hasSession = Boolean(env?.TG_SESSION?.trim());
     const hasStorageChannel = Boolean(env?.TG_STORAGE_CHANNEL?.trim());
+    const hasBridgeUrl = Boolean(env?.TG_BRIDGE_URL?.trim());
+    const hasBridgeKey = Boolean(env?.TG_BRIDGE_KEY?.trim());
     const origin = url.origin.replace(/^http/i, 'ws');
 
     return jsonResponse({
@@ -173,6 +177,8 @@ export async function handleTelegramRequest(
       hasApiHash,
       hasSession,
       hasStorageChannel,
+      hasBridgeUrl,
+      hasBridgeKey,
       defaultDc: 2,
       wsProxyReady: true,
       wsEndpoints: {

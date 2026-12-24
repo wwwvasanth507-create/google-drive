@@ -23,11 +23,22 @@ const client = new TelegramClient(
 const docCache = new Map();
 const DOC_TTL_MS = 10 * 60 * 1000;
 let ready = false;
+let dialogsLoaded = false;
 
-async function ensureConnected() {
-  if (ready && client.connected) return;
-  await client.connect();
-  ready = true;
+async function ensureConnected(refreshDialogs = false) {
+  if (!ready || !client.connected) {
+    await client.connect();
+    ready = true;
+    dialogsLoaded = false;
+  }
+  if (!dialogsLoaded || refreshDialogs) {
+    try {
+      await client.getDialogs({ limit: 150 });
+      dialogsLoaded = true;
+    } catch (err) {
+      console.warn('getDialogs warm-up warning:', err?.message || err);
+    }
+  }
 }
 
 function timingSafeEqualStr(a, b) {
@@ -54,9 +65,22 @@ async function resolveVideoMessage(channelId, msgId) {
   const cached = docCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) return cached.info;
 
-  await ensureConnected();
-  const peer = channelId === 'me' ? 'me' : channelId;
-  const msgs = await client.getMessages(peer, { ids: [Number(msgId)] });
+  const toPeer = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s || s === 'me') return 'me';
+    if (/^-?\d+$/.test(s)) return BigInt(s);
+    return s;
+  };
+
+  await ensureConnected(false);
+  let msgs;
+  try {
+    msgs = await client.getMessages(toPeer(channelId), { ids: [Number(msgId)] });
+  } catch (firstErr) {
+    console.warn('First getMessages failed, refreshing dialogs:', firstErr?.message || firstErr);
+    await ensureConnected(true);
+    msgs = await client.getMessages(toPeer(channelId), { ids: [Number(msgId)] });
+  }
   const msg = msgs?.[0];
   const doc = msg?.media?.document;
   if (!msg || !doc) return null;
@@ -74,7 +98,14 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/' || url.pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, service: 'lumina-tg-stream-bridge', connected: ready }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          service: 'lumina-tg-stream-bridge',
+          connected: ready,
+          dialogsLoaded,
+        })
+      );
       return;
     }
 
@@ -165,10 +196,11 @@ const server = http.createServer(async (req, res) => {
 
     if (!res.writableEnded) res.end();
   } catch (err) {
-    console.error('Stream error:', err?.message || err);
+    const detail = String(err?.message || err);
+    console.error('Stream error:', detail);
     if (!res.headersSent) {
       res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Upstream Telegram stream failed' }));
+      res.end(JSON.stringify({ error: 'Upstream Telegram stream failed', detail }));
     } else if (!res.writableEnded) {
       res.end();
     }

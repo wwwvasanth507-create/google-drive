@@ -439,7 +439,10 @@ async function fetchUpstreamBlock(
 
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
-  } else if (source.tgChannel?.trim() && Number(source.tgMsgId) > 0 && env?.TG_BRIDGE_URL?.trim()) {
+  } else if (source.tgChannel?.trim() && Number(source.tgMsgId) > 0) {
+    if (!env?.TG_BRIDGE_URL?.trim()) {
+      throw new Error('TG_BRIDGE_NOT_CONFIGURED');
+    }
     const bridgeBase = env.TG_BRIDGE_URL.trim().replace(/\/+$/, '');
     upstreamUrl = `${bridgeBase}/stream/${encodeURIComponent(
       source.tgChannel.trim()
@@ -475,11 +478,12 @@ async function fetchUpstreamBlock(
     throw new Error('NO_UPSTREAM_SOURCE');
   }
 
+  const isTgBridge = Boolean(source.tgChannel?.trim() && Number(source.tgMsgId) > 0 && !source.r2Url?.trim());
   let upstream = await fetch(upstreamUrl, {
     method: 'GET',
     headers: reqHeaders,
     redirect: 'follow',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(isTgBridge ? 45000 : 15000),
   });
 
   const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -734,12 +738,21 @@ async function handleMediaStream(
       const qStatus = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, true);
       return quotaExceededResponse(qStatus);
     }
+    if (code === 'TG_BRIDGE_NOT_CONFIGURED') {
+      return jsonError('TG_BRIDGE_URL secret is missing on Cloudflare vk Worker.', 503);
+    }
+    if (code === 'UPSTREAM_STATUS_403') {
+      return jsonError('Telegram bridge key mismatch (check TG_BRIDGE_KEY vs BRIDGE_KEY).', 502);
+    }
+    if (code === 'UPSTREAM_STATUS_404') {
+      return jsonError('Telegram video message not found on bridge.', 404);
+    }
     if (code === 'UPSTREAM_COOLDOWN' || code === 'UPSTREAM_RATE_LIMITED') {
       return jsonError('Media edge is cooling down. Please retry shortly.', 503, {
         'Retry-After': '30',
       });
     }
-    return jsonError('Media stream temporarily busy. Please retry.', 503);
+    return jsonError(`Media stream temporarily busy (${code || 'RETRY'}).`, 503);
   }
 }
 
