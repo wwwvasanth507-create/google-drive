@@ -486,15 +486,19 @@ async function fetchUpstreamBlock(
     signal: AbortSignal.timeout(isTgBridge ? 45000 : 15000),
   });
 
-  // One automatic retry on transient Telegram bridge 502/503/504
-  if (isTgBridge && (upstream.status === 502 || upstream.status === 503 || upstream.status === 504)) {
-    await upstream.body?.cancel().catch(() => {});
-    upstream = await fetch(upstreamUrl, {
-      method: 'GET',
-      headers: reqHeaders,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(45000),
-    });
+  // Up to 3 automatic retries on transient Telegram bridge 502/503/504
+  if (isTgBridge) {
+    for (let retry = 1; retry <= 3; retry++) {
+      if (upstream.status !== 502 && upstream.status !== 503 && upstream.status !== 504) break;
+      await upstream.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, retry * 750));
+      upstream = await fetch(upstreamUrl, {
+        method: 'GET',
+        headers: reqHeaders,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(45000),
+      });
+    }
   }
 
   const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();

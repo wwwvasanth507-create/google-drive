@@ -696,6 +696,6 @@ class OfflineVaultManager(
 
     companion object {
         private const val BLOCK_SIZE = 4L * 1024L * 1024L // 4 MB chunks matching Worker
-        private const val MAX_CHUNK_RETRIES = 4
+        private const val MAX_CHUNK_RETRIES = 8
     }
 }
