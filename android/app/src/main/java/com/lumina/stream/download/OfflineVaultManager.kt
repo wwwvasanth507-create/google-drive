@@ -364,7 +364,7 @@ class OfflineVaultManager(
                         throw netErr
                     }
 
-                    chunkRes.use { res ->
+                    val shouldRetryChunk = chunkRes.use { res ->
                         if (!isRunValid(initial.slug, token)) return@launch
 
                         if (res.code == 429) {
@@ -426,8 +426,7 @@ class OfflineVaultManager(
                                         updatedAt = System.currentTimeMillis()
                                     )
                                 )
-                                delay(consecutiveErrors * 1400L)
-                                continue
+                                return@use true
                             }
                         }
 
@@ -517,6 +516,11 @@ class OfflineVaultManager(
                             }
                             return@launch
                         }
+                        false
+                    }
+                    if (shouldRetryChunk) {
+                        delay(consecutiveErrors * 1400L)
+                        continue
                     }
                 }
             } catch (_: CancellationException) {
