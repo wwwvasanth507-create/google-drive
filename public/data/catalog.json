@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.1",
+  "version": "2026.12.24.2",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1890,6 +1890,39 @@
       "sizeLabel": "1.45 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTGMcFS9MTt8JVaa1dm5J7P8a2-9MtqqWj7FpYSSJkRRg&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTGMcFS9MTt8JVaa1dm5J7P8a2-9MtqqWj7FpYSSJkRRg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "kudumbasthan",
+      "title": "Kudumbasthan",
+      "subtitle": "Kudumbasthan is a 2025 Tamil family comedy-drama directed by Rajeshwar Kalisamy, starring K. Manikandan as Naveen, a sole breadwinner navigating debt, pride, and family pressure after losing his job",
+      "description": "Kudumbasthan in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.47 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTOeo857P8wBBG54ME8h5maCzm3f6mYS4mjhmYaVnVB7Q&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTOeo857P8wBBG54ME8h5maCzm3f6mYS4mjhmYaVnVB7Q&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
