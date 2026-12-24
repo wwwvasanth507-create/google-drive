@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.3",
+  "version": "2026.12.24.4",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1956,6 +1956,39 @@
       "sizeLabel": "1.75 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcS3RV2xEu_yqCedXZXJjy3ZV2k0lZ3J2zCgrzkpHw83zA&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcS3RV2xEu_yqCedXZXJjy3ZV2k0lZ3J2zCgrzkpHw83zA&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "bison-kaalamaadan",
+      "title": "Bison Kaalamaadan",
+      "subtitle": "Bison Kaalamaadan is a 2025 Tamil-language sports drama directed by Mari Selvaraj and starring Dhruv Vikram, inspired by the life of kabaddi player Manathi Ganesan.",
+      "description": "Bison Kaalamaadan in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.58 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSvauYkqbk88GZjh2ravdFkwutW2ey4oGPQ1p348iTJnA&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSvauYkqbk88GZjh2ravdFkwutW2ey4oGPQ1p348iTJnA&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
