@@ -258,9 +258,27 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-(async () => {
-  await ensureConnected();
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`LUMINA Telegram Stream Bridge listening on :${PORT}`);
-  });
-})();
+// Cleanly release Telegram session on Render redeploy/shutdown to prevent AUTH_KEY_DUPLICATED
+async function shutdown(signal) {
+  console.log(`Received ${signal}, disconnecting Telegram cleanly...`);
+  try {
+    if (client.connected) await client.disconnect();
+  } catch {
+    // Ignore disconnect errors during shutdown
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2500).unref();
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+
+// Start HTTP server FIRST so Render health checks pass immediately,
+// then delay Telegram connect slightly so the old container finishes SIGTERM disconnect first!
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`LUMINA Telegram Stream Bridge listening on :${PORT}`);
+  setTimeout(() => {
+    ensureConnected(false).catch((err) => {
+      console.error('Initial Telegram connect failed:', err?.message || err);
+    });
+  }, 5000);
+});
