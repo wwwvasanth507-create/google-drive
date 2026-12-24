@@ -373,5 +373,12 @@
     "sourceId": "",
     "mimeType": "video/x-matroska",
     "ext": "mkv"
+  },
+  "dude": {
+    "r2Key": "dude.mkv",
+    "r2Url": "https://pub-47a47af21e614f5a8d65b5f8f9be5b7f.r2.dev/%5BMM%5D%20Dude%20(2025)%20Tamil%20HDRip%201080p%20HEVC.mkv",
+    "sourceId": "",
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }

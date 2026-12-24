@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.4",
+  "version": "2026.12.24.5",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1989,6 +1989,39 @@
       "sizeLabel": "1.58 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSvauYkqbk88GZjh2ravdFkwutW2ey4oGPQ1p348iTJnA&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSvauYkqbk88GZjh2ravdFkwutW2ey4oGPQ1p348iTJnA&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies",
+        "2025"
+      ],
+      "chapters": [
+        {
+          "label": "Opening",
+          "timeSeconds": 0,
+          "description": "Opening sequence",
+          "tint": "#c28e36"
+        },
+        {
+          "label": "Highlight",
+          "timeSeconds": 60,
+          "description": "Core showcase",
+          "tint": "#14b8a6"
+        }
+      ]
+    },
+    {
+      "slug": "dude",
+      "title": "Dude",
+      "subtitle": "Dude (2025) is a Tamil romantic comedy-drama written and directed by Keerthiswaran, starring Pradeep Ranganathan and Mamitha Baiju",
+      "description": "Dude in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "HD STREAM",
+      "year": "2025",
+      "durationLabel": "HD Stream",
+      "quality": "HD MKV",
+      "sizeLabel": "1.51 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTECDGztyS7LLtT1viUqoLOpM_1Fuo3Z8q6ytLYZsuHMA&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTECDGztyS7LLtT1viUqoLOpM_1Fuo3Z8q6ytLYZsuHMA&s=10",
       "directUrl": "",
       "tags": [
         "Movies",
