@@ -2956,15 +2956,14 @@ async function checkTelegramStatusTab() {
 async function tgLoadGramJs() {
   if (tgGramMod) return tgGramMod;
   showToast('tgAuthStatus', 'Loading GramJS browser MTProto engine...');
-  const [tgMod, sessMod] = await Promise.all([
-    import('https://esm.sh/telegram@2.26.22'),
-    import('https://esm.sh/telegram@2.26.22/sessions'),
-  ]);
-  tgGramMod = {
-    TelegramClient: tgMod.TelegramClient,
-    Api: tgMod.Api,
-    StringSession: sessMod.StringSession,
-  };
+  const tgMod = await import('https://esm.sh/telegram@2.26.22');
+  const StringSession = tgMod.sessions?.StringSession || tgMod.default?.sessions?.StringSession;
+  const TelegramClient = tgMod.TelegramClient || tgMod.default?.TelegramClient;
+  const Api = tgMod.Api || tgMod.default?.Api;
+  if (!TelegramClient || !StringSession) {
+    throw new Error('Failed to load GramJS TelegramClient / StringSession module.');
+  }
+  tgGramMod = { TelegramClient, Api, StringSession };
   return tgGramMod;
 }
 
