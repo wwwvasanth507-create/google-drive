@@ -81,6 +81,8 @@ interface VaultMediaSource {
   r2Url?: string;
   youtubeId?: string;
   sourceId?: string;
+  tgChannel?: string;
+  tgMsgId?: number;
   mimeType: string;
   ext: string;
 }
@@ -1654,6 +1656,79 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         ok: true,
         streamBaseUrl: db.catalog.streamBaseUrl,
         siteConfig: db.catalog.siteConfig,
+        version: db.catalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/telegram/publish') {
+      const body = (await request.json()) as {
+        title?: string;
+        category?: string;
+        tgChannel?: string;
+        tgMsgId?: number;
+        poster?: string;
+        quality?: string;
+        year?: string;
+        sizeLabel?: string;
+        mimeType?: string;
+      };
+      const title = String(body.title || '').trim();
+      const tgChannel = String(body.tgChannel || '').trim();
+      const tgMsgId = Math.floor(Number(body.tgMsgId) || 0);
+      if (!title || !tgChannel || tgMsgId <= 0) {
+        return json({ error: 'title, tgChannel, and tgMsgId are required' }, 400);
+      }
+
+      const db = await readRepoDatabase(env);
+      let slug = slugify(title) || `tg-${tgMsgId}`;
+      if (db.catalog.items.some((i) => i.slug === slug)) {
+        slug = `${slug}-${tgMsgId}`;
+      }
+      const mimeType = String(body.mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+      const ext = mimeType.includes('mkv') || mimeType.includes('matroska') ? 'mkv' : 'mp4';
+      const category = String(body.category || 'Movies').trim() || 'Movies';
+      const poster = normalizeExternalPosterUrl(String(body.poster || ''));
+
+      const item: MediaItem = {
+        slug,
+        title,
+        subtitle: [body.year?.trim(), category, 'Telegram Cloud'].filter(Boolean).join(' • '),
+        description: `${title} in LUMINA Cinema.`,
+        category,
+        badge: category.toUpperCase() === 'MOVIES' ? 'FULL MOVIE' : 'HD VIDEO',
+        year: String(body.year || new Date().getFullYear()),
+        durationLabel: 'HD Stream',
+        quality: String(body.quality || '1080p'),
+        sizeLabel: String(body.sizeLabel || ''),
+        poster,
+        banner: poster,
+        directUrl: '',
+        tags: [category],
+        chapters: [
+          {
+            label: 'Start Watching',
+            timeSeconds: 0,
+            description: `Play ${title}`,
+            tint: '#e50914',
+          },
+        ],
+      };
+
+      db.catalog.items.unshift(item);
+      db.vault[slug] = {
+        tgChannel,
+        tgMsgId,
+        mimeType,
+        ext,
+      };
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(env, writes, `Studio: publish Telegram video ${title}`);
+      return json({
+        ok: true,
+        slug,
+        item,
         version: db.catalog.version,
         commitSha: commit.sha,
       });

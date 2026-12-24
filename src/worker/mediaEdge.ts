@@ -12,6 +12,8 @@ export interface VaultMediaSource {
   r2Url?: string;
   youtubeId?: string;
   sourceId?: string;
+  tgChannel?: string;
+  tgMsgId?: number;
   mimeType: string;
   ext: string;
 }
@@ -19,6 +21,8 @@ export interface VaultMediaSource {
 export interface MediaEnv {
   MEDIA_BUCKET?: R2Bucket;
   R2_QUOTA?: DurableObjectNamespace;
+  TG_BRIDGE_URL?: string;
+  TG_BRIDGE_KEY?: string;
 }
 
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
@@ -415,7 +419,8 @@ async function fetchUpstreamBlock(
   blockStart: number,
   blockEnd: number,
   tier: YouTubeTier,
-  track: MediaTrackKind
+  track: MediaTrackKind,
+  env?: MediaEnv
 ): Promise<BlockData> {
   const variantKey = source.youtubeId ? `${slug}:${tier}:${track}` : slug;
   const blockedUntil = cooldownUntil.get(variantKey) || 0;
@@ -423,16 +428,23 @@ async function fetchUpstreamBlock(
     throw new Error('UPSTREAM_COOLDOWN');
   }
 
-  // Prefer explicit R2 URL, then YouTube InnerTube Top-2 stream, then private sourceId
+  // Prefer explicit R2 URL, then Telegram private bridge, then YouTube Top-2, then Drive sourceId
   let upstreamUrl = '';
   let upstreamUa = UPSTREAM_USER_AGENT;
   let overrideMime: string | undefined;
   let overrideExt: string | undefined;
   let qualitiesLabel: string | undefined;
   let dualAudio = false;
+  let extraBridgeKey = '';
 
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
+  } else if (source.tgChannel?.trim() && Number(source.tgMsgId) > 0 && env?.TG_BRIDGE_URL?.trim()) {
+    const bridgeBase = env.TG_BRIDGE_URL.trim().replace(/\/+$/, '');
+    upstreamUrl = `${bridgeBase}/stream/${encodeURIComponent(
+      source.tgChannel.trim()
+    )}/${Math.floor(Number(source.tgMsgId))}`;
+    extraBridgeKey = env.TG_BRIDGE_KEY?.trim() || '';
   } else if (source.youtubeId?.trim()) {
     const yt = await resolveYouTubeTopStream(source.youtubeId.trim(), tier);
     upstreamUrl = yt.url;
@@ -455,6 +467,9 @@ async function fetchUpstreamBlock(
     Accept: '*/*',
     Range: `bytes=${blockStart}-${Math.max(blockStart, clampedEnd)}`,
   });
+  if (extraBridgeKey) {
+    reqHeaders.set('X-Lumina-Bridge-Key', extraBridgeKey);
+  }
 
   if (!upstreamUrl) {
     throw new Error('NO_UPSTREAM_SOURCE');
@@ -524,7 +539,7 @@ async function fetchUpstreamBlock(
 }
 
 function sourceFingerprint(source: VaultMediaSource): string {
-  const raw = `${source.youtubeId || ''}|${source.sourceId || ''}|${source.r2Url || ''}|${source.r2Key || ''}`;
+  const raw = `${source.youtubeId || ''}|${source.sourceId || ''}|${source.r2Url || ''}|${source.r2Key || ''}|${source.tgChannel || ''}:${source.tgMsgId || ''}`;
   let hash = 2166136261;
   for (let i = 0; i < raw.length; i++) {
     hash ^= raw.charCodeAt(i);
@@ -538,7 +553,8 @@ async function getOrFetchBlock(
   source: VaultMediaSource,
   blockIndex: number,
   tier: YouTubeTier,
-  track: MediaTrackKind
+  track: MediaTrackKind,
+  env?: MediaEnv
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
@@ -577,7 +593,7 @@ async function getOrFetchBlock(
   }
 
   const promise = (async () => {
-    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd, tier, track);
+    const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd, tier, track, env);
 
     if (edgeCache && data.buffer.byteLength > 0) {
       const cacheHeaders: Record<string, string> = {
@@ -647,7 +663,7 @@ async function handleMediaStream(
     const { start, end: requestedEnd } = parseRangeHeader(request.headers.get('Range'));
     const blockIndex = Math.floor(start / BLOCK_SIZE);
 
-    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track);
+    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track, env);
 
     if (start >= block.totalSize) {
       return new Response(null, {
@@ -732,6 +748,7 @@ function getSafeSourceKind(
   env?: MediaEnv
 ): 'youtube' | 'drive' | 'r2' {
   if (source.r2Url?.trim()) return 'r2';
+  if (source.tgChannel?.trim() && Number(source.tgMsgId) > 0) return 'r2';
   if (source.youtubeId?.trim()) return 'youtube';
   if (source.sourceId?.trim()) return 'drive';
   if (env?.MEDIA_BUCKET && source.r2Key?.trim()) return 'r2';

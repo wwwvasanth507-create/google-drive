@@ -834,7 +834,7 @@
         </div>
 
         <div class="toast" style="display:block; margin-bottom:12px;">
-          <strong>Free Plan Mode:</strong> Login, OTP, 2FA, private channel setup, video upload &amp; backup listing work 100% free with zero VPS &amp; zero D1. Viewer streaming in LUMINA website/APK stays fast on R2 / Google Drive / YouTube (direct server-side Telegram MTProto decryption needs Workers Paid 30s CPU).
+          <strong>100% Free Direct Streaming Setup:</strong> Deploy the included <code>tg-stream-server/</code> folder on <strong>Hugging Face Spaces (Docker, FREE)</strong> or <strong>Render Free</strong>, then add <code>TG_BRIDGE_URL</code> + <code>TG_BRIDGE_KEY</code> to Cloudflare <code>vk</code> Worker Secrets. After that, click <strong>Publish to Site</strong> next to any uploaded video below — it streams straight from your private Telegram channel inside LUMINA Website &amp; APK at <strong>₹0 cost</strong>!
         </div>
 
         <div class="row">
@@ -954,10 +954,10 @@
         <div style="overflow-x:auto;">
           <table class="data-table">
             <thead>
-              <tr><th>Msg ID</th><th>Title / File</th><th>Size</th><th>Date</th></tr>
+              <tr><th>Msg ID</th><th>Title / File</th><th>Size</th><th>Date</th><th>Action</th></tr>
             </thead>
             <tbody id="tgVideosBody">
-              <tr><td colspan="4" style="opacity:0.65;">Connect your Telegram account to list videos.</td></tr>
+              <tr><td colspan="5" style="opacity:0.65;">Connect your Telegram account to list videos.</td></tr>
             </tbody>
           </table>
         </div>
@@ -3191,7 +3191,7 @@ async function tgLoadChannelVideos() {
     if (videos.length === 0) {
       const tr = makeEl('tr');
       const td = makeEl('td', '', 'No videos found in this channel yet. Upload one above!');
-      td.colSpan = 4;
+      td.colSpan = 5;
       tr.appendChild(td);
       body.appendChild(tr);
       return;
@@ -3200,18 +3200,56 @@ async function tgLoadChannelVideos() {
       const doc = m.media.document;
       const nameAttr = (doc.attributes || []).find((a) => a.fileName);
       const label = (m.message || nameAttr?.fileName || `Video #${m.id}`).slice(0, 70);
+      const sizeStr = fmtSizeBytes(doc.size);
       const dt = m.date ? new Date(m.date * 1000).toLocaleDateString() : '-';
+      const mimeType = String(doc.mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+      const actionTd = makeEl('td');
+      const pubBtn = makeEl('button', 'btn-gold btn-sm', 'Publish to Site');
+      pubBtn.type = 'button';
+      pubBtn.onclick = () => tgPublishVideo(target, m.id, label, sizeStr, mimeType);
+      actionTd.appendChild(pubBtn);
       const tr = makeEl('tr');
       tr.append(
         makeEl('td', '', String(m.id)),
         makeEl('td', '', label),
-        makeEl('td', '', fmtSizeBytes(doc.size)),
-        makeEl('td', '', dt)
+        makeEl('td', '', sizeStr),
+        makeEl('td', '', dt),
+        actionTd
       );
       body.appendChild(tr);
     }
   } catch (err) {
     showToast('tgStorageStatus', `Load videos error: ${err.message}`, 'err');
+  }
+}
+
+async function tgPublishVideo(tgChannel, tgMsgId, defaultTitle, sizeLabel, mimeType) {
+  const title = prompt('Website Display Title:', defaultTitle);
+  if (!title || !title.trim()) return;
+  const category = prompt('Category (Movies, Anime Series, Music Cinema, Kids, Comedy):', 'Movies') || 'Movies';
+  const poster = prompt('Poster URL (optional — paste JPG/PNG link or leave blank for now):', '') || '';
+  try {
+    showToast('tgStorageStatus', `Publishing "${title.trim()}" to LUMINA Website...`);
+    const res = await apiJson('/api/telegram/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: title.trim(),
+        category: category.trim(),
+        tgChannel,
+        tgMsgId,
+        poster: poster.trim(),
+        sizeLabel,
+        mimeType,
+      }),
+    });
+    showToast(
+      'tgStorageStatus',
+      `Published "${title.trim()}" (/api/v/${res.slug}) live (v${res.version})! Make sure TG_BRIDGE_URL & TG_BRIDGE_KEY are set in vk Worker Secrets.`,
+      'ok'
+    );
+    await refreshState();
+  } catch (err) {
+    showToast('tgStorageStatus', `Publish failed: ${err.message}`, 'err');
   }
 }
 
