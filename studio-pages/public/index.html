@@ -2955,15 +2955,17 @@ async function checkTelegramStatusTab() {
 
 async function tgLoadGramJs() {
   if (tgGramMod) return tgGramMod;
-  showToast('tgAuthStatus', 'Loading GramJS browser MTProto engine...');
-  const tgMod = await import('https://esm.sh/telegram@2.26.22');
-  const StringSession = tgMod.sessions?.StringSession || tgMod.default?.sessions?.StringSession;
+  showToast('tgAuthStatus', 'Loading Teleproto browser MTProto engine...');
+  const tgMod = await import('https://cdn.jsdelivr.net/npm/teleproto@1.237.0/+esm');
   const TelegramClient = tgMod.TelegramClient || tgMod.default?.TelegramClient;
   const Api = tgMod.Api || tgMod.default?.Api;
+  const sessions = tgMod.sessions || tgMod.default?.sessions;
+  const StringSession = sessions?.StringSession;
+  const WebSocketTransport = tgMod.WebSocketTransport || tgMod.default?.WebSocketTransport;
   if (!TelegramClient || !StringSession) {
-    throw new Error('Failed to load GramJS TelegramClient / StringSession module.');
+    throw new Error('Failed to load Teleproto TelegramClient / StringSession module.');
   }
-  tgGramMod = { TelegramClient, Api, StringSession };
+  tgGramMod = { TelegramClient, Api, StringSession, WebSocketTransport };
   return tgGramMod;
 }
 
@@ -2987,17 +2989,18 @@ async function tgStartOrConnect() {
   btn.disabled = true;
 
   try {
-    const { TelegramClient, StringSession } = await tgLoadGramJs();
+    const { TelegramClient, StringSession, WebSocketTransport } = await tgLoadGramJs();
     if (tgClient) {
       try { await tgClient.disconnect(); } catch {}
       tgClient = null;
     }
 
     const stringSession = new StringSession(savedSess);
-    tgClient = new TelegramClient(stringSession, apiId, apiHash, {
-      connectionRetries: 5,
-      useWSS: true,
-    });
+    const clientOpts = { connectionRetries: 5 };
+    if (typeof WebSocketTransport === 'function') {
+      clientOpts.transport = new WebSocketTransport();
+    }
+    tgClient = new TelegramClient(stringSession, apiId, apiHash, clientOpts);
 
     showToast('tgAuthStatus', savedSess ? 'Reconnecting with saved session...' : 'Connecting to Telegram MTProto (DC2)...');
 
