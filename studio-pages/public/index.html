@@ -2953,7 +2953,50 @@ async function checkTelegramStatusTab() {
   }
 }
 
+function tgEnsureBufferPolyfills() {
+  const proto = Uint8Array.prototype;
+  const viewOf = (arr) => new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+  const add = (name, fn) => {
+    if (typeof proto[name] !== 'function') {
+      Object.defineProperty(proto, name, { value: fn, writable: true, configurable: true });
+    }
+  };
+  add('readBigInt64LE', function (o = 0) { return viewOf(this).getBigInt64(o, true); });
+  add('readBigInt64BE', function (o = 0) { return viewOf(this).getBigInt64(o, false); });
+  add('readBigUInt64LE', function (o = 0) { return viewOf(this).getBigUint64(o, true); });
+  add('readBigUInt64BE', function (o = 0) { return viewOf(this).getBigUint64(o, false); });
+  add('writeBigInt64LE', function (v, o = 0) { viewOf(this).setBigInt64(o, BigInt(v), true); return o + 8; });
+  add('writeBigInt64BE', function (v, o = 0) { viewOf(this).setBigInt64(o, BigInt(v), false); return o + 8; });
+  add('writeBigUInt64LE', function (v, o = 0) { viewOf(this).setBigUint64(o, BigInt(v), true); return o + 8; });
+  add('writeBigUInt64BE', function (v, o = 0) { viewOf(this).setBigUint64(o, BigInt(v), false); return o + 8; });
+  add('readInt32LE', function (o = 0) { return viewOf(this).getInt32(o, true); });
+  add('readInt32BE', function (o = 0) { return viewOf(this).getInt32(o, false); });
+  add('readUInt32LE', function (o = 0) { return viewOf(this).getUint32(o, true); });
+  add('readUInt32BE', function (o = 0) { return viewOf(this).getUint32(o, false); });
+  add('readInt16LE', function (o = 0) { return viewOf(this).getInt16(o, true); });
+  add('readInt16BE', function (o = 0) { return viewOf(this).getInt16(o, false); });
+  add('readUInt16LE', function (o = 0) { return viewOf(this).getUint16(o, true); });
+  add('readUInt16BE', function (o = 0) { return viewOf(this).getUint16(o, false); });
+  add('readDoubleLE', function (o = 0) { return viewOf(this).getFloat64(o, true); });
+  add('readDoubleBE', function (o = 0) { return viewOf(this).getFloat64(o, false); });
+  add('readFloatLE', function (o = 0) { return viewOf(this).getFloat32(o, true); });
+  add('readFloatBE', function (o = 0) { return viewOf(this).getFloat32(o, false); });
+  add('writeInt32LE', function (v, o = 0) { viewOf(this).setInt32(o, v, true); return o + 4; });
+  add('writeInt32BE', function (v, o = 0) { viewOf(this).setInt32(o, v, false); return o + 4; });
+  add('writeUInt32LE', function (v, o = 0) { viewOf(this).setUint32(o, v, true); return o + 4; });
+  add('writeUInt32BE', function (v, o = 0) { viewOf(this).setUint32(o, v, false); return o + 4; });
+  add('writeInt16LE', function (v, o = 0) { viewOf(this).setInt16(o, v, true); return o + 2; });
+  add('writeInt16BE', function (v, o = 0) { viewOf(this).setInt16(o, v, false); return o + 2; });
+  add('writeUInt16LE', function (v, o = 0) { viewOf(this).setUint16(o, v, true); return o + 2; });
+  add('writeUInt16BE', function (v, o = 0) { viewOf(this).setUint16(o, v, false); return o + 2; });
+  add('writeDoubleLE', function (v, o = 0) { viewOf(this).setFloat64(o, v, true); return o + 8; });
+  add('writeDoubleBE', function (v, o = 0) { viewOf(this).setFloat64(o, v, false); return o + 8; });
+  add('writeFloatLE', function (v, o = 0) { viewOf(this).setFloat32(o, v, true); return o + 4; });
+  add('writeFloatBE', function (v, o = 0) { viewOf(this).setFloat32(o, v, false); return o + 4; });
+}
+
 async function tgLoadGramJs() {
+  tgEnsureBufferPolyfills();
   if (tgGramMod) return tgGramMod;
   showToast('tgAuthStatus', 'Loading Teleproto browser MTProto engine...');
   const tgMod = await import('https://cdn.jsdelivr.net/npm/teleproto@1.237.0/+esm');
