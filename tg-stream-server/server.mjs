@@ -152,13 +152,13 @@ const server = http.createServer(async (req, res) => {
       headers['Content-Range'] = `bytes ${range.start}-${range.end}/${info.size}`;
     }
 
-    res.writeHead(range.isPartial ? 206 : 200, headers);
     if (req.method === 'HEAD') {
+      res.writeHead(range.isPartial ? 206 : 200, headers);
       res.end();
       return;
     }
 
-    // Stream exact requested byte range in 512 KB MTProto chunks (tiny RAM footprint!)
+    // Stream exact requested byte range in 512 KB MTProto chunks with auto file-ref refresh & retry
     const CHUNK = 512 * 1024;
     let remaining = length;
     let clientAborted = false;
@@ -175,25 +175,74 @@ const server = http.createServer(async (req, res) => {
       `[stream] ch=${channelId} msg=${msgId} range=${range.start}-${range.end}/${info.size} len=${length}`
     );
 
-    const iter = client.iterDownload(info.doc, {
-      offset: range.start,
-      requestSize: CHUNK,
-      limit: length,
-      signal: abortCtrl.signal,
-    });
+    let currentInfo = info;
+    let headersSent = false;
+    let cursor = range.start;
 
-    for await (const rawChunk of iter) {
-      if (remaining <= 0 || clientAborted || res.destroyed) break;
-      let buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      if (buf.length > remaining) {
-        buf = buf.subarray(0, remaining);
-      }
-      remaining -= buf.length;
-      if (!res.write(buf)) {
-        await new Promise((resolve) => res.once('drain', resolve));
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const iter = client.iterDownload(currentInfo.doc, {
+          offset: cursor,
+          requestSize: CHUNK,
+          limit: remaining,
+          signal: abortCtrl.signal,
+        });
+
+        for await (const rawChunk of iter) {
+          if (remaining <= 0 || clientAborted || res.destroyed) break;
+          let buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+          if (buf.length > remaining) {
+            buf = buf.subarray(0, remaining);
+          }
+          if (!headersSent) {
+            res.writeHead(range.isPartial ? 206 : 200, headers);
+            headersSent = true;
+          }
+          cursor += buf.length;
+          remaining -= buf.length;
+          if (!res.write(buf)) {
+            await new Promise((resolve) => res.once('drain', resolve));
+          }
+        }
+
+        if (remaining > 0 && !clientAborted && !res.destroyed && attempt < 2) {
+          console.warn(`[stream] short read ch=${channelId} msg=${msgId} remaining=${remaining}, retrying`);
+          docCache.delete(`${channelId}:${msgId}`);
+          currentInfo = (await resolveVideoMessage(channelId, msgId)) || currentInfo;
+          continue;
+        }
+        break;
+      } catch (streamErr) {
+        const msg = String(streamErr?.message || streamErr);
+        const floodMatch = msg.match(/FLOOD_WAIT_(\d+)/i);
+        const isFileRef = /FILE_REFERENCE/i.test(msg);
+        if (attempt < 2 && !clientAborted && !res.destroyed) {
+          if (isFileRef) {
+            console.warn(`[stream] refreshing expired file_reference for ${channelId}:${msgId}`);
+            docCache.delete(`${channelId}:${msgId}`);
+            const refreshed = await resolveVideoMessage(channelId, msgId);
+            if (refreshed) currentInfo = refreshed;
+            continue;
+          }
+          if (floodMatch) {
+            const waitSec = Math.min(8, Number(floodMatch[1]) || 2);
+            console.warn(`[stream] FLOOD_WAIT_${waitSec}s, waiting & retrying`);
+            await new Promise((r) => setTimeout(r, waitSec * 1000));
+            continue;
+          }
+          if (!headersSent) {
+            console.warn(`[stream] transient error before headers (${msg}), retrying once`);
+            await new Promise((r) => setTimeout(r, 800));
+            continue;
+          }
+        }
+        throw streamErr;
       }
     }
 
+    if (!headersSent && !res.headersSent) {
+      throw new Error('Telegram returned 0 bytes for requested range');
+    }
     console.log(`[stream] done ch=${channelId} msg=${msgId} sent=${length - remaining}/${length}`);
 
     if (!res.writableEnded) res.end();

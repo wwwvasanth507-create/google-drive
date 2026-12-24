@@ -301,6 +301,7 @@ class OfflineVaultManager(
                 var windowStart = System.currentTimeMillis()
                 var currentSpeed = 0L
 
+                var consecutiveErrors = 0
                 while (isRunValid(initial.slug, token)) {
                     val (canContinue, netReason) = network.canDownloadNow()
                     if (!canContinue) {
@@ -338,7 +339,32 @@ class OfflineVaultManager(
                         return@launch
                     }
 
-                    call.execute().use { res ->
+                    val chunkRes = try {
+                        call.execute()
+                    } catch (netErr: Exception) {
+                        if (!isRunValid(initial.slug, token)) return@launch
+                        consecutiveErrors += 1
+                        if (consecutiveErrors <= MAX_CHUNK_RETRIES) {
+                            upsertItemIfValid(
+                                initial.slug,
+                                token,
+                                initial.copy(
+                                    downloadedBytes = offset,
+                                    totalBytes = totalBytes,
+                                    mimeType = mimeType,
+                                    speedBytesPerSec = 0L,
+                                    status = DownloadStatus.DOWNLOADING,
+                                    errorMessage = "Retrying chunk ($consecutiveErrors/$MAX_CHUNK_RETRIES)...",
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                            )
+                            delay(consecutiveErrors * 1200L)
+                            continue
+                        }
+                        throw netErr
+                    }
+
+                    chunkRes.use { res ->
                         if (!isRunValid(initial.slug, token)) return@launch
 
                         if (res.code == 429) {
@@ -374,7 +400,7 @@ class OfflineVaultManager(
                                     totalBytes = totalBytes,
                                     speedBytesPerSec = 0L,
                                     status = DownloadStatus.FAILED,
-                                    errorMessage = "Only R2 and Google Drive videos can be downloaded.",
+                                    errorMessage = "Only R2, Drive and Telegram videos can be downloaded.",
                                     updatedAt = System.currentTimeMillis()
                                 )
                             )
@@ -384,9 +410,31 @@ class OfflineVaultManager(
                             return@launch
                         }
 
+                        if (res.code == 502 || res.code == 503 || res.code == 504) {
+                            consecutiveErrors += 1
+                            if (consecutiveErrors <= MAX_CHUNK_RETRIES) {
+                                upsertItemIfValid(
+                                    initial.slug,
+                                    token,
+                                    initial.copy(
+                                        downloadedBytes = offset,
+                                        totalBytes = totalBytes,
+                                        mimeType = mimeType,
+                                        speedBytesPerSec = 0L,
+                                        status = DownloadStatus.DOWNLOADING,
+                                        errorMessage = "Server busy — retrying ($consecutiveErrors/$MAX_CHUNK_RETRIES)...",
+                                        updatedAt = System.currentTimeMillis()
+                                    )
+                                )
+                                delay(consecutiveErrors * 1400L)
+                                continue
+                            }
+                        }
+
                         if (!res.isSuccessful && res.code != 206) {
                             throw IllegalStateException("Server returned HTTP ${res.code}")
                         }
+                        consecutiveErrors = 0
 
                         val ct = res.header("Content-Type")
                         if (!ct.isNullOrBlank() && !ct.contains("json", ignoreCase = true)) {
@@ -644,5 +692,6 @@ class OfflineVaultManager(
 
     companion object {
         private const val BLOCK_SIZE = 4L * 1024L * 1024L // 4 MB chunks matching Worker
+        private const val MAX_CHUNK_RETRIES = 4
     }
 }

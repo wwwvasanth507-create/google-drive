@@ -156,18 +156,36 @@ export async function downloadOfflineVideo(opts: {
   let mimeType = 'video/mp4';
 
   try {
+    let chunkRetries = 0;
     while (true) {
       if (signal?.aborted) {
         throw new DOMException('Download cancelled', 'AbortError');
       }
 
       const endReq = offset + CHUNK_SIZE - 1;
-      const res = await fetch(endpoint, {
-        method: 'GET',
-        headers: { Range: `bytes=${offset}-${endReq}` },
-        cache: 'no-store',
-        signal,
-      });
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: 'GET',
+          headers: { Range: `bytes=${offset}-${endReq}` },
+          cache: 'no-store',
+          signal,
+        });
+      } catch (netErr) {
+        if (signal?.aborted) throw netErr;
+        chunkRetries += 1;
+        if (chunkRetries <= 4) {
+          await new Promise((r) => setTimeout(r, chunkRetries * 1200));
+          continue;
+        }
+        throw netErr;
+      }
+
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && chunkRetries < 4) {
+        chunkRetries += 1;
+        await new Promise((r) => setTimeout(r, chunkRetries * 1400));
+        continue;
+      }
 
       if (res.status === 429) {
         const q = (await res.json().catch(() => ({}))) as R2QuotaStatus;
@@ -180,12 +198,13 @@ export async function downloadOfflineVideo(opts: {
       }
 
       if (res.status === 403) {
-        throw new Error('Downloads are only allowed for R2 and Google Drive videos.');
+        throw new Error('Downloads are only allowed for R2, Drive and Telegram videos.');
       }
 
       if (!res.ok && res.status !== 206) {
         throw new Error(`Download failed (HTTP ${res.status}).`);
       }
+      chunkRetries = 0;
 
       const ct = res.headers.get('content-type');
       if (ct && !ct.includes('json')) {
