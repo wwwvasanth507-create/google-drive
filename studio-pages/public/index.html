@@ -363,6 +363,7 @@
       <button class="nav-tab" data-tab="hero" onclick="switchTab('hero')">Top Banner</button>
       <button class="nav-tab" data-tab="site" onclick="switchTab('site')">Site Settings</button>
       <button class="nav-tab" data-tab="raw" onclick="switchTab('raw')">Raw JSON &amp; History</button>
+      <button class="nav-tab" data-tab="telegram" onclick="switchTab('telegram')">Telegram Storage</button>
       <button class="nav-tab" data-tab="health" onclick="switchTab('health')">Health &amp; Backup</button>
     </div>
 
@@ -821,6 +822,148 @@
       </div>
     </section>
 
+    <!-- TAB 6.5: TELEGRAM STORAGE (NO BOTFATHER — BROWSER MTPROTO) -->
+    <section id="tab-telegram" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Telegram Account Storage (No BotFather)</h3>
+            <p class="sub">Runs MTProto directly inside your browser (<strong>0 ms Cloudflare Worker CPU</strong> — Free Plan safe!) using your own <code>my.telegram.org</code> credentials.</p>
+          </div>
+          <button class="btn-teal btn-sm" type="button" onclick="checkTelegramStatusTab()">Check Bridge</button>
+        </div>
+
+        <div class="toast" style="display:block; margin-bottom:12px;">
+          <strong>Free Plan Mode:</strong> Login, OTP, 2FA, private channel setup, video upload &amp; backup listing work 100% free with zero VPS &amp; zero D1. Viewer streaming in LUMINA website/APK stays fast on R2 / Google Drive / YouTube (direct server-side Telegram MTProto decryption needs Workers Paid 30s CPU).
+        </div>
+
+        <div class="row">
+          <div>
+            <label>App api_id (from my.telegram.org)</label>
+            <input id="tgApiId" type="number" placeholder="e.g. 12345678" />
+          </div>
+          <div>
+            <label>App api_hash (kept in this browser only)</label>
+            <input id="tgApiHash" type="password" placeholder="Paste your private api_hash" />
+          </div>
+          <div>
+            <label>Phone Number (with country code)</label>
+            <input id="tgPhone" type="tel" placeholder="+91XXXXXXXXXX" />
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:6px;">
+          <div>
+            <label>Existing StringSession (optional — skip OTP)</label>
+            <input id="tgSessionInput" type="password" placeholder="Auto-filled after login, or paste saved session" />
+          </div>
+        </div>
+
+        <div class="btns">
+          <button class="btn-gold" type="button" id="tgConnectBtn" onclick="tgStartOrConnect()">Connect / Send OTP</button>
+          <button class="btn-sec btn-sm" type="button" onclick="tgDisconnect()">Disconnect</button>
+          <button class="btn-ghost btn-sm" type="button" onclick="tgClearLocal()">Clear Saved Browser Keys</button>
+        </div>
+
+        <div id="tgOtpRow" class="row hidden" style="margin-top:12px;">
+          <div>
+            <label>Telegram OTP Code</label>
+            <input id="tgOtpCode" inputmode="numeric" placeholder="5-digit code from Telegram app" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn-teal" type="button" onclick="tgSubmitOtp()">Verify OTP</button>
+          </div>
+        </div>
+
+        <div id="tg2faRow" class="row hidden" style="margin-top:12px;">
+          <div>
+            <label>2FA Cloud Password (only if enabled)</label>
+            <input id="tg2faPass" type="password" placeholder="Your Telegram 2-step password" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn-teal" type="button" onclick="tgSubmit2fa()">Unlock Account</button>
+          </div>
+        </div>
+
+        <div id="tgAuthStatus" class="toast hidden"></div>
+
+        <div id="tgSessionBox" class="hidden" style="margin-top:12px;">
+          <label>Generated <code>TG_SESSION</code> (copy into Cloudflare Worker <code>vk</code> Secrets)</label>
+          <div class="row">
+            <div><input id="tgSessionOut" type="password" readonly /></div>
+            <div style="display:flex; gap:6px; align-items:flex-end;">
+              <button class="btn-sec btn-sm" type="button" onclick="const el=document.getElementById('tgSessionOut'); el.type = el.type==='password'?'text':'password';">Show/Hide</button>
+              <button class="btn-teal btn-sm" type="button" onclick="tgCopySession()">Copy TG_SESSION</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card hidden" id="tgStorageCard">
+        <div class="card-head">
+          <div>
+            <h3>Private Storage Channel &amp; Video Backup</h3>
+            <p class="sub">Pick <strong>Saved Messages</strong> or create/select a private channel to store your videos securely.</p>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-sec btn-sm" type="button" onclick="tgLoadDialogs()">Refresh Channels</button>
+            <button class="btn-ghost btn-sm" type="button" onclick="tgCreatePrivateChannel()">+ Create Private Channel</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Storage Channel / Destination</label>
+            <select id="tgChannelSelect" onchange="tgLoadChannelVideos()"></select>
+          </div>
+          <div>
+            <label>Selected Channel ID (for <code>TG_STORAGE_CHANNEL</code> secret)</label>
+            <div style="display:flex; gap:6px;">
+              <input id="tgChannelIdOut" readonly value="me" />
+              <button class="btn-sec btn-sm" type="button" onclick="navigator.clipboard.writeText(document.getElementById('tgChannelIdOut').value).then(()=>showToast('tgStorageStatus','Channel ID copied!','ok'))">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="hr"></div>
+        <h4 style="font-size:14.5px; margin-bottom:6px;">Upload Video directly to Telegram Storage</h4>
+        <div class="row">
+          <div>
+            <label>Select Video File</label>
+            <input id="tgUploadFile" type="file" accept="video/*" />
+          </div>
+          <div>
+            <label>Caption / Title (optional)</label>
+            <input id="tgUploadCaption" placeholder="e.g. Varisu 1080p Tamil" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn-gold" type="button" id="tgUploadBtn" onclick="tgUploadVideo()">Upload to Telegram</button>
+          </div>
+        </div>
+        <div id="tgUploadBarWrap" class="hidden" style="width:100%;height:9px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;margin-top:8px;">
+          <div id="tgUploadBar" style="height:100%;width:0%;background:linear-gradient(90deg,#14b8a6,#eab967);"></div>
+        </div>
+
+        <div id="tgStorageStatus" class="toast hidden"></div>
+
+        <div class="hr"></div>
+        <div class="card-head" style="margin-bottom:6px;">
+          <h4 style="font-size:14.5px;">Stored Videos in Selected Channel</h4>
+          <button class="btn-sec btn-sm" type="button" onclick="tgLoadChannelVideos()">Reload Videos</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr><th>Msg ID</th><th>Title / File</th><th>Size</th><th>Date</th></tr>
+            </thead>
+            <tbody id="tgVideosBody">
+              <tr><td colspan="4" style="opacity:0.65;">Connect your Telegram account to list videos.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB 7: HEALTH & BACKUP -->
     <section id="tab-health" class="hidden">
       <div class="card">
@@ -1269,9 +1412,13 @@ async function doLogout() {
 
 function switchTab(name) {
   document.querySelectorAll('.nav-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === name));
-  ['add', 'manage', 'series', 'hero', 'site', 'raw', 'health'].forEach((t) => {
+  ['add', 'manage', 'series', 'hero', 'site', 'raw', 'telegram', 'health'].forEach((t) => {
     document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
   });
+  if (name === 'telegram') {
+    tgRestoreLocalKeys();
+    checkTelegramStatusTab();
+  }
   if (name === 'raw' && !document.getElementById('rawJsonEditor').value.trim()) {
     reloadRawEditor();
   }
@@ -2730,6 +2877,341 @@ async function checkLiveR2Quota() {
     showToast('quotaMonitorStatus', `Live quota OK — ${Number(q.used || 0).toLocaleString()} / ${Number(q.limit || 1000000).toLocaleString()} (${q.percentUsed || 0}% used).`, q.blocked ? 'warn' : 'ok');
   } catch (err) {
     showToast('quotaMonitorStatus', 'Quota check failed: ' + err.message, 'err');
+  }
+}
+
+/* =========================================================================
+   Telegram MTProto Storage (No BotFather — Browser GramJS, Free Plan Safe)
+   ========================================================================= */
+const TG_LOCAL_KEY = 'lumina_tg_browser_cfg_v1';
+let tgClient = null;
+let tgGramMod = null;
+let tgOtpResolver = null;
+let tg2faResolver = null;
+
+function tgRestoreLocalKeys() {
+  try {
+    const raw = localStorage.getItem(TG_LOCAL_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved.apiId && !document.getElementById('tgApiId').value) {
+      document.getElementById('tgApiId').value = saved.apiId;
+    }
+    if (saved.apiHash && !document.getElementById('tgApiHash').value) {
+      document.getElementById('tgApiHash').value = saved.apiHash;
+    }
+    if (saved.phone && !document.getElementById('tgPhone').value) {
+      document.getElementById('tgPhone').value = saved.phone;
+    }
+    if (saved.session && !document.getElementById('tgSessionInput').value) {
+      document.getElementById('tgSessionInput').value = saved.session;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function tgSaveLocalKeys(extra = {}) {
+  try {
+    const payload = {
+      apiId: document.getElementById('tgApiId').value.trim(),
+      apiHash: document.getElementById('tgApiHash').value.trim(),
+      phone: document.getElementById('tgPhone').value.trim(),
+      session: extra.session !== undefined ? extra.session : document.getElementById('tgSessionInput').value.trim(),
+    };
+    localStorage.setItem(TG_LOCAL_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore
+  }
+}
+
+function tgClearLocal() {
+  try { localStorage.removeItem(TG_LOCAL_KEY); } catch {}
+  document.getElementById('tgApiId').value = '';
+  document.getElementById('tgApiHash').value = '';
+  document.getElementById('tgPhone').value = '';
+  document.getElementById('tgSessionInput').value = '';
+  document.getElementById('tgSessionOut').value = '';
+  document.getElementById('tgSessionBox').classList.add('hidden');
+  showToast('tgAuthStatus', 'Cleared Telegram keys from this browser.', 'ok');
+}
+
+async function checkTelegramStatusTab() {
+  const targetUrl = (document.getElementById('scSiteUrl')?.value || state.siteUrl || 'https://vk.720725115113.workers.dev').trim().replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${targetUrl}/api/tg/status`, { cache: 'no-store' });
+    const data = await res.json();
+    if (res.ok && data.wsProxyReady) {
+      showToast(
+        'tgAuthStatus',
+        `Cloudflare Bridge Ready (DC2 WSS) • Secrets: api_id=${data.hasApiId ? 'SET' : 'MISSING'}, api_hash=${data.hasApiHash ? 'SET' : 'MISSING'}, session=${data.hasSession ? 'SET' : 'NOT SET'}`,
+        data.configured ? 'ok' : ''
+      );
+    }
+  } catch (err) {
+    showToast('tgAuthStatus', `Bridge check error: ${err.message}`, 'err');
+  }
+}
+
+async function tgLoadGramJs() {
+  if (tgGramMod) return tgGramMod;
+  showToast('tgAuthStatus', 'Loading GramJS browser MTProto engine...');
+  const [tgMod, sessMod] = await Promise.all([
+    import('https://esm.sh/telegram@2.26.22'),
+    import('https://esm.sh/telegram@2.26.22/sessions'),
+  ]);
+  tgGramMod = {
+    TelegramClient: tgMod.TelegramClient,
+    Api: tgMod.Api,
+    StringSession: sessMod.StringSession,
+  };
+  return tgGramMod;
+}
+
+async function tgStartOrConnect() {
+  const apiId = Number(document.getElementById('tgApiId').value.trim());
+  const apiHash = document.getElementById('tgApiHash').value.trim();
+  const phone = document.getElementById('tgPhone').value.trim();
+  const savedSess = document.getElementById('tgSessionInput').value.trim();
+
+  if (!apiId || !apiHash) {
+    showToast('tgAuthStatus', 'Enter your api_id and api_hash from my.telegram.org.', 'err');
+    return;
+  }
+  if (!savedSess && !phone) {
+    showToast('tgAuthStatus', 'Enter your phone number (+91...) or paste a saved StringSession.', 'err');
+    return;
+  }
+
+  tgSaveLocalKeys();
+  const btn = document.getElementById('tgConnectBtn');
+  btn.disabled = true;
+
+  try {
+    const { TelegramClient, StringSession } = await tgLoadGramJs();
+    if (tgClient) {
+      try { await tgClient.disconnect(); } catch {}
+      tgClient = null;
+    }
+
+    const stringSession = new StringSession(savedSess);
+    tgClient = new TelegramClient(stringSession, apiId, apiHash, {
+      connectionRetries: 5,
+      useWSS: true,
+    });
+
+    showToast('tgAuthStatus', savedSess ? 'Reconnecting with saved session...' : 'Connecting to Telegram MTProto (DC2)...');
+
+    await tgClient.start({
+      phoneNumber: async () => phone,
+      phoneCode: async () => {
+        document.getElementById('tgOtpRow').classList.remove('hidden');
+        showToast('tgAuthStatus', 'OTP sent! Check your Telegram app and enter the code below.');
+        return new Promise((resolve) => { tgOtpResolver = resolve; });
+      },
+      password: async () => {
+        document.getElementById('tg2faRow').classList.remove('hidden');
+        showToast('tgAuthStatus', '2FA is enabled. Enter your Telegram cloud password below.');
+        return new Promise((resolve) => { tg2faResolver = resolve; });
+      },
+      onError: (err) => {
+        showToast('tgAuthStatus', `Telegram error: ${err?.message || err}`, 'err');
+      },
+    });
+
+    document.getElementById('tgOtpRow').classList.add('hidden');
+    document.getElementById('tg2faRow').classList.add('hidden');
+
+    const me = await tgClient.getMe();
+    const sessionStr = tgClient.session.save();
+    document.getElementById('tgSessionInput').value = sessionStr;
+    document.getElementById('tgSessionOut').value = sessionStr;
+    document.getElementById('tgSessionBox').classList.remove('hidden');
+    tgSaveLocalKeys({ session: sessionStr });
+
+    document.getElementById('tgStorageCard').classList.remove('hidden');
+    const displayName = [me?.firstName, me?.lastName].filter(Boolean).join(' ') || me?.username || 'Connected';
+    showToast('tgAuthStatus', `Connected as ${displayName}! Copy TG_SESSION to Cloudflare Secrets if desired.`, 'ok');
+    await tgLoadDialogs();
+  } catch (err) {
+    showToast('tgAuthStatus', `Connection failed: ${err?.message || err}`, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function tgSubmitOtp() {
+  const code = document.getElementById('tgOtpCode').value.trim();
+  if (!code || !tgOtpResolver) return;
+  const r = tgOtpResolver;
+  tgOtpResolver = null;
+  document.getElementById('tgOtpCode').value = '';
+  r(code);
+}
+
+function tgSubmit2fa() {
+  const pass = document.getElementById('tg2faPass').value;
+  if (!pass || !tg2faResolver) return;
+  const r = tg2faResolver;
+  tg2faResolver = null;
+  document.getElementById('tg2faPass').value = '';
+  r(pass);
+}
+
+function tgCopySession() {
+  const val = document.getElementById('tgSessionOut').value;
+  if (!val) return;
+  navigator.clipboard.writeText(val)
+    .then(() => showToast('tgAuthStatus', 'TG_SESSION copied! Paste into Cloudflare vk Worker Secrets.', 'ok'))
+    .catch(() => showToast('tgAuthStatus', 'Copy failed — click Show/Hide and copy manually.', 'err'));
+}
+
+async function tgDisconnect() {
+  if (tgClient) {
+    try { await tgClient.disconnect(); } catch {}
+    tgClient = null;
+  }
+  document.getElementById('tgStorageCard').classList.add('hidden');
+  showToast('tgAuthStatus', 'Disconnected from Telegram.');
+}
+
+async function tgLoadDialogs() {
+  if (!tgClient) return;
+  const sel = document.getElementById('tgChannelSelect');
+  sel.innerHTML = '';
+  const meOpt = makeEl('option', '', 'Saved Messages (Private — me)');
+  meOpt.value = 'me';
+  sel.appendChild(meOpt);
+
+  try {
+    const dialogs = await tgClient.getDialogs({ limit: 40 });
+    for (const d of dialogs) {
+      if (d.isChannel || d.isGroup) {
+        const opt = makeEl('option', '', `${d.title} (${d.isChannel ? 'Channel' : 'Group'})`);
+        opt.value = String(d.id);
+        sel.appendChild(opt);
+      }
+    }
+    await tgLoadChannelVideos();
+  } catch (err) {
+    showToast('tgStorageStatus', `Failed to load channels: ${err.message}`, 'err');
+  }
+}
+
+async function tgCreatePrivateChannel() {
+  if (!tgClient || !tgGramMod) return;
+  const title = prompt('New Private Storage Channel name:', 'LUMINA Video Vault');
+  if (!title || !title.trim()) return;
+  try {
+    showToast('tgStorageStatus', 'Creating private Telegram channel...');
+    const res = await tgClient.invoke(new tgGramMod.Api.channels.CreateChannel({
+      title: title.trim(),
+      about: 'LUMINA private video backup & storage',
+      megagroup: false,
+      broadcast: true,
+    }));
+    showToast('tgStorageStatus', `Created "${title.trim()}"! Refreshing list...`, 'ok');
+    await tgLoadDialogs();
+    const ch = res?.chats?.[0];
+    if (ch?.id) {
+      document.getElementById('tgChannelSelect').value = `-100${ch.id}`;
+      await tgLoadChannelVideos();
+    }
+  } catch (err) {
+    showToast('tgStorageStatus', `Create failed: ${err.message}`, 'err');
+  }
+}
+
+function fmtSizeBytes(bytes) {
+  if (!bytes || bytes <= 0) return '-';
+  const mb = Number(bytes) / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  return `${mb.toFixed(1)} MB`;
+}
+
+async function tgLoadChannelVideos() {
+  if (!tgClient) return;
+  const target = document.getElementById('tgChannelSelect').value || 'me';
+  document.getElementById('tgChannelIdOut').value = target;
+  const body = document.getElementById('tgVideosBody');
+  body.innerHTML = '';
+  try {
+    const msgs = await tgClient.getMessages(target, { limit: 40 });
+    const videos = msgs.filter((m) => {
+      const doc = m?.media?.document;
+      if (!doc) return false;
+      const mime = String(doc.mimeType || '').toLowerCase();
+      return mime.startsWith('video/') || mime === 'application/octet-stream';
+    });
+    if (videos.length === 0) {
+      const tr = makeEl('tr');
+      const td = makeEl('td', '', 'No videos found in this channel yet. Upload one above!');
+      td.colSpan = 4;
+      tr.appendChild(td);
+      body.appendChild(tr);
+      return;
+    }
+    for (const m of videos) {
+      const doc = m.media.document;
+      const nameAttr = (doc.attributes || []).find((a) => a.fileName);
+      const label = (m.message || nameAttr?.fileName || `Video #${m.id}`).slice(0, 70);
+      const dt = m.date ? new Date(m.date * 1000).toLocaleDateString() : '-';
+      const tr = makeEl('tr');
+      tr.append(
+        makeEl('td', '', String(m.id)),
+        makeEl('td', '', label),
+        makeEl('td', '', fmtSizeBytes(doc.size)),
+        makeEl('td', '', dt)
+      );
+      body.appendChild(tr);
+    }
+  } catch (err) {
+    showToast('tgStorageStatus', `Load videos error: ${err.message}`, 'err');
+  }
+}
+
+async function tgUploadVideo() {
+  if (!tgClient) {
+    showToast('tgStorageStatus', 'Connect your Telegram account first.', 'err');
+    return;
+  }
+  const fileInput = document.getElementById('tgUploadFile');
+  const file = fileInput.files?.[0];
+  if (!file) {
+    showToast('tgStorageStatus', 'Choose a video file first.', 'err');
+    return;
+  }
+  const target = document.getElementById('tgChannelSelect').value || 'me';
+  const caption = document.getElementById('tgUploadCaption').value.trim() || file.name;
+  const btn = document.getElementById('tgUploadBtn');
+  const barWrap = document.getElementById('tgUploadBarWrap');
+  const bar = document.getElementById('tgUploadBar');
+
+  btn.disabled = true;
+  barWrap.classList.remove('hidden');
+  bar.style.width = '2%';
+
+  try {
+    showToast('tgStorageStatus', `Uploading "${file.name}" directly to Telegram...`);
+    await tgClient.sendFile(target, {
+      file,
+      caption,
+      forceDocument: false,
+      progressCallback: (progress) => {
+        const pct = Math.max(1, Math.min(100, Math.round((Number(progress) || 0) * 100)));
+        bar.style.width = `${pct}%`;
+        showToast('tgStorageStatus', `Uploading "${file.name}" — ${pct}%`);
+      },
+    });
+    bar.style.width = '100%';
+    fileInput.value = '';
+    document.getElementById('tgUploadCaption').value = '';
+    showToast('tgStorageStatus', 'Uploaded to Telegram private storage!', 'ok');
+    await tgLoadChannelVideos();
+  } catch (err) {
+    showToast('tgStorageStatus', `Upload failed: ${err?.message || err}`, 'err');
+  } finally {
+    btn.disabled = false;
   }
 }
 
