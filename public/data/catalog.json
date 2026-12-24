@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.15",
+  "version": "2026.12.24.16",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -44,32 +44,6 @@
       "sizeLabel": "1.60 GB",
       "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRmOQMRVRhZHHdFLZyy38KgixXH8lFCri4D1yln-tAvCw&s=10",
       "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRmOQMRVRhZHHdFLZyy38KgixXH8lFCri4D1yln-tAvCw&s=10",
-      "directUrl": "",
-      "tags": [
-        "Movies"
-      ],
-      "chapters": [
-        {
-          "label": "Start Watching",
-          "timeSeconds": 0,
-          "description": "Play test",
-          "tint": "#e50914"
-        }
-      ]
-    },
-    {
-      "slug": "test",
-      "title": "test",
-      "subtitle": "Movies • Telegram Cloud",
-      "description": "test in LUMINA Cinema.",
-      "category": "Movies",
-      "badge": "FULL MOVIE",
-      "year": "2026",
-      "durationLabel": "HD Stream",
-      "quality": "1080p",
-      "sizeLabel": "1.60 GB",
-      "poster": "",
-      "banner": "",
       "directUrl": "",
       "tags": [
         "Movies"

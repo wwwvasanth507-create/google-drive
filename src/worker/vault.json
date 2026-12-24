@@ -388,12 +388,6 @@
     "mimeType": "video/x-matroska",
     "ext": "mkv"
   },
-  "test": {
-    "tgChannel": "-5587061027",
-    "tgMsgId": 544,
-    "mimeType": "video/x-matroska",
-    "ext": "mkv"
-  },
   "test-544": {
     "tgChannel": "-5587061027",
     "tgMsgId": 544,
