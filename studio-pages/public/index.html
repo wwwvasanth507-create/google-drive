@@ -175,6 +175,7 @@
   }
   .badge.yt { color: #fda4af; border-color: rgba(251,113,133,0.4); }
   .badge.drive { color: #93c5fd; border-color: rgba(96,165,250,0.4); }
+  .badge.telegram { color: #38bdf8; border-color: rgba(56,189,248,0.48); background: rgba(14,165,233,0.14); }
   .badge.r2 { color: var(--teal); border-color: rgba(94,234,212,0.4); }
   .badge.direct { color: #c4b5fd; border-color: rgba(167,139,250,0.4); }
   .badge.hero { color: #fde68a; background: rgba(217,119,6,0.2); border-color: rgba(245,158,11,0.5); }
@@ -515,6 +516,7 @@
               <option value="ALL">All Sources</option>
               <option value="youtube">YouTube</option>
               <option value="drive">Google Drive</option>
+              <option value="telegram">Telegram Cloud</option>
               <option value="r2">Cloudflare R2</option>
               <option value="direct">Direct URL</option>
             </select>
@@ -1155,6 +1157,10 @@
           <div><label>MIME Type</label><input id="edVaultMime" placeholder="video/mp4" /></div>
           <div><label>Extension</label><input id="edVaultExt" placeholder="mp4" /></div>
         </div>
+        <div class="row">
+          <div><label>Telegram Channel ID (optional)</label><input id="edVaultTgChannel" placeholder="-100... or me" /></div>
+          <div><label>Telegram Message ID (optional)</label><input id="edVaultTgMsgId" type="number" placeholder="e.g. 544" /></div>
+        </div>
         <pre id="edProbeOut" class="hidden"></pre>
       </div>
 
@@ -1517,6 +1523,7 @@ function detectSourceKindClient(item) {
   if ((item.directUrl || '').trim()) return 'direct';
   const v = state.vault[item.slug] || {};
   if (v.youtubeId) return 'youtube';
+  if (v.tgChannel && Number(v.tgMsgId) > 0) return 'telegram';
   if (v.sourceId) return 'drive';
   return 'r2';
 }
@@ -1633,7 +1640,7 @@ function renderCatalog() {
 
     const kind = detectSourceKindClient(it);
     const meta = makeEl('div', 'cat-meta');
-    meta.appendChild(makeEl('span', 'badge ' + (kind === 'youtube' ? 'yt' : kind === 'drive' ? 'drive' : kind === 'direct' ? 'direct' : 'r2'), kind.toUpperCase()));
+    meta.appendChild(makeEl('span', 'badge ' + (kind === 'youtube' ? 'yt' : kind === 'drive' ? 'drive' : kind === 'telegram' ? 'telegram' : kind === 'direct' ? 'direct' : 'r2'), kind.toUpperCase()));
     const details = [it.category, it.year, it.quality || 'HD', it.durationLabel, it.sizeLabel, `${(it.chapters || []).length} ch`, it.slug]
       .filter(Boolean)
       .join(' • ');
@@ -1949,6 +1956,8 @@ function openEditModal(slug) {
   document.getElementById('edVaultYt').value = v.youtubeId || '';
   document.getElementById('edVaultDrive').value = v.sourceId || '';
   document.getElementById('edVaultR2Url').value = v.r2Url || '';
+  document.getElementById('edVaultTgChannel').value = v.tgChannel || '';
+  document.getElementById('edVaultTgMsgId').value = v.tgMsgId || '';
   document.getElementById('edVaultR2Key').value = v.r2Key || '';
   document.getElementById('edVaultMime').value = v.mimeType || 'video/mp4';
   document.getElementById('edVaultExt').value = v.ext || 'mp4';
@@ -2016,10 +2025,16 @@ function buildItemAndVaultFromModal() {
     r2Url: document.getElementById('edVaultR2Url').value.trim(),
     youtubeId: document.getElementById('edVaultYt').value.trim(),
     sourceId: document.getElementById('edVaultDrive').value.trim(),
+    tgChannel: document.getElementById('edVaultTgChannel').value.trim(),
+    tgMsgId: Number(document.getElementById('edVaultTgMsgId').value) || 0,
     mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
     ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
   };
   if (!vaultEntry.youtubeId) delete vaultEntry.youtubeId;
+  if (!vaultEntry.tgChannel || !vaultEntry.tgMsgId) {
+    delete vaultEntry.tgChannel;
+    delete vaultEntry.tgMsgId;
+  }
   return { item, vaultEntry };
 }
 
@@ -2809,6 +2824,7 @@ function renderHealthTab() {
   const boxes = [
     [src.youtube || 0, 'YouTube Sources'],
     [src.drive || 0, 'Google Drive Sources'],
+    [src.telegram || 0, 'Telegram Cloud Sources'],
     [src.r2 || 0, 'Cloudflare R2 Sources'],
     [src.direct || 0, 'Direct URLs'],
     [(d.orphanVaultSlugs || []).length, 'Orphan Vault Keys'],

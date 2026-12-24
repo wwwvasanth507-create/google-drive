@@ -8,18 +8,46 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.lumina.stream.LuminaApp
 import com.lumina.stream.MainActivity
 
 class OfflineDownloadService : Service() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireWakeLock() {
+        runCatching {
+            if (wakeLock == null) {
+                val pm = getSystemService(PowerManager::class.java)
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LUMINA:OfflineDownload")
+                    ?.apply { setReferenceCounted(false) }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(45 * 60 * 1000L) // Safety cap 45 min per active download session
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_PROGRESS
         when (action) {
             ACTION_STOP -> {
+                releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -28,11 +56,13 @@ class OfflineDownloadService : Service() {
                 val slug = intent?.getStringExtra(EXTRA_SLUG).orEmpty()
                 if (slug.isNotBlank()) LuminaApp.instance.vault.pauseDownload(slug, "Paused from notification")
                 else LuminaApp.instance.vault.pauseAll()
+                releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PROGRESS -> {
+                acquireWakeLock()
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Offline video"
                 val percent = intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0
                 val slug = intent?.getStringExtra(EXTRA_SLUG).orEmpty()

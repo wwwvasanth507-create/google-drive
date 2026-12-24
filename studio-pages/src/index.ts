@@ -845,7 +845,7 @@ function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
   const items = catalog.items || [];
   const slugCounts = new Map<string, number>();
   const categoryStats: Record<string, number> = {};
-  const sourceStats = { youtube: 0, drive: 0, r2: 0, direct: 0 };
+  const sourceStats = { youtube: 0, drive: 0, r2: 0, telegram: 0, direct: 0 };
   const seriesMap = new Map<
     string,
     {
@@ -871,6 +871,7 @@ function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
     const v = vault[it.slug];
     if (it.directUrl?.trim()) sourceStats.direct++;
     else if (v?.youtubeId) sourceStats.youtube++;
+    else if (v?.tgChannel && Number(v?.tgMsgId) > 0) sourceStats.telegram++;
     else if (v?.sourceId) sourceStats.drive++;
     else sourceStats.r2++;
 

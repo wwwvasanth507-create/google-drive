@@ -295,8 +295,11 @@ class OfflineVaultManager(
                 var offset = if (targetFile.exists()) targetFile.length() else 0L
                 var totalBytes = initial.totalBytes
                 var mimeType = initial.mimeType
-                val buffer = ByteArray(64 * 1024)
+                val buffer = ByteArray(256 * 1024)
                 var lastEmitAt = 0L
+                var lastNotifAt = 0L
+                var lastNotifPct = -1
+                var lastPersistAt = 0L
                 var windowBytes = 0L
                 var windowStart = System.currentTimeMillis()
                 var currentSpeed = 0L
@@ -473,8 +476,10 @@ class OfflineVaultManager(
                                     windowBytes = 0L
                                     windowStart = now
                                 }
-                                if (now - lastEmitAt >= 400L) {
+                                if (now - lastEmitAt >= 500L) {
                                     lastEmitAt = now
+                                    val shouldPersist = now - lastPersistAt >= 4000L
+                                    if (shouldPersist) lastPersistAt = now
                                     val updated = initial.copy(
                                         downloadedBytes = offset,
                                         totalBytes = totalBytes,
@@ -484,8 +489,12 @@ class OfflineVaultManager(
                                         errorMessage = "",
                                         updatedAt = now
                                     )
-                                    if (upsertItemIfValid(initial.slug, token, updated)) {
-                                        startService(updated.title, updated.percent, updated.slug)
+                                    if (upsertItemIfValid(initial.slug, token, updated, persistNow = shouldPersist)) {
+                                        if (updated.percent != lastNotifPct || now - lastNotifAt >= 1500L) {
+                                            lastNotifPct = updated.percent
+                                            lastNotifAt = now
+                                            startService(updated.title, updated.percent, updated.slug)
+                                        }
                                     } else {
                                         return@launch
                                     }
@@ -498,7 +507,7 @@ class OfflineVaultManager(
                         if (res.code == 200 && totalBytes <= 0L) {
                             totalBytes = offset
                         }
-                        if (bytesReadThisChunk == 0L || (totalBytes > 0L && offset >= totalBytes) || res.code == 200) {
+                        if ((totalBytes > 0L && offset >= totalBytes) || (res.code == 200 && bytesReadThisChunk > 0L)) {
                             val completed = initial.copy(
                                 downloadedBytes = offset,
                                 totalBytes = if (totalBytes > 0L) totalBytes else offset,
@@ -516,10 +525,34 @@ class OfflineVaultManager(
                             }
                             return@launch
                         }
+                        // Never falsely mark a 0-byte stall as COMPLETED — retry this chunk cleanly!
+                        if (bytesReadThisChunk == 0L) {
+                            consecutiveErrors += 1
+                            if (consecutiveErrors <= MAX_CHUNK_RETRIES) {
+                                return@use true
+                            }
+                            throw IllegalStateException("Server sent empty chunk at ${offset / (1024 * 1024)} MB")
+                        }
+                        // Persist exact checkpoint after every successful 4 MB chunk
+                        upsertItemIfValid(
+                            initial.slug,
+                            token,
+                            initial.copy(
+                                downloadedBytes = offset,
+                                totalBytes = totalBytes,
+                                mimeType = mimeType,
+                                speedBytesPerSec = currentSpeed,
+                                status = DownloadStatus.DOWNLOADING,
+                                errorMessage = "",
+                                updatedAt = System.currentTimeMillis()
+                            ),
+                            persistNow = true
+                        )
+                        lastPersistAt = System.currentTimeMillis()
                         false
                     }
                     if (shouldRetryChunk) {
-                        delay(consecutiveErrors * 1400L)
+                        delay(minOf(8000L, consecutiveErrors * 1200L))
                         continue
                     }
                 }
@@ -603,20 +636,25 @@ class OfflineVaultManager(
         }
     }
 
-    private fun upsertItemIfValid(slug: String, token: Long, item: OfflineDownloadItem): Boolean {
+    private fun upsertItemIfValid(
+        slug: String,
+        token: Long,
+        item: OfflineDownloadItem,
+        persistNow: Boolean = true
+    ): Boolean {
         synchronized(manifestLock) {
             if (!isRunValid(slug, token)) return false
-            upsertItemLocked(item)
+            upsertItemLocked(item, persistNow)
             return true
         }
     }
 
-    private fun upsertItemLocked(item: OfflineDownloadItem) {
+    private fun upsertItemLocked(item: OfflineDownloadItem, persistNow: Boolean = true) {
         val current = _items.value.toMutableList()
         val idx = current.indexOfFirst { it.slug == item.slug }
         if (idx >= 0) current[idx] = item else current.add(0, item)
         _items.value = current.sortedByDescending { it.updatedAt }
-        persistManifest(_items.value)
+        if (persistNow) persistManifest(_items.value)
     }
 
     private fun persistManifest(list: List<OfflineDownloadItem>) {
@@ -696,6 +734,6 @@ class OfflineVaultManager(
 
     companion object {
         private const val BLOCK_SIZE = 4L * 1024L * 1024L // 4 MB chunks matching Worker
-        private const val MAX_CHUNK_RETRIES = 8
+        private const val MAX_CHUNK_RETRIES = 10
     }
 }
