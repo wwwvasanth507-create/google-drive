@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.17",
+  "version": "2026.12.24.18",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -31,6 +31,32 @@
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "with-love",
+      "title": "With Love",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "With Love in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "1.74 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSZdC4OjEIzRB0XIyuwgxaT8_Ajyi7WImufJGW3QlbIrg&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSZdC4OjEIzRB0XIyuwgxaT8_Ajyi7WImufJGW3QlbIrg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play With Love",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "test-544",
       "title": "test",
