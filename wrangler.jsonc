@@ -29,5 +29,10 @@
         "R2QuotaCounter"
       ]
     }
-  ]
+  ],
+  "triggers": {
+    "crons": [
+      "*/10 * * * *"
+    ]
+  }
 }

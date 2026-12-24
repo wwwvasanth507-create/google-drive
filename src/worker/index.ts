@@ -141,4 +141,17 @@ export default {
 
     return assetRes;
   },
+
+  // Free Cloudflare Cron Trigger (every 10 min) keeps Render Telegram bridge awake 24/7
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const bridgeBase = env.TG_BRIDGE_URL?.trim().replace(/\/+$/, '');
+    if (!bridgeBase) return;
+    ctx.waitUntil(
+      fetch(`${bridgeBase}/health`, {
+        method: 'GET',
+        headers: { 'User-Agent': 'lumina-cf-keepalive/1.0' },
+        signal: AbortSignal.timeout(15000),
+      }).catch(() => {})
+    );
+  },
 };
