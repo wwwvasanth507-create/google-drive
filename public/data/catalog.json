@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.8",
+  "version": "2026.12.24.9",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -16,7 +16,7 @@
     "searchPlaceholder": "Search shows, movies, music...",
     "liveSyncSeconds": 60,
     "r2QuotaEnabled": true,
-    "r2MonthlyLimit": 1000000,
+    "r2MonthlyLimit": 10000,
     "r2QuotaMessage": "Sorry, monthly video request limit reached. Please come back and try after the countdown ends.",
     "logoUrl": "",
     "announcementEnabled": true,
