@@ -66,7 +66,7 @@ import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.SiteConfig
 import com.lumina.stream.data.SourceInfo
 import com.lumina.stream.data.WorkerHealth
-import com.lumina.stream.data.categoryBucket
+import com.lumina.stream.data.buildSmartUpNext
 import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.ui.HomeScreen
@@ -365,10 +365,16 @@ private fun LuminaRootApp() {
                     val curr = activeItem ?: allItems.firstOrNull()
                     if (curr != null) {
                         val currShow = shows.firstOrNull { s -> s.episodes.any { it.slug == curr.slug } }
-                        val targetBucket = categoryBucket(curr.category)
-                        val recommended = shows.filter { s ->
-                            s.id != currShow?.id && categoryBucket(s.category) == targetBucket
-                        }.take(12)
+                        val recommended = remember(curr.slug, shows, history, watchlistIds) {
+                            buildSmartUpNext(
+                                shows = shows,
+                                current = curr,
+                                currentShowId = currShow?.id,
+                                history = history,
+                                watchlistIds = watchlistIds,
+                                limit = 12
+                            )
+                        }
                         val nextEp = findAdjacentEpisode(allItems, curr, 1)
                         val nextAutoPlay = nextEp ?: recommended.firstOrNull()?.primaryItem
                         val offlineFile = vault.getCompletedMediaFile(curr.slug)

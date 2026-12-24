@@ -260,6 +260,94 @@ fun upNextHeadingForCategory(category: String): String = when (categoryBucket(ca
     else -> "Up Next • $category"
 }
 
+private val UP_NEXT_STOP_WORDS = setOf(
+    "the", "and", "for", "with", "from", "this", "that", "full", "movie", "video",
+    "official", "tamil", "telugu", "hindi", "english", "hd", "hdrip", "1080p", "720p",
+    "4k", "mp4", "mkv", "lumina", "cinema", "stream", "telegram", "cloud", "series",
+    "season", "episode", "ep", "part", "song", "songs", "music", "audio", "lyric"
+)
+
+private fun extractMatchTokens(text: String): Set<String> {
+    if (text.isBlank()) return emptySet()
+    return Regex("[a-z0-9]{3,}")
+        .findAll(text.lowercase())
+        .map { it.value }
+        .filter { it !in UP_NEXT_STOP_WORDS }
+        .toSet()
+}
+
+private fun seededJitter(a: String, b: String, salt: Int): Double {
+    var h = a.hashCode() * 31 + b.hashCode() * 17 + salt * 131
+    h = h xor (h shl 13)
+    h = h xor (h ushr 17)
+    h = h xor (h shl 5)
+    return ((h and 0x7fffffff) % 1000) / 1000.0 * 3.8
+}
+
+fun buildSmartUpNext(
+    shows: List<CatalogShow>,
+    current: MediaItem,
+    currentShowId: String?,
+    history: List<HistoryEntry>,
+    watchlistIds: Set<String>,
+    limit: Int = 12
+): List<CatalogShow> {
+    val targetBucket = categoryBucket(current.category)
+    val currTags = current.tags.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+    val currTokens = extractMatchTokens("${current.title} ${current.subtitle}")
+    val currYear = current.year.toIntOrNull()
+    val nowMs = System.currentTimeMillis()
+    val historyBySlug = history.sortedBy { it.watchedAt }.associateBy { it.slug }
+
+    val candidates = shows.filter { s ->
+        s.id != currentShowId &&
+            s.primaryItem.slug != current.slug &&
+            categoryBucket(s.category) == targetBucket
+    }
+    if (candidates.isEmpty()) return emptyList()
+
+    val salt = history.size + current.slug.length
+    return candidates
+        .map { show ->
+            val rep = show.primaryItem
+            var score = seededJitter(current.slug, show.id, salt)
+
+            // 1. Shared tags (language, genre, mood)
+            val repTags = rep.tags.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+            val sharedTagCount = currTags.intersect(repTags).size
+            score += sharedTagCount * 6.0
+
+            // 2. Shared actor / franchise / director / title keywords
+            val repTokens = extractMatchTokens("${show.title} ${rep.subtitle}")
+            val sharedTokenCount = currTokens.intersect(repTokens).size
+            score += sharedTokenCount * 3.5
+
+            // 3. Same release era
+            val repYear = rep.year.toIntOrNull()
+            if (currYear != null && repYear != null) {
+                val diff = kotlin.math.abs(currYear - repYear)
+                if (diff == 0) score += 2.0
+                else if (diff <= 2) score += 1.0
+            }
+
+            // 4. Boost saved-for-later unwatched items in the same category
+            if (watchlistIds.contains(show.id)) {
+                score += 2.5
+            }
+
+            // 5. Freshness: push recently played titles lower so Up Next rotates dynamically
+            val latestPlayMs = show.episodes.maxOfOrNull { historyBySlug[it.slug]?.watchedAt ?: 0L } ?: 0L
+            if (latestPlayMs > 0L) {
+                score -= if (nowMs - latestPlayMs < 30L * 60L * 1000L) 10.0 else 3.0
+            }
+
+            show to score
+        }
+        .sortedByDescending { it.second }
+        .take(limit)
+        .map { it.first }
+}
+
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
     val mb = bytes.toDouble() / (1024.0 * 1024.0)
