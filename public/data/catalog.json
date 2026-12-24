@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.6",
+  "version": "2026.12.24.7",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -1286,7 +1286,7 @@
     },
     {
       "slug": "scene-tamil",
-      "title": "Scene Tamil",
+      "title": "Scene",
       "subtitle": "Scene is a 2026 Indian Tamil-language action-comedy crime thriller written and directed by Jithu Madhavan, starring Suriya as DSP Inbaraj alongside Nazriya Nazim and Naslen. It released in theaters on November 6, 2026.",
       "description": "Scene Tamil in LUMINA Cinema.",
       "category": "Movies",
