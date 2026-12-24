@@ -160,31 +160,31 @@ const server = http.createServer(async (req, res) => {
 
     // Stream exact requested byte range in 512 KB MTProto chunks (tiny RAM footprint!)
     const CHUNK = 512 * 1024;
-    const alignedOffset = Math.floor(range.start / CHUNK) * CHUNK;
-    let skipBytes = range.start - alignedOffset;
     let remaining = length;
+    let clientAborted = false;
+    const abortCtrl = new AbortController();
 
-    const iter = client.iterDownload(info.doc, {
-      offset: BigInt(alignedOffset),
-      requestSize: CHUNK,
-      limit: Math.ceil((skipBytes + length) / CHUNK),
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientAborted = true;
+        abortCtrl.abort();
+      }
     });
 
-    req.on('close', () => {
-      remaining = 0;
+    console.log(
+      `[stream] ch=${channelId} msg=${msgId} range=${range.start}-${range.end}/${info.size} len=${length}`
+    );
+
+    const iter = client.iterDownload(info.doc, {
+      offset: range.start,
+      requestSize: CHUNK,
+      limit: length,
+      signal: abortCtrl.signal,
     });
 
     for await (const rawChunk of iter) {
-      if (remaining <= 0 || res.destroyed) break;
+      if (remaining <= 0 || clientAborted || res.destroyed) break;
       let buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      if (skipBytes > 0) {
-        if (buf.length <= skipBytes) {
-          skipBytes -= buf.length;
-          continue;
-        }
-        buf = buf.subarray(skipBytes);
-        skipBytes = 0;
-      }
       if (buf.length > remaining) {
         buf = buf.subarray(0, remaining);
       }
@@ -193,6 +193,8 @@ const server = http.createServer(async (req, res) => {
         await new Promise((resolve) => res.once('drain', resolve));
       }
     }
+
+    console.log(`[stream] done ch=${channelId} msg=${msgId} sent=${length - remaining}/${length}`);
 
     if (!res.writableEnded) res.end();
   } catch (err) {
