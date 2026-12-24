@@ -724,7 +724,7 @@ async function handleMediaStream(
       'Accept-Ranges': 'bytes',
       'Content-Length': String(payloadLength),
       'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-      ETag: `"${slug}-v5-${tier}-${track}-${start}-${targetEnd}"`,
+      ETag: `"${slug}-v6-${tier}-${track}"`,
       'X-Edge-Node': 'lumina-media',
     });
     if (block.dualAudio) {
