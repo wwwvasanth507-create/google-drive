@@ -61,7 +61,7 @@ class LuminaNetwork(
         .build()
 
     val downloadClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)

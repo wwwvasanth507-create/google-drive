@@ -272,6 +272,10 @@ async function shutdown(signal) {
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
+// Keep HTTP sockets warm across parallel 4 MB chunk fetches from Cloudflare Worker
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 70_000;
+
 // Start HTTP server FIRST so Render health checks pass immediately,
 // then delay Telegram connect slightly so the old container finishes SIGTERM disconnect first!
 server.listen(PORT, '0.0.0.0', () => {
