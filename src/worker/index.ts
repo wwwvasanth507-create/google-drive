@@ -1,7 +1,8 @@
 import { handleApiRequest, type MediaEnv } from './mediaEdge';
+import { handleTelegramRequest, type TelegramEnv } from './telegramWs';
 export { R2QuotaCounter } from './r2Quota';
 
-export interface Env extends MediaEnv {
+export interface Env extends MediaEnv, TelegramEnv {
   ASSETS: Fetcher;
 }
 
@@ -53,6 +54,11 @@ export default {
       lowerPath !== '/data/catalog.json'
     ) {
       return forbiddenResponse();
+    }
+
+    const tgResponse = await handleTelegramRequest(request, env);
+    if (tgResponse) {
+      return tgResponse;
     }
 
     const apiResponse = await handleApiRequest(request, env);

@@ -855,6 +855,20 @@
       </div>
 
       <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Telegram MTProto Bridge (No BotFather)</h3>
+            <p class="sub">Checks Cloudflare Worker Secrets (<code>TG_API_ID</code>, <code>TG_API_HASH</code>, <code>TG_SESSION</code>) and <code>/api/tg-ws/dc1..5</code> WebSocket proxy readiness.</p>
+          </div>
+          <button class="btn-teal btn-sm" onclick="checkTelegramStatus()">Check Telegram Bridge</button>
+        </div>
+        <div id="tgStatusBox" class="hidden">
+          <div class="diag-grid" id="tgStatusGrid"></div>
+        </div>
+        <div id="tgStatusToast" class="toast hidden"></div>
+      </div>
+
+      <div class="card">
         <h3>Live Website Worker Health Check</h3>
         <p class="sub">Ping your deployed <code>lumina-stream</code> Cloudflare Worker <code>/api/health</code> endpoint.</p>
         <div class="probe-inline" style="margin-top:8px;">
@@ -2716,6 +2730,35 @@ async function checkLiveR2Quota() {
     showToast('quotaMonitorStatus', `Live quota OK — ${Number(q.used || 0).toLocaleString()} / ${Number(q.limit || 1000000).toLocaleString()} (${q.percentUsed || 0}% used).`, q.blocked ? 'warn' : 'ok');
   } catch (err) {
     showToast('quotaMonitorStatus', 'Quota check failed: ' + err.message, 'err');
+  }
+}
+
+async function checkTelegramStatus() {
+  const targetUrl = (document.getElementById('scSiteUrl')?.value || state.siteUrl || 'https://vk.720725115113.workers.dev').trim().replace(/\/+$/, '');
+  const box = document.getElementById('tgStatusBox');
+  const grid = document.getElementById('tgStatusGrid');
+  try {
+    showToast('tgStatusToast', 'Checking Telegram MTProto WebSocket bridge...');
+    const res = await fetch(`${targetUrl}/api/tg/status`, { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    box.classList.remove('hidden');
+    grid.innerHTML = '';
+    const stats = [
+      ['WS Proxy', data.wsProxyReady ? 'READY (DC1–DC5)' : 'OFFLINE', data.wsProxyReady ? 'ok' : 'err'],
+      ['TG_API_ID', data.hasApiId ? 'SET' : 'MISSING', data.hasApiId ? 'ok' : 'warn'],
+      ['TG_API_HASH', data.hasApiHash ? 'SET' : 'MISSING', data.hasApiHash ? 'ok' : 'warn'],
+      ['TG_SESSION', data.hasSession ? 'CONNECTED' : 'NOT SET', data.hasSession ? 'ok' : 'warn'],
+    ];
+    for (const [label, value, cls] of stats) {
+      const card = makeEl('div', `diag-card ${cls}`);
+      card.append(makeEl('div', 'k', label), makeEl('div', 'v', value));
+      grid.appendChild(card);
+    }
+    showToast('tgStatusToast', data.configured ? 'Telegram secrets detected & DC2 WS proxy ready!' : 'WS proxy ready! Add TG_API_ID & TG_API_HASH in Cloudflare Worker Secrets.', data.configured ? 'ok' : '');
+  } catch (err) {
+    box.classList.add('hidden');
+    showToast('tgStatusToast', `Telegram bridge check failed: ${err.message}`, 'err');
   }
 }
 
