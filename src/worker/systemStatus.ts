@@ -88,6 +88,10 @@ export async function handleSystemStatusRequest(
           mode: pcPing.json.mode,
           totalItems: pcPing.json.totalItems,
           dbSizeBytes: pcPing.json.dbSizeBytes,
+          maxDbBytes: pcPing.json.maxDbBytes,
+          maxDbGb: pcPing.json.maxDbGb,
+          storagePercent: pcPing.json.storagePercent,
+          storageLocked: Boolean(pcPing.json.storageLocked),
           uptimeSec: pcPing.json.uptimeSec,
         }
       : undefined,

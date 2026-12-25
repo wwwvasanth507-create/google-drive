@@ -143,9 +143,19 @@
 
     /* Bottom Gauges & Logs */
     .bottom-grid {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 14px;
     }
-    @media (max-width: 1060px) { .bottom-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 1200px) { .bottom-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 720px) { .bottom-grid { grid-template-columns: 1fr; } }
+    .sub-meter { margin-top: 8px; }
+    .sub-meter .meter-track { height: 10px; }
+    .rate-pill {
+      position: absolute; top: 14px; left: 16px; z-index: 2;
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 5px 11px; border-radius: 99px; font-size: 11px; font-weight: 700;
+      background: rgba(7, 8, 12, 0.84); border: 1px solid rgba(34,211,238,0.35); color: var(--cyan);
+      backdrop-filter: blur(8px);
+    }
     .card {
       background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px;
       padding: 14px;
@@ -231,6 +241,7 @@
 
   <div class="stage-grid">
     <div class="canvas-card">
+      <div class="rate-pill" id="trafficPill">● Live Traffic: idle (0 req/min)</div>
       <svg class="diagram" id="diagram" viewBox="0 0 1000 540" aria-label="LUMINA Architecture Diagram">
         <defs>
           <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
@@ -375,14 +386,33 @@
 
   <div class="bottom-grid">
     <div class="card">
-      <h3>R2 (1 GB Meta + 7 GB Cache) <span class="tiny" id="r2Label">0.00 / 7.00 GB</span></h3>
+      <h3>Home PC Storage (150 GB Lock) <span class="tiny" id="pcStoreLabel">0 KB / 150 GB</span></h3>
+      <div class="meter-track">
+        <div class="meter-fill" id="pcStoreFill"></div>
+      </div>
+      <div class="meter-meta">
+        <span id="pcStoreMeta">Waiting for PC…</span>
+        <span id="pcStoreState" style="color: var(--muted);">—</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>R2 Storage (10 GB Free) <span class="tiny" id="r2Label">0.00 / 8.00 GB</span></h3>
       <div class="meter-track">
         <div class="meter-fill" id="r2Fill"></div>
         <div class="meter-safe" title="2 GB Safety Buffer under 10 GB Free Tier"></div>
       </div>
       <div class="meter-meta">
-        <span id="r2Meta">0 chunks cached • 0 evicted</span>
-        <span style="color: var(--green);">2 GB Free Buffer</span>
+        <span id="r2Meta">Meta: 0 KB • Cache: 0 MB</span>
+        <span style="color: var(--green);">2 GB Free Buf</span>
+      </div>
+      <div class="sub-meter">
+        <div class="meter-meta" style="margin-top:2px;margin-bottom:3px;"><span>Meta (1 GB cap)</span><span id="r2MetaCapTxt">0 shards</span></div>
+        <div class="meter-track"><div class="meter-fill" id="r2MetaFill" style="background:linear-gradient(90deg,#60a5fa,#a78bfa);"></div></div>
+      </div>
+      <div class="sub-meter">
+        <div class="meter-meta" style="margin-top:2px;margin-bottom:3px;"><span>Video LRU (7 GB cap)</span><span id="r2CacheCapTxt">0 hits / 0 miss</span></div>
+        <div class="meter-track"><div class="meter-fill" id="r2CacheFill"></div></div>
       </div>
     </div>
 
@@ -398,7 +428,7 @@
     </div>
 
     <div class="card">
-      <h3>Live Issues & Risks <span class="tiny" id="issueCount">0</span></h3>
+      <h3>Live Issues & Events <span class="tiny" id="issueCount">0</span></h3>
       <div class="issue-list" id="issueList">
         <div class="issue">Checking live infrastructure…</div>
       </div>
@@ -507,6 +537,28 @@ let tourIdx = 0;
 let tourElapsed = 0;
 const TOUR_MS = 7500;
 let liveData = null;
+let prevQuotaUsed = null;
+let prevPollTime = null;
+let liveReqPerMin = 0;
+let liveLastDelta = 0;
+let prevPcOnline = null;
+let pcTransitionBanner = '';
+let pcTransitionAt = 0;
+
+function fmtBytes(bytes) {
+  const b = Math.max(0, Number(bytes || 0));
+  if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${Math.round(b)} B`;
+}
+
+function fmtUptime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec || 0)));
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  if (s >= 60) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${s}s`;
+}
 
 function fmtGB(bytes) {
   return (Number(bytes || 0) / (1024 * 1024 * 1024)).toFixed(2);
@@ -555,11 +607,18 @@ function applyVisualState() {
   setEdge('e-pc-gh', '');
 
   let r2Used = d?.r2Cache?.usedBytes || 0;
-  let r2Cap = d?.r2Cache?.capBytes || 8 * 1024 * 1024 * 1024;
+  let r2MetaUsed = d?.r2Meta?.usedBytes || 0;
   let r2Evicted = d?.r2Cache?.evictedCount || 0;
   let qUsed = d?.quota?.used || 0;
   let qLimit = d?.quota?.limit || 1_000_000;
   const issues = [...(d?.issues || [])];
+  if (pcTransitionBanner && Date.now() - pcTransitionAt < 25000) {
+    issues.unshift({
+      severity: pcTransitionBanner.includes('OFFLINE') ? 'error' : 'info',
+      component: 'LIVE PC EVENT',
+      text: pcTransitionBanner,
+    });
+  }
 
   if (scenario === 'live') {
     if (d?.pcNode?.online) {
@@ -576,7 +635,7 @@ function applyVisualState() {
     setNodeStatus('gh', d?.githubShards?.online === false ? 'st-err' : 'st-ok',
       d?.githubShards ? `● ${d.githubShards.totalItems} items • ${d.githubShards.source}` : '● READY');
     setNodeStatus('r2', d?.r2Cache?.bound ? 'st-ok' : 'st-off',
-      d?.r2Cache?.bound ? `● ${fmtGB(r2Used)} / 8 GB` : '○ STANDBY (2 GB buf)');
+      d?.r2Cache?.bound ? `● ${fmtBytes(r2MetaUsed + r2Used)} / 8 GB` : '○ STANDBY (2 GB buf)');
     if (d?.tgBridge?.online) {
       setNodeStatus('tg', d.tgBridge.extra?.connected === false ? 'st-err' : 'st-ok',
         `● ${d.tgBridge.latencyMs}ms • ${d.tgBridge.extra?.connected ? 'CONNECTED' : 'NO SESSION'}`);
@@ -638,13 +697,41 @@ function applyVisualState() {
     issues.unshift({ severity: 'error', component: 'DEMO • Quota Limit', text: 'Monthly 1,000,000 request cap reached. Playback blocked with countdown until next month UTC.' });
   }
 
-  // Update R2 Gauge
-  const r2Pct = Math.min(100, Math.round((r2Used / (10 * 1024 * 1024 * 1024)) * 1000) / 10);
+  // Update Home PC Storage Card (150 GB Hard Lock)
+  const pcEx = d?.pcNode?.extra || {};
+  const pcUsedB = Number(pcEx.dbSizeBytes || 0);
+  const pcMaxB = Number(pcEx.maxDbBytes || 150 * 1024 * 1024 * 1024);
+  const pcPct = Math.min(100, Math.round((pcUsedB / Math.max(1, pcMaxB)) * 10000) / 100);
+  document.getElementById('pcStoreLabel').textContent = `${fmtBytes(pcUsedB)} / ${pcEx.maxDbGb || 150} GB`;
+  document.getElementById('pcStoreFill').style.width = `${Math.max(pcUsedB > 0 ? 1.5 : 0, pcPct)}%`;
+  document.getElementById('pcStoreFill').style.background = pcEx.storageLocked
+    ? 'linear-gradient(90deg, #f43f5e, #e50914)'
+    : pcPct >= 80
+    ? 'linear-gradient(90deg, #f59e0b, #f43f5e)'
+    : 'linear-gradient(90deg, #10b981, #22d3ee)';
+  document.getElementById('pcStoreMeta').textContent = d?.pcNode?.online
+    ? `${pcEx.totalItems || 0} items • ${pcEx.mode || 'sqlite-wal'} • up ${fmtUptime(pcEx.uptimeSec)}`
+    : d?.pcNode?.configured
+    ? 'OFFLINE — Auto-failover to Cloud active!'
+    : 'Not linked yet';
+  const pcStateEl = document.getElementById('pcStoreState');
+  pcStateEl.textContent = d?.pcNode?.online ? (pcEx.storageLocked ? 'LOCKED' : `${pcPct}% used`) : 'OFFLINE';
+  pcStateEl.style.color = d?.pcNode?.online ? (pcEx.storageLocked ? 'var(--red)' : 'var(--green)') : 'var(--red)';
+
+  // Update R2 Combined + Split Gauges (1 GB Meta + 7 GB Hot LRU Cache + 2 GB Free Buffer)
+  const r2TotalUsed = r2MetaUsed + r2Used;
+  const r2TotalPct = Math.min(100, Math.round((r2TotalUsed / (10 * 1024 * 1024 * 1024)) * 1000) / 10);
   const r2Fill = document.getElementById('r2Fill');
-  r2Fill.style.width = `${r2Pct}%`;
-  r2Fill.style.background = r2Pct >= 75 ? 'linear-gradient(90deg, #f59e0b, #f43f5e)' : 'linear-gradient(90deg, #10b981, #22d3ee)';
-  document.getElementById('r2Label').textContent = `${fmtGB(r2Used)} / 7.00 GB cache (+1 GB meta)`;
-  document.getElementById('r2Meta').textContent = `${d?.r2Cache?.entryCount || 0} chunks cached • ${r2Evicted} evicted`;
+  r2Fill.style.width = `${Math.max(r2TotalUsed > 0 ? 1 : 0, r2TotalPct)}%`;
+  r2Fill.style.background = r2TotalPct >= 75 ? 'linear-gradient(90deg, #f59e0b, #f43f5e)' : 'linear-gradient(90deg, #10b981, #22d3ee)';
+  document.getElementById('r2Label').textContent = `${fmtBytes(r2TotalUsed)} / 8.00 GB cap`;
+  document.getElementById('r2Meta').textContent = `Meta: ${fmtBytes(r2MetaUsed)} • Cache: ${fmtBytes(r2Used)}`;
+  const r2MetaPct = Math.min(100, (r2MetaUsed / (1 * 1024 * 1024 * 1024)) * 100);
+  const r2CachePct = Math.min(100, (r2Used / (7 * 1024 * 1024 * 1024)) * 100);
+  document.getElementById('r2MetaFill').style.width = `${Math.max(r2MetaUsed > 0 ? 1.5 : 0, r2MetaPct)}%`;
+  document.getElementById('r2CacheFill').style.width = `${Math.max(r2Used > 0 ? 1.5 : 0, r2CachePct)}%`;
+  document.getElementById('r2MetaCapTxt').textContent = `${d?.r2Meta?.shardCount || 0} shards`;
+  document.getElementById('r2CacheCapTxt').textContent = `${d?.r2Cache?.hitCount || 0} hits / ${d?.r2Cache?.missCount || 0} miss (${r2Evicted} ev)`;
 
   // Update Quota Gauge
   const qPct = Math.min(100, Math.round((qUsed / Math.max(1, qLimit)) * 1000) / 10);
@@ -695,11 +782,23 @@ function renderInspector(nodeId) {
   if (nodeId === 'cf') {
     rows.push(['Status', 'ONLINE (24/7)'], ['Active Catalog', d?.activeCatalogPath || 'shards'], ['D1 Used', 'NO (Zero D1)']);
   } else if (nodeId === 'pc') {
-    rows.push(['Configured', d?.pcNode?.configured ? 'Yes' : 'Optional'], ['Online', d?.pcNode?.online ? 'YES' : 'NO (Failover)'], ['Latency', d?.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms` : '—']);
+    const ex = d?.pcNode?.extra || {};
+    rows.push(
+      ['Status', d?.pcNode?.online ? 'ONLINE' : 'OFFLINE (Failover)'],
+      ['Latency', d?.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms` : '—'],
+      ['Storage Used', `${fmtBytes(ex.dbSizeBytes)} / ${ex.maxDbGb || 150} GB`],
+      ['Items', String(ex.totalItems ?? '—')],
+      ['Uptime', ex.uptimeSec != null ? fmtUptime(ex.uptimeSec) : '—']
+    );
   } else if (nodeId === 'gh') {
     rows.push(['Source', d?.githubShards?.source || '—'], ['Items', String(d?.githubShards?.totalItems ?? '—')], ['Pages (50/pg)', String(d?.githubShards?.pages ?? '—')]);
   } else if (nodeId === 'r2') {
-    rows.push(['Binding', d?.r2Cache?.bound ? 'ACTIVE' : 'STANDBY'], ['Hard Cap', '8.00 GB / 10 GB'], ['Evicted', String(d?.r2Cache?.evictedCount || 0)]);
+    rows.push(
+      ['Binding', d?.r2Cache?.bound ? 'ACTIVE (lumina)' : 'STANDBY'],
+      ['Meta (1 GB cap)', `${fmtBytes(d?.r2Meta?.usedBytes)} (${d?.r2Meta?.shardCount || 0} shards)`],
+      ['Video LRU (7 GB)', `${fmtBytes(d?.r2Cache?.usedBytes)} (${d?.r2Cache?.entryCount || 0} chunks)`],
+      ['Hits / Miss / Ev', `${d?.r2Cache?.hitCount || 0} / ${d?.r2Cache?.missCount || 0} / ${d?.r2Cache?.evictedCount || 0}`]
+    );
   } else if (nodeId === 'tg') {
     rows.push(['Online', d?.tgBridge?.online ? 'YES' : 'NO'], ['MTProto', d?.tgBridge?.extra?.connected ? 'CONNECTED' : '—'], ['Bandwidth', '100 GB/mo free']);
   } else if (nodeId === 'do') {
@@ -719,11 +818,71 @@ async function refreshLive() {
   try {
     const res = await fetch('/api/system/status', { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    liveData = await res.json();
+    const next = await res.json();
+    const nowT = Date.now();
+
+    // Real request-rate calculation drives moving bubble density!
+    if (prevQuotaUsed !== null && prevPollTime !== null && next.quota) {
+      const delta = Math.max(0, Number(next.quota.used || 0) - prevQuotaUsed);
+      const elapsedSec = Math.max(1, (nowT - prevPollTime) / 1000);
+      liveLastDelta = delta;
+      liveReqPerMin = Math.round((delta / elapsedSec) * 60);
+      if (delta > 0 && scenario === 'live') {
+        const burst = Math.min(14, Math.max(1, Math.ceil(delta / 2)));
+        for (let i = 0; i < burst; i++) {
+          setTimeout(() => {
+            spawnPacket('e-user-cf', '#22d3ee', 650);
+            spawnPacket('e-cf-edge', '#22d3ee', 700);
+            if (i % 2 === 0) spawnPacket('e-edge-r2', '#a78bfa', 780);
+            if (i % 3 === 0) spawnPacket('e-cf-do', '#60a5fa', 650);
+          }, i * 110);
+        }
+        addLog(`Real traffic burst: +${delta} requests (${liveReqPerMin} req/min)`, 'cyan');
+      }
+    }
+    prevQuotaUsed = Number(next?.quota?.used || 0);
+    prevPollTime = nowT;
+
+    // Live Home PC Offline <-> Online transition detection + sync animation!
+    const pcNowOnline = Boolean(next?.pcNode?.online);
+    if (prevPcOnline !== null && prevPcOnline !== pcNowOnline) {
+      pcTransitionAt = nowT;
+      if (!pcNowOnline) {
+        pcTransitionBanner = 'Home PC just went OFFLINE! Auto-failover to R2 / GitHub Shards ACTIVE (0 downtime).';
+        addLog(pcTransitionBanner, 'red');
+        for (let i = 0; i < 4; i++) {
+          setTimeout(() => {
+            spawnPacket('e-cf-pc', '#f43f5e', 600);
+            spawnPacket('e-cf-gh', '#f59e0b', 820);
+          }, i * 160);
+        }
+      } else {
+        pcTransitionBanner = 'Home PC is BACK ONLINE! Live catch-up sync running...';
+        addLog(pcTransitionBanner, 'green');
+        for (let i = 0; i < 6; i++) {
+          setTimeout(() => {
+            spawnPacket('e-pc-gh', '#22d3ee', 620);
+            spawnPacket('e-cf-pc', '#10b981', 740);
+          }, i * 140);
+        }
+      }
+    }
+    prevPcOnline = pcNowOnline;
+
+    liveData = next;
+    const tPill = document.getElementById('trafficPill');
+    if (tPill) {
+      tPill.textContent = liveReqPerMin > 0
+        ? `● Live Traffic: ${liveReqPerMin} req/min (+${liveLastDelta})`
+        : '● Live Traffic: idle (0 req/min)';
+      tPill.style.borderColor = liveReqPerMin >= 30 ? 'rgba(244,63,94,0.65)' : liveReqPerMin > 0 ? 'rgba(16,185,129,0.55)' : 'rgba(34,211,238,0.28)';
+      tPill.style.color = liveReqPerMin >= 30 ? '#fda4af' : liveReqPerMin > 0 ? '#6ee7b7' : '#67e8f9';
+    }
+
     document.getElementById('modePill').textContent = 'LIVE TELEMETRY';
     document.getElementById('modePill').className = 'pill ok';
     document.getElementById('lastCheckPill').textContent = `Updated ${new Date().toLocaleTimeString()}`;
-    addLog(`Probe OK: path=${liveData.activeCatalogPath}, quota=${liveData.quota.used}/${liveData.quota.limit}, tg=${liveData.tgBridge.online ? 'UP' : 'DOWN'}`, 'green');
+    addLog(`Probe OK: path=${liveData.activeCatalogPath}, req=${liveData.quota.used}, pc=${pcNowOnline ? `${liveData.pcNode.latencyMs}ms` : 'OFF'}`, 'green');
   } catch {
     document.getElementById('modePill').textContent = 'DEMO PREVIEW';
     document.getElementById('modePill').className = 'pill warn';
@@ -775,8 +934,15 @@ function tick(now) {
     }
   }
 
+  // Scale packet spawn rate dynamically by REAL live traffic rate!
+  const spawnInterval = scenario === 'live'
+    ? liveReqPerMin >= 60 ? 180
+      : liveReqPerMin >= 20 ? 320
+      : liveReqPerMin >= 1 ? 580
+      : 1950 // calm heartbeat when idle (0 new requests)
+    : 480;
   spawnTimer += dt;
-  if (spawnTimer > 560) {
+  if (spawnTimer > spawnInterval) {
     spawnTimer = 0;
     if (scenario === 'quota') {
       spawnPacket('e-user-cf', '#f43f5e', 900, 'HTTP 429 blocked — monthly 1M quota reached', 'red');
@@ -858,7 +1024,7 @@ document.getElementById('tourBtn').addEventListener('click', (e) => {
 document.getElementById('refreshBtn').addEventListener('click', () => refreshLive());
 
 refreshLive();
-setInterval(refreshLive, 10000);
+setInterval(refreshLive, 5000);
 requestAnimationFrame(tick);
 </script>
 </body>
