@@ -104,6 +104,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.lumina.stream.R
@@ -174,13 +176,27 @@ fun LuminaVideoPlayer(
                 bufferProfile.playbackMs,
                 bufferProfile.rebufferMs
             )
+            .setBackBuffer(30_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val httpFactory = OkHttpDataSource.Factory(network.streamClient)
         val dsFactory = DefaultDataSource.Factory(context, httpFactory)
 
+        // Resilient retry policy for unstable / fluctuating mobile internet
+        val resilientErrorPolicy = object : DefaultLoadErrorHandlingPolicy(8) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val baseDelay = super.getRetryDelayMsFor(loadErrorInfo)
+                if (baseDelay == C.TIME_UNSET) return C.TIME_UNSET
+                return minOf(5_000L, 600L * loadErrorInfo.errorCount)
+            }
+        }
+
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dsFactory)
+                    .setLoadErrorHandlingPolicy(resilientErrorPolicy)
+            )
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -199,6 +215,21 @@ fun LuminaVideoPlayer(
             }
     }
 
+    // Keep screen ALWAYS awake while video is playing OR in fullscreen (never turn off mid-movie!)
+    DisposableEffect(isPlaying, isFullscreen) {
+        val window = activity?.window
+        if (window != null) {
+            if (isPlaying || isFullscreen) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        onDispose {
+            // Handled cleanly on state change & watch screen dispose
+        }
+    }
+
     // Apply orientation & immersive system bars cleanly when fullscreen changes
     DisposableEffect(isFullscreen, portraitFullscreen) {
         val window = activity?.window
@@ -215,13 +246,15 @@ fun LuminaVideoPlayer(
                 }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (!isPlaying) {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
         onDispose {
             val w = activity?.window
-            if (w != null && !isFullscreen) {
+            if (w != null && !isFullscreen && !isPlaying) {
                 w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
@@ -373,11 +406,15 @@ fun LuminaVideoPlayer(
                     (error.message?.contains("429") == true)
                 ) {
                     errorMsg = "Monthly request limit completed. Tap Check Status."
-                } else if (autoReconnect && !isOffline && retryCount < 2 &&
+                } else if (autoReconnect && !isOffline && retryCount < 6 &&
                     (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
                 ) {
                     retryCount += 1
+                    errorMsg = null
+                    isBuffering = true
                 } else {
                     errorMsg = if (isOffline) {
                         "Unable to play offline copy. Try re-downloading."

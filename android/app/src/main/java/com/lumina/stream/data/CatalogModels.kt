@@ -143,9 +143,9 @@ data class HistoryEntry(
 )
 
 enum class BufferProfile(val label: String, val minMs: Int, val maxMs: Int, val playbackMs: Int, val rebufferMs: Int) {
-    FAST("Fast Start", 10_000, 30_000, 1_500, 3_000),
-    BALANCED("Balanced", 18_000, 60_000, 2_500, 5_000),
-    STABLE("Unstable Net", 30_000, 120_000, 4_500, 8_000)
+    FAST("Fast Start", 12_000, 45_000, 1_500, 2_500),
+    BALANCED("Balanced", 25_000, 90_000, 2_000, 3_500),
+    STABLE("Unstable Net", 40_000, 180_000, 3_500, 5_500)
 }
 
 enum class DataMode(val label: String, val subtitle: String) {

@@ -895,7 +895,7 @@ class OfflineVaultManager(
 
     companion object {
         private const val BLOCK_SIZE = 4L * 1024L * 1024L // 4 MB chunks matching Worker
-        private const val PREFETCH_COUNT = 3 // 3 concurrent chunks keep pipe 100% full
-        private const val MAX_CHUNK_RETRIES = 10
+        private const val PREFETCH_COUNT = 5 // 5 concurrent chunks saturate mobile broadband cleanly across all sources
+        private const val MAX_CHUNK_RETRIES = 12
     }
 }

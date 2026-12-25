@@ -27,6 +27,56 @@ class CatalogRepository(
     }
 
     suspend fun syncLive(fresh: Boolean = false): Result<CatalogDatabase> = withContext(Dispatchers.IO) {
+        val freshQuery = if (fresh) "&fresh=1" else ""
+        val metaFresh = if (fresh) "?fresh=1" else ""
+
+        // Priority 1: New O(1) paginated backend (Home PC SQLite -> R2 1GB Meta -> GitHub Shards)
+        runCatching {
+            val metaReq = Request.Builder()
+                .url("${network.baseUrl}/api/catalog/meta$metaFresh")
+                .header("Cache-Control", "no-cache")
+                .header("X-Lumina-App", "android")
+                .get()
+                .build()
+            val metaBody = network.apiClient.newCall(metaReq).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()
+            } ?: return@runCatching null
+
+            val metaObj = JSONObject(metaBody)
+            val totalPages = metaObj.optInt("totalPagesAll", 1).coerceAtLeast(1)
+            val allItemsArr = JSONArray()
+            for (p in 1..totalPages) {
+                val pageReq = Request.Builder()
+                    .url("${network.baseUrl}/api/catalog/page?category=all&page=$p$freshQuery")
+                    .header("Cache-Control", "no-cache")
+                    .header("X-Lumina-App", "android")
+                    .get()
+                    .build()
+                val pageBody = network.apiClient.newCall(pageReq).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    res.body?.string()
+                } ?: break
+                val pageObj = JSONObject(pageBody)
+                val arr = pageObj.optJSONArray("items") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    allItemsArr.put(arr.get(i))
+                }
+            }
+            if (allItemsArr.length() > 0) {
+                metaObj.put("items", allItemsArr)
+                val combined = metaObj.toString()
+                val db = parseCatalog(combined)
+                if (db.items.isNotEmpty()) {
+                    backupFile.parentFile?.mkdirs()
+                    backupFile.writeText(combined)
+                    return@withContext Result.success(db)
+                }
+            }
+            null
+        }
+
+        // Fallback: legacy monolithic /data/catalog.json
         val url = if (fresh) "${network.baseUrl}/data/catalog.json?fresh=1"
         else "${network.baseUrl}/data/catalog.json"
         val req = Request.Builder()
