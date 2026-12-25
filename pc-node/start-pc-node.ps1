@@ -74,7 +74,7 @@ if ($env:CLOUDFLARED_TOKEN -and $CfExe) {
     while ($true) {
       Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Starting cloudflared tunnel..." -ErrorAction SilentlyContinue
       & $exe tunnel run --token $token 2>&1 | Out-Null
-      Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] cloudflared exited — restarting in 5s" -ErrorAction SilentlyContinue
+      Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] cloudflared exited - restarting in 5s" -ErrorAction SilentlyContinue
       Start-Sleep -Seconds 5
     }
   } -ArgumentList $CfExe, $CfToken, $LogFile | Out-Null
@@ -96,7 +96,7 @@ if ($env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
       while ($true) {
         Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Starting Home PC TG Bridge (:8790)..." -ErrorAction SilentlyContinue
         & $node server.mjs 2>&1 | Out-Null
-        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] TG Bridge exited — restarting in 5s" -ErrorAction SilentlyContinue
+        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] TG Bridge exited - restarting in 5s" -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 5
       }
     } -ArgumentList $NodeExe, $TgDir, $env:TG_API_ID, $env:TG_API_HASH, $env:TG_PC_SESSION, $env:TG_BRIDGE_PC_KEY, $LogFile | Out-Null
@@ -121,6 +121,6 @@ Start-Job -ScriptBlock {
 while ($true) {
   Write-BootLog "[RUN] Starting pc-node server.mjs on :$Port..."
   & $NodeExe (Join-Path $ScriptDir "server.mjs") 2>&1 | Out-Null
-  Write-BootLog "[WARN] pc-node exited (code=$LASTEXITCODE) — restarting in 3s..."
+  Write-BootLog "[WARN] pc-node exited (code=$LASTEXITCODE) - restarting in 3s..."
   Start-Sleep -Seconds 3
 }
