@@ -466,8 +466,28 @@ async function commitAtomicFiles(
   );
   const baseTreeSha = commitData.tree.sha;
 
+  // Guard against GitHub API 422 GitRPC::BadObjectState when deleting a shard path
+  // that does not exist yet in the repository's base tree.
+  let effectiveFiles = files;
+  if (files.some((f) => f.delete)) {
+    try {
+      const existingTree = await ghFetchJson<{
+        tree?: Array<{ path?: string; type?: string }>;
+      }>(`${base}/git/trees/${baseTreeSha}?recursive=1`, token);
+      const existingPaths = new Set(
+        (existingTree.tree || [])
+          .filter((entry) => entry.type === 'blob' && typeof entry.path === 'string')
+          .map((entry) => entry.path as string)
+      );
+      effectiveFiles = files.filter((f) => !f.delete || existingPaths.has(f.path));
+    } catch {
+      // If tree inspection fails, skip optional shard deletes instead of failing the whole commit
+      effectiveFiles = files.filter((f) => !f.delete);
+    }
+  }
+
   const blobs = await Promise.all(
-    files.map(async (file) => {
+    effectiveFiles.map(async (file) => {
       if (file.delete) {
         return {
           path: file.path,
