@@ -104,7 +104,7 @@ if ($env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
   }
 }
 
-# 3. Resilient catch-up sync loop (retries every 30s until internet is back after power cut, then every 5 min!)
+# 3. Resilient catch-up sync loop (checks every 60s, writes only when version changes! Retries every 20s if offline)
 Start-Job -ScriptBlock {
   param($node, $dir, $log)
   Set-Location $dir
@@ -112,8 +112,10 @@ Start-Job -ScriptBlock {
   while ($true) {
     $out = & $node sync.mjs 2>&1
     $ok = ($LASTEXITCODE -eq 0)
-    Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] sync exit=$LASTEXITCODE :: $($out -join ' ')" -ErrorAction SilentlyContinue
-    if ($ok) { Start-Sleep -Seconds 300 } else { Start-Sleep -Seconds 30 }
+    if ($out -and -not (($out -join ' ') -match 'Up-to-date')) {
+      Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] sync exit=$LASTEXITCODE :: $($out -join ' ')" -ErrorAction SilentlyContinue
+    }
+    if ($ok) { Start-Sleep -Seconds 60 } else { Start-Sleep -Seconds 20 }
   }
 } -ArgumentList $NodeExe, $ScriptDir, $LogFile | Out-Null
 

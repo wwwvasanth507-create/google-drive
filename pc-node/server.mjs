@@ -383,13 +383,23 @@ const server = http.createServer(async (req, res) => {
       const nowIso = new Date().toISOString();
       const items = Array.isArray(body.items) ? body.items : [];
       const vault = body.vault && typeof body.vault === 'object' ? body.vault : {};
+      const replaceAll = Boolean(body.replaceAll);
 
       if (db) {
+        let deletedItems = 0;
+        let deletedVault = 0;
         db.exec('BEGIN IMMEDIATE');
         try {
           if (body.meta && typeof body.meta === 'object') {
             db.prepare('INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at')
               .run('site_meta', JSON.stringify(body.meta), nowIso);
+          }
+          if (replaceAll && items.length > 0) {
+            const prevItemsCnt = Number(db.prepare('SELECT COUNT(*) AS cnt FROM items').get()?.cnt || 0);
+            const prevVaultCnt = Number(db.prepare('SELECT COUNT(*) AS cnt FROM vault').get()?.cnt || 0);
+            db.exec('DELETE FROM items; DELETE FROM vault;');
+            deletedItems = Math.max(0, prevItemsCnt - items.length);
+            deletedVault = Math.max(0, prevVaultCnt - Object.keys(vault).length);
           }
           const upsertItem = db.prepare(`
             INSERT INTO items (slug, title, title_lower, category, category_key, year, hidden, sort_order, json, updated_at)
@@ -427,21 +437,31 @@ const server = http.createServer(async (req, res) => {
           db.exec('ROLLBACK');
           throw txErr;
         }
-        return sendJson(res, 200, { ok: true, mode: storageMode, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
+        return sendJson(res, 200, {
+          ok: true,
+          mode: storageMode,
+          replaceAll,
+          upsertedItems: items.length,
+          upsertedVault: Object.keys(vault).length,
+          deletedItems,
+          deletedVault,
+        });
       }
 
       const prev = loadFallback();
-      const bySlug = new Map((prev.catalog.items || []).map((i) => [i.slug, i]));
+      const bySlug = replaceAll && items.length > 0
+        ? new Map()
+        : new Map((prev.catalog.items || []).map((i) => [i.slug, i]));
       for (const it of items) if (it?.slug) bySlug.set(it.slug, it);
       const nextCatalog = {
         ...prev.catalog,
         ...(body.meta || {}),
         items: Array.from(bySlug.values()),
       };
-      const nextVault = { ...prev.vault, ...vault };
+      const nextVault = replaceAll && items.length > 0 ? { ...vault } : { ...prev.vault, ...vault };
       atomicWriteJson(FALLBACK_CATALOG_FILE, nextCatalog);
       atomicWriteJson(FALLBACK_VAULT_FILE, nextVault);
-      return sendJson(res, 200, { ok: true, mode: storageMode, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
+      return sendJson(res, 200, { ok: true, mode: storageMode, replaceAll, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
     }
 
     return sendJson(res, 404, { error: 'Not found' });

@@ -1,10 +1,15 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 // Two-way sync script:
-// 1. Pulls latest catalog & vault from GitHub cloud mirror into local 150 GB SQLite WAL PC node.
-// 2. If R2_SYNC_URL + ADMIN_SYNC_KEY are set, pushes sharded metadata straight into Cloudflare R2 (1 GiB cap!).
+// 1. Pulls latest catalog & vault from GitHub cloud mirror into local 150 GB SQLite WAL PC node (FULL reconciliation: removes deleted videos!).
+// 2. If R2_SYNC_URL + ADMIN_SYNC_KEY are set, syncs ONLY changed/deleted shards to Cloudflare R2 (1 GiB cap!).
 const PC_NODE_URL = (process.env.PC_NODE_URL || 'http://127.0.0.1:8788').replace(/\/+$/, '');
 const PC_NODE_KEY = String(process.env.PC_NODE_KEY || '').trim();
 const R2_SYNC_URL = (process.env.R2_SYNC_URL || '').replace(/\/+$/, '');
 const ADMIN_SYNC_KEY = String(process.env.ADMIN_SYNC_KEY || PC_NODE_KEY || '').trim();
+const DATA_DIR = path.resolve(process.env.LUMINA_DATA_DIR || './lumina-data');
+const STATE_FILE = path.join(DATA_DIR, 'sync-state.json');
 const REPO_RAW_BASE =
   process.env.LUMINA_RAW_BASE ||
   'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
@@ -146,13 +151,41 @@ function buildShardFiles(catalog, vault) {
   return files;
 }
 
-async function syncToR2(catalog, vault) {
-  if (!R2_SYNC_URL || !ADMIN_SYNC_KEY) return;
+function loadSyncState() {
+  try {
+    if (fs.existsSync(STATE_FILE)) return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    // Ignore corrupt state file
+  }
+  return { lastVersion: '', lastR2Version: '', r2Paths: [] };
+}
+
+function saveSyncState(state) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${STATE_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state), 'utf8');
+    fs.renameSync(tmp, STATE_FILE);
+  } catch {
+    // Ignore
+  }
+}
+
+async function syncToR2(catalog, vault, prevState) {
+  if (!R2_SYNC_URL || !ADMIN_SYNC_KEY) return prevState;
   const files = buildShardFiles(catalog, vault);
+  const nextPaths = files.map((f) => f.path);
+  const nextSet = new Set(nextPaths);
+  const deletedFiles = (prevState.r2Paths || [])
+    .filter((p) => !nextSet.has(p))
+    .map((p) => ({ path: p, delete: true }));
+
+  const allOps = [...files, ...deletedFiles];
   const chunkSize = 100;
   let written = 0;
-  for (let i = 0; i < files.length; i += chunkSize) {
-    const batch = files.slice(i, i + chunkSize);
+  let deleted = 0;
+  for (let i = 0; i < allOps.length; i += chunkSize) {
+    const batch = allOps.slice(i, i + chunkSize);
     const res = await fetch(`${R2_SYNC_URL}/api/admin/r2-meta/sync`, {
       method: 'POST',
       headers: {
@@ -167,40 +200,52 @@ async function syncToR2(catalog, vault) {
     }
     const data = await res.json();
     written += Number(data.written || 0);
+    deleted += Number(data.deleted || 0);
   }
-  console.log(`[sync] R2 Metadata OK: ${written} shards synced (1 GiB cap enforced).`);
+  console.log(`[sync] R2 Metadata OK: ${written} written, ${deleted} deleted (1 GiB cap enforced).`);
+  return { ...prevState, lastR2Version: catalog.version || '', r2Paths: nextPaths };
 }
 
 async function syncOnce() {
   const ts = Date.now();
+  const prevState = loadSyncState();
   const [metaRes, catalogRes, vaultRes] = await Promise.all([
-    fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${ts}`).catch(() => null),
-    fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${ts}`),
-    fetch(`${REPO_RAW_BASE}/src/worker/vault.json?t=${ts}`).catch(() => null),
+    fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
+    fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${ts}`, { cache: 'no-store' }),
+    fetch(`${REPO_RAW_BASE}/src/worker/vault.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
   ]);
 
   if (!catalogRes.ok) {
     throw new Error(`Cloud catalog fetch failed: HTTP ${catalogRes.status}`);
   }
   const catalog = await catalogRes.json();
+  const curVersion = String(catalog.version || '');
   const meta =
     metaRes && metaRes.ok
       ? await metaRes.json()
       : {
-          version: catalog.version,
+          version: curVersion,
           streamBaseUrl: catalog.streamBaseUrl,
           heroTitle: catalog.heroTitle,
           heroSlugs: catalog.heroSlugs,
           siteConfig: catalog.siteConfig,
         };
   const vault = vaultRes && vaultRes.ok ? await vaultRes.json() : {};
+  const itemCount = Array.isArray(catalog.items) ? catalog.items.length : 0;
+  const sig = `${curVersion}:${itemCount}:${Object.keys(vault).length}`;
+
+  if (prevState.lastVersion === sig && prevState.lastR2Version === sig) {
+    console.log(`[sync] Up-to-date (${sig}) — no writes needed.`);
+    return;
+  }
 
   const pushRes = await fetch(`${PC_NODE_URL}/sync/push`, {
     method: 'POST',
     headers: pcHeaders,
     body: JSON.stringify({
+      replaceAll: true,
       meta: {
-        version: meta.version || catalog.version,
+        version: curVersion,
         streamBaseUrl: meta.streamBaseUrl,
         heroTitle: meta.heroTitle,
         heroSlugs: meta.heroSlugs,
@@ -216,9 +261,10 @@ async function syncOnce() {
     throw new Error(`PC sync push failed (${pushRes.status}): ${errText}`);
   }
   const result = await pushRes.json();
-  console.log(`[sync] PC OK (${result.mode}): ${result.upsertedItems} items, ${result.upsertedVault} vault entries synced.`);
+  console.log(`[sync] PC OK (${result.mode}, replaceAll=true): ${result.upsertedItems} items, ${result.upsertedVault} vault, removed ${result.deletedItems || 0} stale items.`);
 
-  await syncToR2(catalog, vault);
+  const afterR2 = await syncToR2(catalog, vault, { ...prevState, lastVersion: sig });
+  saveSyncState({ ...afterR2, lastVersion: sig, lastR2Version: sig });
 }
 
 syncOnce().catch((err) => {
