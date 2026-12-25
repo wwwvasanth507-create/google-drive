@@ -6,7 +6,11 @@ on:
       - main
     paths-ignore:
       - 'public/data/catalog.json'
+      - 'public/data/meta.json'
+      - 'public/data/pages/**'
+      - 'public/data/search/**'
       - 'src/worker/vault.json'
+      - 'src/worker/vault-shards/**'
       - 'public/posters/**'
       - '*.md'
   workflow_dispatch:

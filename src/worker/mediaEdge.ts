@@ -2,10 +2,14 @@ import vaultData from './vault.json';
 import {
   DEFAULT_MONTHLY_R2_LIMIT,
   getR2QuotaStatus,
+  recordR2LruMiss,
   recordR2Request,
+  reserveR2LruSlot,
+  touchR2LruHit,
   type QuotaRuntimeConfig,
 } from './r2Quota';
 import type { R2QuotaStatus, SiteConfig } from '../shared/catalog';
+import { vaultShardPath } from '../shared/sharding';
 
 export interface TgMediaPart {
   msgId: number;
@@ -34,7 +38,18 @@ export interface MediaEnv {
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
 const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
 let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> } | null = null;
+const vaultShardCache = new Map<string, { expiresAt: number; value: VaultMediaSource | null }>();
+const MAX_VAULT_SHARD_CACHE = 500;
+const VAULT_SHARD_TTL_MS = 60_000;
 let liveQuotaCfgCache: { expiresAt: number; cfg: QuotaRuntimeConfig } | null = null;
+
+function setVaultShardCached(slug: string, value: VaultMediaSource | null): void {
+  if (vaultShardCache.size >= MAX_VAULT_SHARD_CACHE) {
+    const oldest = vaultShardCache.keys().next().value;
+    if (oldest !== undefined) vaultShardCache.delete(oldest);
+  }
+  vaultShardCache.set(slug, { expiresAt: Date.now() + VAULT_SHARD_TTL_MS, value });
+}
 
 async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
   const now = Date.now();
@@ -46,9 +61,15 @@ async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
     limit: DEFAULT_MONTHLY_R2_LIMIT,
   };
   try {
-    const res = await fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, {
-      signal: AbortSignal.timeout(3000),
+    // Prefer tiny sharded meta.json (~2 KB) over full catalog.json
+    let res = await fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${Math.floor(now / 30000)}`, {
+      signal: AbortSignal.timeout(2500),
     });
+    if (!res.ok) {
+      res = await fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, {
+        signal: AbortSignal.timeout(3000),
+      });
+    }
     if (res.ok) {
       const parsed = (await res.json()) as { siteConfig?: SiteConfig };
       const sc = parsed.siteConfig || {};
@@ -100,6 +121,28 @@ function quotaExceededResponse(status: R2QuotaStatus): Response {
 
 async function resolveVaultSource(slug: string): Promise<VaultMediaSource | undefined> {
   const now = Date.now();
+  const cachedShard = vaultShardCache.get(slug);
+  if (cachedShard && now < cachedShard.expiresAt && cachedShard.value) {
+    return cachedShard.value;
+  }
+
+  // O(1) per-slug vault shard (~300 bytes) — constant speed at any catalog size
+  try {
+    const shardRes = await fetch(
+      `${REPO_RAW_BASE}/${vaultShardPath(slug)}?t=${Math.floor(now / VAULT_SHARD_TTL_MS)}`,
+      { signal: AbortSignal.timeout(3000) }
+    );
+    if (shardRes.ok) {
+      const parsed = (await shardRes.json()) as VaultMediaSource;
+      if (parsed && parsed.mimeType) {
+        setVaultShardCached(slug, parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall through cleanly to monolithic vault.json fallback
+  }
+
   if (liveVaultCache && now < liveVaultCache.expiresAt) {
     return liveVaultCache.data[slug];
   }
@@ -622,13 +665,15 @@ async function getOrFetchBlock(
   blockIndex: number,
   tier: YouTubeTier,
   track: MediaTrackKind,
-  env?: MediaEnv
+  env?: MediaEnv,
+  ctx?: ExecutionContext
 ): Promise<BlockData> {
   const blockStart = blockIndex * BLOCK_SIZE;
   const blockEnd = blockStart + BLOCK_SIZE - 1;
   const sig = sourceFingerprint(source);
   const variant = source.youtubeId ? `v6/${sig}/${tier}/${track}` : `v6/${sig}`;
   const cacheUrl = `https://lumina-edge-cache.internal/${variant}/${encodeURIComponent(slug)}/b/${blockIndex}`;
+  const r2CacheKey = `lru/${variant}/${slug}/b/${blockIndex}`;
   const cacheKey = new Request(cacheUrl, { method: 'GET' });
   const edgeCache = getEdgeCache();
 
@@ -654,6 +699,38 @@ async function getOrFetchBlock(
     }
   }
 
+  // Layer 2: 8 GiB hard-capped R2 Hot LRU Video Cache (only active when MEDIA_BUCKET is bound!)
+  if (env?.MEDIA_BUCKET && !source.youtubeId) {
+    try {
+      const r2Obj = await env.MEDIA_BUCKET.get(r2CacheKey);
+      if (r2Obj) {
+        const buffer = await r2Obj.arrayBuffer();
+        const totalHeader = Number(r2Obj.customMetadata?.totalSize);
+        const totalSize =
+          Number.isFinite(totalHeader) && totalHeader > 0
+            ? totalHeader
+            : blockStart + buffer.byteLength;
+        const touchTask = touchR2LruHit(env.R2_QUOTA, r2CacheKey);
+        if (ctx) ctx.waitUntil(touchTask);
+        else void touchTask;
+        return {
+          buffer,
+          totalSize,
+          blockStart,
+          blockEnd: blockStart + buffer.byteLength - 1,
+          mimeType: r2Obj.httpMetadata?.contentType || source.mimeType,
+          ext: r2Obj.customMetadata?.ext || source.ext,
+        };
+      } else {
+        const missTask = recordR2LruMiss(env.R2_QUOTA);
+        if (ctx) ctx.waitUntil(missTask);
+        else void missTask;
+      }
+    } catch {
+      // Fall through cleanly to origin
+    }
+  }
+
   const flightKey = `${slug}:${variant}:${blockIndex}`;
   const existingFlight = inFlightBlocks.get(flightKey);
   if (existingFlight) {
@@ -662,6 +739,32 @@ async function getOrFetchBlock(
 
   const promise = (async () => {
     const data = await fetchUpstreamBlock(slug, source, blockStart, blockEnd, tier, track, env);
+
+    // Promote active non-YouTube block into 8 GiB hard-capped R2 LRU Cache in background
+    if (env?.MEDIA_BUCKET && !source.youtubeId && data.buffer.byteLength > 0 && data.buffer.byteLength <= BLOCK_SIZE) {
+      const copyBuf = data.buffer.slice(0);
+      const putTask = (async () => {
+        try {
+          const evictKeys = await reserveR2LruSlot(env.R2_QUOTA, r2CacheKey, copyBuf.byteLength);
+          if (evictKeys.length > 0 && env.MEDIA_BUCKET) {
+            await env.MEDIA_BUCKET.delete(evictKeys);
+          }
+          if (env.MEDIA_BUCKET) {
+            await env.MEDIA_BUCKET.put(r2CacheKey, copyBuf, {
+              httpMetadata: { contentType: data.mimeType || source.mimeType },
+              customMetadata: {
+                totalSize: String(data.totalSize),
+                ext: data.ext || source.ext || 'mp4',
+              },
+            });
+          }
+        } catch {
+          // Never interrupt playback if background cache write fails
+        }
+      })();
+      if (ctx) ctx.waitUntil(putTask);
+      else void putTask;
+    }
 
     if (edgeCache && data.buffer.byteLength > 0) {
       const cacheHeaders: Record<string, string> = {
@@ -693,7 +796,8 @@ async function getOrFetchBlock(
 async function handleMediaStream(
   request: Request,
   slug: string,
-  env?: MediaEnv
+  env?: MediaEnv,
+  ctx?: ExecutionContext
 ): Promise<Response> {
   const source = await resolveVaultSource(slug);
   if (!source) {
@@ -731,7 +835,7 @@ async function handleMediaStream(
     const { start, end: requestedEnd } = parseRangeHeader(request.headers.get('Range'));
     const blockIndex = Math.floor(start / BLOCK_SIZE);
 
-    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track, env);
+    const block = await getOrFetchBlock(slug, source, blockIndex, tier, track, env, ctx);
 
     if (start >= block.totalSize) {
       return new Response(null, {
@@ -862,7 +966,8 @@ async function handleSourceInfo(slug: string, env?: MediaEnv): Promise<Response>
 async function handleInAppDownload(
   request: Request,
   slug: string,
-  env?: MediaEnv
+  env?: MediaEnv,
+  ctx?: ExecutionContext
 ): Promise<Response> {
   const source = await resolveVaultSource(slug);
   if (!source) {
@@ -874,7 +979,7 @@ async function handleInAppDownload(
     return jsonError('DOWNLOAD_NOT_ALLOWED_FOR_SOURCE', 403);
   }
 
-  const streamRes = await handleMediaStream(request, slug, env);
+  const streamRes = await handleMediaStream(request, slug, env, ctx);
   if (!streamRes.ok && streamRes.status !== 206) {
     return streamRes;
   }
@@ -890,7 +995,11 @@ async function handleInAppDownload(
   });
 }
 
-export async function handleApiRequest(request: Request, env?: MediaEnv): Promise<Response | null> {
+export async function handleApiRequest(
+  request: Request,
+  env?: MediaEnv,
+  ctx?: ExecutionContext
+): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
 
@@ -913,12 +1022,12 @@ export async function handleApiRequest(request: Request, env?: MediaEnv): Promis
 
   const downloadMatch = path.match(/^\/api\/download\/([a-z0-9-]+)$/);
   if (downloadMatch?.[1]) {
-    return handleInAppDownload(request, downloadMatch[1], env);
+    return handleInAppDownload(request, downloadMatch[1], env, ctx);
   }
 
   const mediaMatch = path.match(/^\/api\/v\/([a-z0-9-]+)$/);
   if (mediaMatch?.[1]) {
-    return handleMediaStream(request, mediaMatch[1], env);
+    return handleMediaStream(request, mediaMatch[1], env, ctx);
   }
 
   if (path === '/api/quota') {

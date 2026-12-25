@@ -31,6 +31,7 @@ import {
 import { CinemaPlayer } from './CinemaPlayer';
 import type { SharedViewProps } from './DesktopView';
 import { PosterCard } from './PosterCard';
+import { LoadMoreBar } from './LoadMoreBar';
 
 function getUniqueChips(values: Array<string | undefined>): string[] {
   const seen = new Set<string>();
@@ -98,6 +99,10 @@ export function MobileView(props: SharedViewProps) {
     onProgressUpdate,
     onRemoveContinue,
     onClearHistory,
+    totalCatalogItems,
+    hasMorePages,
+    loadingMore,
+    onLoadMore,
   } = props;
 
   const [selectedSeason, setSelectedSeason] = useState<number>(activeItem.season || 1);
@@ -420,7 +425,11 @@ export function MobileView(props: SharedViewProps) {
             <section className="mob-section">
               <div className="mob-sec-head">
                 <h2>{activeCategory === 'All' ? exploreHeading : activeCategory}</h2>
-                <span>{filteredShows.length}</span>
+                <span>
+                  {typeof totalCatalogItems === 'number' && totalCatalogItems > filteredShows.length && !searchQuery && !activeTag
+                    ? totalCatalogItems.toLocaleString()
+                    : filteredShows.length}
+                </span>
               </div>
               {loading ? (
                 <div className="mob-grid">
@@ -429,21 +438,32 @@ export function MobileView(props: SharedViewProps) {
                   ))}
                 </div>
               ) : filteredShows.length > 0 ? (
-                <div className="mob-grid">
-                  {filteredShows.map((show) => (
-                    <PosterCard
-                      key={show.id}
-                      show={show}
-                      isActive={show.episodes.some((e) => e.slug === activeItem.slug)}
-                      isBookmarked={watchlistIds.has(show.id)}
-                      progressEntry={watchProgress[show.primaryItem.slug]}
-                      compact
-                      onPlay={onPlayShow}
-                      onInfo={onOpenInfo}
-                      onToggleBookmark={onToggleBookmark}
+                <>
+                  <div className="mob-grid">
+                    {filteredShows.map((show) => (
+                      <PosterCard
+                        key={show.id}
+                        show={show}
+                        isActive={show.episodes.some((e) => e.slug === activeItem.slug)}
+                        isBookmarked={watchlistIds.has(show.id)}
+                        progressEntry={watchProgress[show.primaryItem.slug]}
+                        compact
+                        onPlay={onPlayShow}
+                        onInfo={onOpenInfo}
+                        onToggleBookmark={onToggleBookmark}
+                      />
+                    ))}
+                  </div>
+                  {onLoadMore && !searchQuery && !activeTag && (
+                    <LoadMoreBar
+                      hasMore={Boolean(hasMorePages)}
+                      loadingMore={Boolean(loadingMore)}
+                      loadedCount={filteredShows.length}
+                      totalCount={totalCatalogItems}
+                      onLoadMore={onLoadMore}
                     />
-                  ))}
-                </div>
+                  )}
+                </>
               ) : (
                 <div className="lm-empty-state">
                   <Film size={32} />

@@ -1,0 +1,454 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const PORT = Number(process.env.PORT || 8788);
+const DATA_DIR = path.resolve(process.env.LUMINA_DATA_DIR || './lumina-data');
+const DB_PATH = path.join(DATA_DIR, 'lumina-metadata.sqlite');
+const NODE_KEY = String(process.env.PC_NODE_KEY || '').trim();
+const PAGE_SIZE = 50;
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Node.js 22.5+ built-in zero-dependency SQLite (power-cut safe with WAL + synchronous=FULL)
+let db = null;
+let storageMode = 'sqlite-wal';
+
+try {
+  const { DatabaseSync } = await import('node:sqlite');
+  db = new DatabaseSync(DB_PATH);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS items (
+      slug TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      title_lower TEXT NOT NULL,
+      category TEXT NOT NULL,
+      category_key TEXT NOT NULL,
+      year TEXT NOT NULL DEFAULT '',
+      hidden INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_items_cat_order ON items (hidden, category_key, sort_order, slug);
+    CREATE INDEX IF NOT EXISTS idx_items_title ON items (hidden, title_lower);
+    CREATE TABLE IF NOT EXISTS vault (
+      slug TEXT PRIMARY KEY,
+      json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+} catch (err) {
+  console.warn('[pc-node] node:sqlite unavailable (use Node.js 22.5+); running JSON fallback mode:', err?.message);
+  storageMode = 'json-fallback';
+}
+
+const FALLBACK_CATALOG_FILE = path.join(DATA_DIR, 'catalog-fallback.json');
+const FALLBACK_VAULT_FILE = path.join(DATA_DIR, 'vault-fallback.json');
+
+function normalizeCategoryKey(category) {
+  return (
+    String(category || 'uncategorized')
+      .trim()
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'uncategorized'
+  );
+}
+
+function timingSafeEqualStr(a, b) {
+  const ab = Buffer.from(String(a || ''));
+  const bb = Buffer.from(String(b || ''));
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
+function checkAuth(req) {
+  if (!NODE_KEY) return true;
+  const provided = String(req.headers['x-lumina-pc-key'] || '');
+  return timingSafeEqualStr(provided, NODE_KEY);
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJsonBody(req, maxBytes = 20 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > maxBytes) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function atomicWriteJson(filePath, data) {
+  const tmp = `${filePath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+function loadFallback() {
+  const catalog = fs.existsSync(FALLBACK_CATALOG_FILE)
+    ? JSON.parse(fs.readFileSync(FALLBACK_CATALOG_FILE, 'utf8'))
+    : { version: '1.0.0', items: [] };
+  const vault = fs.existsSync(FALLBACK_VAULT_FILE)
+    ? JSON.parse(fs.readFileSync(FALLBACK_VAULT_FILE, 'utf8'))
+    : {};
+  return { catalog, vault };
+}
+
+function getDbSizeBytes() {
+  let total = 0;
+  for (const f of [DB_PATH, `${DB_PATH}-wal`, FALLBACK_CATALOG_FILE, FALLBACK_VAULT_FILE]) {
+    try {
+      if (fs.existsSync(f)) total += fs.statSync(f).size;
+    } catch {
+      // Ignore stat error
+    }
+  }
+  return total;
+}
+
+function getMetaPayload() {
+  if (db) {
+    const metaRow = db.prepare('SELECT value FROM meta WHERE key = ?').get('site_meta');
+    const baseMeta = metaRow ? JSON.parse(metaRow.value) : { version: '1.0.0' };
+    const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0').get();
+    const totalItems = Number(totalRow?.cnt || 0);
+    const catRows = db
+      .prepare('SELECT category_key, MAX(category) AS label, COUNT(*) AS cnt FROM items WHERE hidden = 0 GROUP BY category_key')
+      .all();
+    const categories = {};
+    for (const r of catRows) {
+      const cnt = Number(r.cnt || 0);
+      categories[r.category_key] = {
+        label: r.label,
+        key: r.category_key,
+        totalItems: cnt,
+        totalPages: Math.max(1, Math.ceil(cnt / PAGE_SIZE)),
+      };
+    }
+    return {
+      version: baseMeta.version || '1.0.0',
+      pageSize: PAGE_SIZE,
+      totalItems,
+      totalPagesAll: Math.max(1, Math.ceil(totalItems / PAGE_SIZE)),
+      categories,
+      updatedAt: new Date().toISOString(),
+      streamBaseUrl: baseMeta.streamBaseUrl,
+      heroTitle: baseMeta.heroTitle,
+      heroSlugs: baseMeta.heroSlugs,
+      siteConfig: baseMeta.siteConfig,
+      node: 'home-pc',
+    };
+  }
+  const { catalog } = loadFallback();
+  const visible = (catalog.items || []).filter((i) => i && i.slug && !i.hidden);
+  const categories = {};
+  for (const i of visible) {
+    const key = normalizeCategoryKey(i.category);
+    const cur = categories[key] || { label: i.category, key, totalItems: 0, totalPages: 1 };
+    cur.totalItems++;
+    cur.totalPages = Math.max(1, Math.ceil(cur.totalItems / PAGE_SIZE));
+    categories[key] = cur;
+  }
+  return {
+    version: catalog.version || '1.0.0',
+    pageSize: PAGE_SIZE,
+    totalItems: visible.length,
+    totalPagesAll: Math.max(1, Math.ceil(visible.length / PAGE_SIZE)),
+    categories,
+    updatedAt: new Date().toISOString(),
+    streamBaseUrl: catalog.streamBaseUrl,
+    heroTitle: catalog.heroTitle,
+    heroSlugs: catalog.heroSlugs,
+    siteConfig: catalog.siteConfig,
+    node: 'home-pc',
+  };
+}
+
+function getPagePayload(categoryParam, pageParam) {
+  const cleanCat = String(categoryParam || 'all').trim();
+  const isAll = !cleanCat || cleanCat.toLowerCase() === 'all';
+  const scopeKey = isAll ? 'all' : normalizeCategoryKey(cleanCat);
+  const page = Math.max(1, Math.floor(Number(pageParam) || 1));
+  const offset = (page - 1) * PAGE_SIZE;
+
+  if (db) {
+    const metaRow = db.prepare('SELECT value FROM meta WHERE key = ?').get('site_meta');
+    const version = (metaRow ? JSON.parse(metaRow.value).version : '1.0.0') || '1.0.0';
+    const totalRow = isAll
+      ? db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0').get()
+      : db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND category_key = ?').get(scopeKey);
+    const totalItems = Number(totalRow?.cnt || 0);
+    const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+    const rows = isAll
+      ? db
+          .prepare('SELECT json FROM items WHERE hidden = 0 ORDER BY sort_order ASC, slug ASC LIMIT ? OFFSET ?')
+          .all(PAGE_SIZE, offset)
+      : db
+          .prepare('SELECT json FROM items WHERE hidden = 0 AND category_key = ? ORDER BY sort_order ASC, slug ASC LIMIT ? OFFSET ?')
+          .all(scopeKey, PAGE_SIZE, offset);
+    const items = rows.map((r) => JSON.parse(r.json));
+    return {
+      version,
+      scope: scopeKey,
+      label: isAll ? 'All' : items[0]?.category || cleanCat,
+      page,
+      pageSize: PAGE_SIZE,
+      totalItems,
+      totalPages,
+      hasMore: page < totalPages,
+      items,
+    };
+  }
+
+  const { catalog } = loadFallback();
+  const visible = (catalog.items || []).filter((i) => i && i.slug && !i.hidden);
+  const filtered = isAll ? visible : visible.filter((i) => normalizeCategoryKey(i.category) === scopeKey);
+  const totalItems = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+  const slice = filtered.slice(offset, offset + PAGE_SIZE);
+  return {
+    version: catalog.version || '1.0.0',
+    scope: scopeKey,
+    label: isAll ? 'All' : slice[0]?.category || cleanCat,
+    page,
+    pageSize: PAGE_SIZE,
+    totalItems,
+    totalPages,
+    hasMore: page < totalPages,
+    items: slice,
+  };
+}
+
+function getSearchPayload(query, categoryParam, pageParam, limitParam) {
+  const qLower = String(query || '').trim().toLowerCase();
+  const cleanCat = String(categoryParam || 'all').trim();
+  const isAll = !cleanCat || cleanCat.toLowerCase() === 'all';
+  const scopeKey = isAll ? 'all' : normalizeCategoryKey(cleanCat);
+  const page = Math.max(1, Math.floor(Number(pageParam) || 1));
+  const limit = Math.min(50, Math.max(1, Math.floor(Number(limitParam) || 24)));
+  const offset = (page - 1) * limit;
+
+  if (!qLower) {
+    const p = getPagePayload(cleanCat, page);
+    return { version: p.version, query, category: cleanCat, page, limit: p.pageSize, totalMatches: p.totalItems, hasMore: p.hasMore, items: p.items };
+  }
+
+  if (db) {
+    const like = `%${qLower}%`;
+    const metaRow = db.prepare('SELECT value FROM meta WHERE key = ?').get('site_meta');
+    const version = (metaRow ? JSON.parse(metaRow.value).version : '1.0.0') || '1.0.0';
+    const totalRow = isAll
+      ? db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND (title_lower LIKE ? OR category_key LIKE ?)').get(like, like)
+      : db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND category_key = ? AND title_lower LIKE ?').get(scopeKey, like);
+    const rows = isAll
+      ? db.prepare('SELECT json FROM items WHERE hidden = 0 AND (title_lower LIKE ? OR category_key LIKE ?) ORDER BY sort_order ASC LIMIT ? OFFSET ?').all(like, like, limit, offset)
+      : db.prepare('SELECT json FROM items WHERE hidden = 0 AND category_key = ? AND title_lower LIKE ? ORDER BY sort_order ASC LIMIT ? OFFSET ?').all(scopeKey, like, limit, offset);
+    const totalMatches = Number(totalRow?.cnt || 0);
+    const items = rows.map((r) => JSON.parse(r.json));
+    return { version, query, category: cleanCat, page, limit, totalMatches, hasMore: offset + items.length < totalMatches, items };
+  }
+
+  const { catalog } = loadFallback();
+  const matches = (catalog.items || []).filter(
+    (i) =>
+      i &&
+      !i.hidden &&
+      (isAll || normalizeCategoryKey(i.category) === scopeKey) &&
+      (String(i.title || '').toLowerCase().includes(qLower) || String(i.category || '').toLowerCase().includes(qLower))
+  );
+  const items = matches.slice(offset, offset + limit);
+  return { version: catalog.version || '1.0.0', query, category: cleanCat, page, limit, totalMatches: matches.length, hasMore: offset + items.length < matches.length, items };
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || '/', `http://localhost:${PORT}`);
+
+    if (url.pathname === '/' || url.pathname === '/health') {
+      const meta = getMetaPayload();
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'lumina-pc-node',
+        mode: storageMode,
+        totalItems: meta.totalItems,
+        version: meta.version,
+        dbSizeBytes: getDbSizeBytes(),
+        uptimeSec: Math.round(process.uptime()),
+      });
+    }
+
+    if (!checkAuth(req)) {
+      return sendJson(res, 403, { error: 'Forbidden' });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/meta') {
+      return sendJson(res, 200, getMetaPayload());
+    }
+
+    if (req.method === 'GET' && url.pathname === '/page') {
+      return sendJson(res, 200, getPagePayload(url.searchParams.get('category'), url.searchParams.get('page')));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/search') {
+      return sendJson(
+        res,
+        200,
+        getSearchPayload(
+          url.searchParams.get('q'),
+          url.searchParams.get('category'),
+          url.searchParams.get('page'),
+          url.searchParams.get('limit')
+        )
+      );
+    }
+
+    if (req.method === 'GET' && url.pathname === '/item') {
+      const slug = String(url.searchParams.get('slug') || '').trim();
+      if (!slug) return sendJson(res, 400, { error: 'Missing slug' });
+      if (db) {
+        const row = db.prepare('SELECT json FROM items WHERE slug = ?').get(slug);
+        if (!row) return sendJson(res, 404, { error: 'Not found' });
+        return sendJson(res, 200, { item: JSON.parse(row.json), source: 'pc-node' });
+      }
+      const { catalog } = loadFallback();
+      const hit = (catalog.items || []).find((i) => i.slug === slug);
+      return hit ? sendJson(res, 200, { item: hit, source: 'pc-node' }) : sendJson(res, 404, { error: 'Not found' });
+    }
+
+    const vaultMatch = url.pathname.match(/^\/vault\/([a-zA-Z0-9_-]+)$/);
+    if (req.method === 'GET' && vaultMatch) {
+      const slug = vaultMatch[1];
+      if (db) {
+        const row = db.prepare('SELECT json FROM vault WHERE slug = ?').get(slug);
+        return row ? sendJson(res, 200, JSON.parse(row.json)) : sendJson(res, 404, { error: 'Not found' });
+      }
+      const { vault } = loadFallback();
+      return vault[slug] ? sendJson(res, 200, vault[slug]) : sendJson(res, 404, { error: 'Not found' });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/sync/push') {
+      const body = await readJsonBody(req);
+      const nowIso = new Date().toISOString();
+      const items = Array.isArray(body.items) ? body.items : [];
+      const vault = body.vault && typeof body.vault === 'object' ? body.vault : {};
+
+      if (db) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          if (body.meta && typeof body.meta === 'object') {
+            db.prepare('INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at')
+              .run('site_meta', JSON.stringify(body.meta), nowIso);
+          }
+          const upsertItem = db.prepare(`
+            INSERT INTO items (slug, title, title_lower, category, category_key, year, hidden, sort_order, json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(slug) DO UPDATE SET
+              title=excluded.title, title_lower=excluded.title_lower, category=excluded.category,
+              category_key=excluded.category_key, year=excluded.year, hidden=excluded.hidden,
+              sort_order=excluded.sort_order, json=excluded.json, updated_at=excluded.updated_at
+          `);
+          items.forEach((it, idx) => {
+            if (!it?.slug) return;
+            const cat = String(it.category || 'Uncategorized');
+            upsertItem.run(
+              String(it.slug),
+              String(it.title || it.slug),
+              String(it.title || it.slug).toLowerCase(),
+              cat,
+              normalizeCategoryKey(cat),
+              String(it.year || ''),
+              it.hidden ? 1 : 0,
+              idx,
+              JSON.stringify(it),
+              nowIso
+            );
+          });
+          const upsertVault = db.prepare(`
+            INSERT INTO vault (slug, json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(slug) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at
+          `);
+          for (const [slug, src] of Object.entries(vault)) {
+            if (slug && src) upsertVault.run(slug, JSON.stringify(src), nowIso);
+          }
+          db.exec('COMMIT');
+        } catch (txErr) {
+          db.exec('ROLLBACK');
+          throw txErr;
+        }
+        return sendJson(res, 200, { ok: true, mode: storageMode, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
+      }
+
+      const prev = loadFallback();
+      const bySlug = new Map((prev.catalog.items || []).map((i) => [i.slug, i]));
+      for (const it of items) if (it?.slug) bySlug.set(it.slug, it);
+      const nextCatalog = {
+        ...prev.catalog,
+        ...(body.meta || {}),
+        items: Array.from(bySlug.values()),
+      };
+      const nextVault = { ...prev.vault, ...vault };
+      atomicWriteJson(FALLBACK_CATALOG_FILE, nextCatalog);
+      atomicWriteJson(FALLBACK_VAULT_FILE, nextVault);
+      return sendJson(res, 200, { ok: true, mode: storageMode, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
+    }
+
+    return sendJson(res, 404, { error: 'Not found' });
+  } catch (err) {
+    console.error('[pc-node] error:', err?.message || err);
+    return sendJson(res, 500, { error: err?.message || 'PC node error' });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[lumina-pc-node] Listening on http://127.0.0.1:${PORT} (${storageMode}) • data=${DATA_DIR}`);
+});
+
+function shutdown(sig) {
+  console.log(`[lumina-pc-node] ${sig} received, flushing WAL cleanly...`);
+  try {
+    if (db) {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      db.close();
+    }
+  } catch {
+    // Ignore close errors
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

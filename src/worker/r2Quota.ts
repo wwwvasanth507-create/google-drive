@@ -1,6 +1,29 @@
 import type { R2QuotaStatus } from '../shared/catalog';
 
 export const DEFAULT_MONTHLY_R2_LIMIT = 1_000_000;
+export const R2_CACHE_MAX_BYTES = 8 * 1024 * 1024 * 1024; // Hard 8 GiB cap (2 GiB safety buffer under 10 GB free tier)
+
+export interface R2LruStatus {
+  usedBytes: number;
+  capBytes: number;
+  entryCount: number;
+  evictedCount: number;
+  hitCount: number;
+  missCount: number;
+}
+
+interface StoredLruEntry {
+  bytes: number;
+  lastAccess: number;
+}
+
+interface StoredLruState {
+  usedBytes: number;
+  evictedCount: number;
+  hitCount: number;
+  missCount: number;
+  entries: Record<string, StoredLruEntry>;
+}
 
 interface StoredQuotaRecord {
   month: string;
@@ -67,9 +90,27 @@ function buildStatus(
 export class R2QuotaCounter {
   private readonly state: DurableObjectState;
   private cached: StoredQuotaRecord | null = null;
+  private lruCached: StoredLruState | null = null;
 
   constructor(state: DurableObjectState) {
     this.state = state;
+  }
+
+  private async loadLru(): Promise<StoredLruState> {
+    if (!this.lruCached) {
+      const stored = await this.state.storage.get<StoredLruState>('r2_lru_v1');
+      if (stored && stored.entries && typeof stored.usedBytes === 'number') {
+        this.lruCached = stored;
+      } else {
+        this.lruCached = { usedBytes: 0, evictedCount: 0, hitCount: 0, missCount: 0, entries: {} };
+      }
+    }
+    return this.lruCached;
+  }
+
+  private async saveLru(lru: StoredLruState): Promise<void> {
+    this.lruCached = lru;
+    await this.state.storage.put('r2_lru_v1', lru);
   }
 
   private async loadCurrent(month: string): Promise<StoredQuotaRecord> {
@@ -91,6 +132,90 @@ export class R2QuotaCounter {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const { month, resetAt, retryAfterSeconds } = getMonthWindow();
+
+    // 8 GiB hard-capped R2 Hot LRU Cache ledger (zero R2 LIST calls, zero D1!)
+    if (url.pathname.startsWith('/lru/')) {
+      const lru = await this.loadLru();
+
+      if (request.method === 'POST' && url.pathname === '/lru/reserve') {
+        const body = (await request.json().catch(() => ({}))) as {
+          key?: string;
+          bytes?: number;
+          capBytes?: number;
+        };
+        const key = String(body.key || '').trim();
+        const bytes = Math.max(0, Math.floor(Number(body.bytes) || 0));
+        const capBytes = Math.min(R2_CACHE_MAX_BYTES, Math.max(1, Math.floor(Number(body.capBytes) || R2_CACHE_MAX_BYTES)));
+        const evictKeys: string[] = [];
+
+        if (key && bytes > 0 && bytes <= capBytes) {
+          const prev = lru.entries[key];
+          if (prev) {
+            lru.usedBytes = Math.max(0, lru.usedBytes - prev.bytes);
+            delete lru.entries[key];
+          }
+          if (lru.usedBytes + bytes > capBytes) {
+            const ordered = Object.entries(lru.entries).sort((a, b) => a[1].lastAccess - b[1].lastAccess);
+            for (const [oldKey, meta] of ordered) {
+              if (lru.usedBytes + bytes <= capBytes) break;
+              lru.usedBytes = Math.max(0, lru.usedBytes - meta.bytes);
+              delete lru.entries[oldKey];
+              evictKeys.push(oldKey);
+              lru.evictedCount += 1;
+            }
+          }
+          lru.entries[key] = { bytes, lastAccess: Date.now() };
+          lru.usedBytes += bytes;
+          await this.saveLru(lru);
+        }
+
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            evictKeys,
+            usedBytes: lru.usedBytes,
+            capBytes,
+            entryCount: Object.keys(lru.entries).length,
+            evictedCount: lru.evictedCount,
+          }),
+          { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+        );
+      }
+
+      if (request.method === 'POST' && url.pathname === '/lru/touch') {
+        const body = (await request.json().catch(() => ({}))) as { key?: string };
+        const key = String(body.key || '').trim();
+        if (key && lru.entries[key]) {
+          lru.entries[key].lastAccess = Date.now();
+          lru.hitCount += 1;
+          await this.saveLru(lru);
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        });
+      }
+
+      if (request.method === 'POST' && url.pathname === '/lru/miss') {
+        lru.missCount += 1;
+        await this.saveLru(lru);
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          usedBytes: lru.usedBytes,
+          capBytes: R2_CACHE_MAX_BYTES,
+          entryCount: Object.keys(lru.entries).length,
+          evictedCount: lru.evictedCount,
+          hitCount: lru.hitCount,
+          missCount: lru.missCount,
+        } satisfies R2LruStatus),
+        { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+      );
+    }
+
     const record = await this.loadCurrent(month);
 
     if (request.method === 'POST' && url.pathname === '/hit') {
@@ -213,6 +338,88 @@ export async function getR2QuotaStatus(
   return buildStatus(isolateKnownUsed + isolatePendingHits, cfg, 'durable-object');
 }
 
+export async function getR2LruStatus(
+  namespace: DurableObjectNamespace | undefined
+): Promise<R2LruStatus> {
+  if (!namespace) {
+    return {
+      usedBytes: 0,
+      capBytes: R2_CACHE_MAX_BYTES,
+      entryCount: 0,
+      evictedCount: 0,
+      hitCount: 0,
+      missCount: 0,
+    };
+  }
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/lru/status');
+    if (res.ok) return (await res.json()) as R2LruStatus;
+  } catch {
+    // Fallback cleanly
+  }
+  return {
+    usedBytes: 0,
+    capBytes: R2_CACHE_MAX_BYTES,
+    entryCount: 0,
+    evictedCount: 0,
+    hitCount: 0,
+    missCount: 0,
+  };
+}
+
+export async function reserveR2LruSlot(
+  namespace: DurableObjectNamespace | undefined,
+  key: string,
+  bytes: number
+): Promise<string[]> {
+  if (!namespace || !key || bytes <= 0) return [];
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/lru/reserve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, bytes, capBytes: R2_CACHE_MAX_BYTES }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { evictKeys?: string[] };
+      return Array.isArray(data.evictKeys) ? data.evictKeys : [];
+    }
+  } catch {
+    // Never break streaming if LRU bookkeeping fails
+  }
+  return [];
+}
+
+export async function touchR2LruHit(
+  namespace: DurableObjectNamespace | undefined,
+  key: string
+): Promise<void> {
+  if (!namespace || !key) return;
+  try {
+    const stub = getQuotaStub(namespace);
+    await stub.fetch('https://r2-quota.internal/lru/touch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function recordR2LruMiss(
+  namespace: DurableObjectNamespace | undefined
+): Promise<void> {
+  if (!namespace) return;
+  try {
+    const stub = getQuotaStub(namespace);
+    await stub.fetch('https://r2-quota.internal/lru/miss', { method: 'POST' });
+  } catch {
+    // Ignore
+  }
+}
+
 export async function recordR2Request(
   namespace: DurableObjectNamespace | undefined,
   cfg: QuotaRuntimeConfig,
@@ -266,4 +473,86 @@ export async function recordR2Request(
   }
 
   return buildStatus(isolateKnownUsed + isolatePendingHits, cfg, 'durable-object');
+}
+
+export async function getR2LruStatus(
+  namespace: DurableObjectNamespace | undefined
+): Promise<R2LruStatus> {
+  if (!namespace) {
+    return {
+      usedBytes: 0,
+      capBytes: R2_CACHE_MAX_BYTES,
+      entryCount: 0,
+      evictedCount: 0,
+      hitCount: 0,
+      missCount: 0,
+    };
+  }
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/lru/status');
+    if (res.ok) return (await res.json()) as R2LruStatus;
+  } catch {
+    // Fallback cleanly
+  }
+  return {
+    usedBytes: 0,
+    capBytes: R2_CACHE_MAX_BYTES,
+    entryCount: 0,
+    evictedCount: 0,
+    hitCount: 0,
+    missCount: 0,
+  };
+}
+
+export async function reserveR2LruSlot(
+  namespace: DurableObjectNamespace | undefined,
+  key: string,
+  bytes: number
+): Promise<string[]> {
+  if (!namespace || !key || bytes <= 0) return [];
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/lru/reserve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, bytes, capBytes: R2_CACHE_MAX_BYTES }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { evictKeys?: string[] };
+      return Array.isArray(data.evictKeys) ? data.evictKeys : [];
+    }
+  } catch {
+    // Never break streaming if LRU bookkeeping fails
+  }
+  return [];
+}
+
+export async function touchR2LruHit(
+  namespace: DurableObjectNamespace | undefined,
+  key: string
+): Promise<void> {
+  if (!namespace || !key) return;
+  try {
+    const stub = getQuotaStub(namespace);
+    await stub.fetch('https://r2-quota.internal/lru/touch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export async function recordR2LruMiss(
+  namespace: DurableObjectNamespace | undefined
+): Promise<void> {
+  if (!namespace) return;
+  try {
+    const stub = getQuotaStub(namespace);
+    await stub.fetch('https://r2-quota.internal/lru/miss', { method: 'POST' });
+  } catch {
+    // Ignore
+  }
 }

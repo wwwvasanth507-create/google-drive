@@ -256,6 +256,155 @@ async function ghReadRawFile(
   return await res.text();
 }
 
+const CATALOG_PAGE_SIZE = 50;
+const MONOLITHIC_SYNC_LIMIT = 5000;
+const shardSnapshots = new WeakMap<object, Map<string, string>>();
+
+function normalizeCategoryKey(category: string): string {
+  const clean = String(category || 'uncategorized')
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return clean || 'uncategorized';
+}
+
+function vaultShardBucket(slug: string): string {
+  const s = String(slug || '');
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return ((hash >>> 0) & 0xff).toString(16).padStart(2, '0');
+}
+
+function vaultShardPath(slug: string): string {
+  return `src/worker/vault-shards/${vaultShardBucket(slug)}/${slug}.json`;
+}
+
+function searchBucketKey(title: string): string {
+  const first = String(title || '').trim().toLowerCase().charAt(0);
+  if (/^[a-z0-9]$/.test(first)) return first;
+  return '_';
+}
+
+function buildStudioShardsMap(
+  catalog: CatalogDatabase,
+  vault: VaultDatabase
+): Map<string, string> {
+  const files = new Map<string, string>();
+  const visibleItems = (catalog.items || []).filter((i) => i && i.slug && !i.hidden);
+  const byCategory = new Map<string, { label: string; items: MediaItem[] }>();
+  const searchBuckets = new Map<string, Array<Record<string, unknown>>>();
+
+  for (const item of visibleItems) {
+    const label = String(item.category || 'Uncategorized').trim() || 'Uncategorized';
+    const key = normalizeCategoryKey(label);
+    const existing = byCategory.get(key) || { label, items: [] };
+    existing.items.push(item);
+    byCategory.set(key, existing);
+
+    const bKey = searchBucketKey(item.title);
+    const list = searchBuckets.get(bKey) || [];
+    list.push({
+      slug: item.slug,
+      title: item.title,
+      category: item.category,
+      year: item.year,
+      poster: item.poster,
+      quality: item.quality,
+      badge: item.badge,
+      sizeLabel: item.sizeLabel,
+      durationLabel: item.durationLabel,
+      subtitle: item.subtitle,
+      tags: Array.isArray(item.tags) ? item.tags.slice(0, 6) : [],
+      ...(item.seriesId ? { seriesId: item.seriesId } : {}),
+      ...(item.seriesTitle ? { seriesTitle: item.seriesTitle } : {}),
+      ...(typeof item.season === 'number' ? { season: item.season } : {}),
+      ...(typeof item.episode === 'number' ? { episode: item.episode } : {}),
+    });
+    searchBuckets.set(bKey, list);
+  }
+
+  const totalPagesAll = Math.max(1, Math.ceil(visibleItems.length / CATALOG_PAGE_SIZE));
+  const categoriesMeta: Record<string, { label: string; key: string; totalItems: number; totalPages: number }> = {};
+
+  for (let p = 1; p <= totalPagesAll; p++) {
+    const slice = visibleItems.slice((p - 1) * CATALOG_PAGE_SIZE, p * CATALOG_PAGE_SIZE);
+    files.set(
+      `public/data/pages/all/page-${String(p).padStart(4, '0')}.json`,
+      JSON.stringify({
+        version: catalog.version,
+        scope: 'all',
+        label: 'All',
+        page: p,
+        pageSize: CATALOG_PAGE_SIZE,
+        totalItems: visibleItems.length,
+        totalPages: totalPagesAll,
+        hasMore: p < totalPagesAll,
+        items: slice,
+      })
+    );
+  }
+
+  for (const [key, group] of byCategory.entries()) {
+    const totalPages = Math.max(1, Math.ceil(group.items.length / CATALOG_PAGE_SIZE));
+    categoriesMeta[key] = {
+      label: group.label,
+      key,
+      totalItems: group.items.length,
+      totalPages,
+    };
+    for (let p = 1; p <= totalPages; p++) {
+      const slice = group.items.slice((p - 1) * CATALOG_PAGE_SIZE, p * CATALOG_PAGE_SIZE);
+      files.set(
+        `public/data/pages/${key}/page-${String(p).padStart(4, '0')}.json`,
+        JSON.stringify({
+          version: catalog.version,
+          scope: key,
+          label: group.label,
+          page: p,
+          pageSize: CATALOG_PAGE_SIZE,
+          totalItems: group.items.length,
+          totalPages,
+          hasMore: p < totalPages,
+          items: slice,
+        })
+      );
+    }
+  }
+
+  for (const [bKey, entries] of searchBuckets.entries()) {
+    files.set(`public/data/search/${bKey}.json`, JSON.stringify(entries));
+  }
+
+  files.set(
+    'public/data/meta.json',
+    JSON.stringify({
+      version: catalog.version,
+      pageSize: CATALOG_PAGE_SIZE,
+      totalItems: visibleItems.length,
+      totalPagesAll,
+      categories: categoriesMeta,
+      updatedAt: new Date().toISOString(),
+      streamBaseUrl: catalog.streamBaseUrl,
+      heroTitle: catalog.heroTitle,
+      heroSlugs: catalog.heroSlugs,
+      siteConfig: catalog.siteConfig,
+    })
+  );
+
+  for (const [slug, source] of Object.entries(vault || {})) {
+    if (!slug || !source) continue;
+    files.set(vaultShardPath(slug), JSON.stringify(source));
+  }
+
+  return files;
+}
+
 async function readRepoDatabase(env: StudioEnv): Promise<{
   catalog: CatalogDatabase;
   vault: VaultDatabase;
@@ -278,6 +427,7 @@ async function readRepoDatabase(env: StudioEnv): Promise<{
   const catalog = JSON.parse(catalogRaw) as CatalogDatabase;
   const vault = JSON.parse(vaultRaw) as VaultDatabase;
   if (!Array.isArray(catalog.items)) catalog.items = [];
+  shardSnapshots.set(catalog, buildStudioShardsMap(catalog, vault));
 
   return {
     catalog,
@@ -292,6 +442,7 @@ interface GitFileWrite {
   path: string;
   content: string;
   encoding: 'utf-8' | 'base64';
+  delete?: boolean;
 }
 
 async function commitAtomicFiles(
@@ -317,6 +468,14 @@ async function commitAtomicFiles(
 
   const blobs = await Promise.all(
     files.map(async (file) => {
+      if (file.delete) {
+        return {
+          path: file.path,
+          mode: '100644',
+          type: 'blob',
+          sha: null as string | null,
+        };
+      }
       const blob = await ghFetchJson<{ sha: string }>(`${base}/git/blobs`, token, {
         method: 'POST',
         body: JSON.stringify({ content: file.content, encoding: file.encoding }),
@@ -325,7 +484,7 @@ async function commitAtomicFiles(
         path: file.path,
         mode: '100644',
         type: 'blob',
-        sha: blob.sha,
+        sha: blob.sha as string | null,
       };
     })
   );
@@ -831,13 +990,36 @@ function buildCatalogAndVaultWrites(
   vault: VaultDatabase,
   extraFiles: GitFileWrite[] = []
 ): GitFileWrite[] {
-  const catalogJson = `${JSON.stringify(catalog, null, 2)}\n`;
-  const vaultJson = `${JSON.stringify(vault, null, 2)}\n`;
-  return [
-    { path: 'public/data/catalog.json', content: catalogJson, encoding: 'utf-8' },
-    { path: 'src/worker/vault.json', content: vaultJson, encoding: 'utf-8' },
-    ...extraFiles,
-  ];
+  const writes: GitFileWrite[] = [];
+
+  // Keep legacy monolithic JSON synced while <= 5,000 items for backwards APK compatibility.
+  // Above 5,000 items, Studio runs 100% pure sharded mode so commits stay tiny and instant.
+  if ((catalog.items || []).length <= MONOLITHIC_SYNC_LIMIT) {
+    writes.push(
+      { path: 'public/data/catalog.json', content: `${JSON.stringify(catalog, null, 2)}\n`, encoding: 'utf-8' },
+      { path: 'src/worker/vault.json', content: `${JSON.stringify(vault, null, 2)}\n`, encoding: 'utf-8' }
+    );
+  }
+
+  const prevShards = shardSnapshots.get(catalog);
+  const nextShards = buildStudioShardsMap(catalog, vault);
+
+  // Only commit changed/added shard files (O(1) diff commits!)
+  for (const [path, content] of nextShards.entries()) {
+    if (!prevShards || prevShards.get(path) !== content) {
+      writes.push({ path, content, encoding: 'utf-8' });
+    }
+  }
+  if (prevShards) {
+    for (const prevPath of prevShards.keys()) {
+      if (!nextShards.has(prevPath)) {
+        writes.push({ path: prevPath, content: '', encoding: 'utf-8', delete: true });
+      }
+    }
+  }
+
+  writes.push(...extraFiles);
+  return writes;
 }
 
 function sanitizeFilename(name: string): string {
@@ -1903,6 +2085,28 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         totalItems: nextCatalog.items.length,
         vaultEntries: Object.keys(nextVault).length,
         version: nextCatalog.version,
+        commitSha: commit.sha,
+      });
+    }
+
+    if (request.method === 'POST' && path === '/api/admin/rebuild-shards') {
+      const db = await readRepoDatabase(env);
+      const allShards = buildStudioShardsMap(db.catalog, db.vault);
+      const writes: GitFileWrite[] = [];
+      for (const [p, content] of allShards.entries()) {
+        writes.push({ path: p, content, encoding: 'utf-8' });
+      }
+      const commit = await commitAtomicFiles(
+        env,
+        writes,
+        `Studio: rebuild ${allShards.size} catalog & vault shards`
+      );
+      return json({
+        ok: true,
+        shardCount: allShards.size,
+        totalItems: db.catalog.items.length,
+        pageSize: CATALOG_PAGE_SIZE,
+        version: db.catalog.version,
         commitSha: commit.sha,
       });
     }

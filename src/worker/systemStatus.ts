@@ -1,0 +1,198 @@
+import {
+  DEFAULT_MONTHLY_R2_LIMIT,
+  R2_CACHE_MAX_BYTES,
+  getR2LruStatus,
+  getR2QuotaStatus,
+} from './r2Quota';
+import type { MediaEnv } from './mediaEdge';
+import type { CatalogEnv } from './catalogApi';
+
+const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
+
+export interface SystemStatusEnv extends MediaEnv, CatalogEnv {}
+
+interface ProbeResult {
+  configured: boolean;
+  online: boolean;
+  latencyMs: number | null;
+  detail?: string;
+  extra?: Record<string, unknown>;
+}
+
+async function pingJson(url: string, timeoutMs: number): Promise<{ ok: boolean; latencyMs: number; json?: Record<string, unknown>; err?: string }> {
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { 'User-Agent': 'lumina-status-probe/1.0' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) return { ok: false, latencyMs, err: `HTTP ${res.status}` };
+    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { ok: true, latencyMs, json };
+  } catch (e) {
+    return { ok: false, latencyMs: Date.now() - t0, err: e instanceof Error ? e.name : 'timeout' };
+  }
+}
+
+export async function handleSystemStatusRequest(
+  request: Request,
+  env: SystemStatusEnv
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (url.pathname !== '/api/system/status') return null;
+  if (request.method !== 'GET') return null;
+
+  const pcBase = env.PC_NODE_URL?.trim().replace(/\/+$/, '') || '';
+  const tgBase = env.TG_BRIDGE_URL?.trim().replace(/\/+$/, '') || '';
+  const now = Date.now();
+
+  const [quota, lru, pcPing, tgPing, metaPing] = await Promise.all([
+    getR2QuotaStatus(env.R2_QUOTA, { enabled: true, limit: DEFAULT_MONTHLY_R2_LIMIT }),
+    getR2LruStatus(env.R2_QUOTA),
+    pcBase
+      ? pingJson(`${pcBase}/health`, 1500)
+      : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
+    tgBase
+      ? pingJson(`${tgBase}/health`, 2200)
+      : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
+    pingJson(`${REPO_RAW_BASE}/public/data/meta.json?t=${Math.floor(now / 30000)}`, 2500),
+  ]);
+
+  let githubSource = 'meta-shard';
+  let githubInfo = metaPing;
+  if (!metaPing.ok) {
+    githubSource = 'catalog-fallback';
+    githubInfo = await pingJson(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, 3000);
+  }
+
+  const pcNode: ProbeResult = {
+    configured: Boolean(pcBase),
+    online: Boolean(pcBase && pcPing.ok),
+    latencyMs: pcBase ? pcPing.latencyMs : null,
+    detail: !pcBase ? 'Not linked yet (run pc-node/start-pc-node.ps1 + Cloudflare Tunnel)' : pcPing.ok ? 'Serving from local SQLite WAL' : `Offline / power cut (${pcPing.err}) — failover active`,
+    extra: pcPing.json
+      ? {
+          mode: pcPing.json.mode,
+          totalItems: pcPing.json.totalItems,
+          dbSizeBytes: pcPing.json.dbSizeBytes,
+          uptimeSec: pcPing.json.uptimeSec,
+        }
+      : undefined,
+  };
+
+  const tgBridge: ProbeResult = {
+    configured: Boolean(tgBase),
+    online: Boolean(tgBase && tgPing.ok),
+    latencyMs: tgBase ? tgPing.latencyMs : null,
+    detail: !tgBase ? 'TG_BRIDGE_URL secret not configured' : tgPing.ok ? 'Render Node.js bridge healthy' : `Unreachable / sleeping (${tgPing.err})`,
+    extra: tgPing.json
+      ? {
+          connected: Boolean(tgPing.json.connected),
+          dialogsLoaded: Boolean(tgPing.json.dialogsLoaded),
+        }
+      : undefined,
+  };
+
+  const ghItems =
+    githubSource === 'meta-shard'
+      ? Number(githubInfo.json?.totalItems || 0)
+      : Array.isArray(githubInfo.json?.items)
+      ? githubInfo.json.items.length
+      : 0;
+
+  const issues: Array<{ severity: 'info' | 'warn' | 'error'; component: string; text: string }> = [];
+  if (!pcNode.configured) {
+    issues.push({
+      severity: 'info',
+      component: 'Home PC Node',
+      text: 'Home PC optional node is not linked yet. Website runs 100% on Cloud Shards (zero downtime).',
+    });
+  } else if (!pcNode.online) {
+    issues.push({
+      severity: 'warn',
+      component: 'Home PC Node',
+      text: 'Home PC appears offline (power cut / tunnel down). Automatic failover to Cloud Shards is ACTIVE.',
+    });
+  }
+  if (!env.MEDIA_BUCKET) {
+    issues.push({
+      severity: 'info',
+      component: 'R2 8 GB LRU Cache',
+      text: 'MEDIA_BUCKET binding not attached in wrangler.jsonc yet — running Edge Cache only until R2 bucket is bound.',
+    });
+  }
+  if (tgBridge.configured && !tgBridge.online) {
+    issues.push({
+      severity: 'warn',
+      component: 'Telegram Bridge',
+      text: 'Render bridge is sleeping or slow. Cloudflare 10-min Cron trigger will wake it automatically.',
+    });
+  } else if (tgBridge.configured && tgBridge.online && tgBridge.extra?.connected === false) {
+    issues.push({
+      severity: 'error',
+      component: 'Telegram Bridge',
+      text: 'Render server is up, but MTProto session is disconnected (check TG_SESSION / AUTH_KEY_DUPLICATED).',
+    });
+  }
+  if (quota.blocked) {
+    issues.push({
+      severity: 'error',
+      component: 'Monthly Quota',
+      text: `Monthly request cap reached (${quota.used.toLocaleString()} / ${quota.limit.toLocaleString()}). Playback blocked until ${quota.resetAt}.`,
+    });
+  } else if (quota.percentUsed >= 85) {
+    issues.push({
+      severity: 'warn',
+      component: 'Monthly Quota',
+      text: `Monthly request quota is at ${quota.percentUsed}%. Consider monitoring traffic.`,
+    });
+  }
+  if (githubSource === 'catalog-fallback' && githubInfo.ok) {
+    issues.push({
+      severity: 'info',
+      component: 'Catalog Shards',
+      text: 'Running on catalog.json fallback. Run scripts/generate-shards.mjs or Studio Rebuild Shards once to activate O(1) shards.',
+    });
+  }
+
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      checkedAt: new Date().toISOString(),
+      worker: { online: true, name: 'vk', region: 'Cloudflare Edge', hasD1: false },
+      activeCatalogPath: pcNode.online ? 'pc-node' : githubSource,
+      quota,
+      r2Cache: {
+        bound: Boolean(env.MEDIA_BUCKET),
+        usedBytes: lru.usedBytes,
+        capBytes: R2_CACHE_MAX_BYTES,
+        safetyBufferBytes: 2 * 1024 * 1024 * 1024,
+        entryCount: lru.entryCount,
+        evictedCount: lru.evictedCount,
+        hitCount: lru.hitCount,
+        missCount: lru.missCount,
+      },
+      pcNode,
+      tgBridge,
+      githubShards: {
+        online: githubInfo.ok,
+        latencyMs: githubInfo.latencyMs,
+        source: githubSource,
+        version: String(githubInfo.json?.version || ''),
+        totalItems: ghItems,
+        pages: Number(githubInfo.json?.totalPagesAll || Math.max(1, Math.ceil(ghItems / 50))),
+      },
+      issues,
+    }),
+    {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive',
+      },
+    }
+  );
+}

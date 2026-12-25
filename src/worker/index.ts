@@ -1,8 +1,10 @@
 import { handleApiRequest, type MediaEnv } from './mediaEdge';
 import { handleTelegramRequest, type TelegramEnv } from './telegramWs';
+import { handleCatalogApiRequest, type CatalogEnv } from './catalogApi';
+import { handleSystemStatusRequest } from './systemStatus';
 export { R2QuotaCounter } from './r2Quota';
 
-export interface Env extends MediaEnv, TelegramEnv {
+export interface Env extends MediaEnv, TelegramEnv, CatalogEnv {
   ASSETS: Fetcher;
 }
 
@@ -15,7 +17,7 @@ function extractCatalogVersion(rawJson: string): string {
 }
 
 const FORBIDDEN_PATH_PATTERN =
-  /(?:^\/(?:\.env|\.git|src\/|functions\/|studio-pages\/|scripts\/|android\/|node_modules\/|wrangler|package|tsconfig))|vault\.json/i;
+  /(?:^\/(?:\.env|\.git|src\/|functions\/|studio-pages\/|scripts\/|android\/|node_modules\/|wrangler|package|tsconfig))|vault\.json|vault-shards/i;
 
 function forbiddenResponse(): Response {
   return new Response(JSON.stringify({ error: 'Access denied' }), {
@@ -39,9 +41,13 @@ function isDirectBrowserJsonNavigation(request: Request): boolean {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const lowerPath = url.pathname.toLowerCase();
+
+    if (lowerPath === '/architecture' || lowerPath === '/status') {
+      return Response.redirect(`${url.origin}/architecture.html`, 302);
+    }
 
     // Hard-block secret files, source files, and vault.json from public viewing/downloading
     if (FORBIDDEN_PATH_PATTERN.test(lowerPath)) {
@@ -61,7 +67,22 @@ export default {
       return tgResponse;
     }
 
-    const apiResponse = await handleApiRequest(request, env);
+    const statusResponse = await handleSystemStatusRequest(request, env);
+    if (statusResponse) {
+      return statusResponse;
+    }
+
+    const catalogApiResponse = await handleCatalogApiRequest(
+      request,
+      isDirectBrowserJsonNavigation,
+      forbiddenResponse,
+      env
+    );
+    if (catalogApiResponse) {
+      return catalogApiResponse;
+    }
+
+    const apiResponse = await handleApiRequest(request, env, ctx);
     if (apiResponse) {
       return apiResponse;
     }

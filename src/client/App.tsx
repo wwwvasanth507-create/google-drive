@@ -7,6 +7,12 @@ import {
   type MediaItem,
   type SiteConfig,
 } from '../shared/catalog';
+import {
+  normalizeCategoryKey,
+  type CatalogPagePayload,
+  type CatalogSearchPayload,
+  type CatalogShardMeta,
+} from '../shared/sharding';
 import { AppToast } from './components/AppToast';
 import { DesktopView, type AppTab, type SortMode } from './components/DesktopView';
 import { InstallAppGate, isRunningAsInstalledApp } from './components/InstallAppGate';
@@ -82,6 +88,10 @@ export function App() {
   const [heroSlugs, setHeroSlugs] = useState<string[]>([]);
   const [streamBaseUrl, setStreamBaseUrl] = useState<string>('');
   const [siteConfig, setSiteConfig] = useState<SiteConfig>({});
+  const [catalogMeta, setCatalogMeta] = useState<CatalogShardMeta | null>(null);
+  const [pageState, setPageState] = useState<Record<string, { page: number; hasMore: boolean; totalItems: number }>>({});
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const shardedModeRef = useRef<boolean>(false);
 
   const initialWatchParam = useMemo(() => {
     if (typeof window === 'undefined') return { slug: '', t: 0, tab: '' };
@@ -236,16 +246,135 @@ export function App() {
     document.title = tagline ? `${brand} — ${tagline}` : brand;
   }, [siteConfig.brandName, siteConfig.tagline]);
 
+  const mergeCatalogItems = useCallback((incoming: MediaItem[], replace = false) => {
+    const visibleIncoming = incoming.filter((item) => item && item.slug && !item.hidden);
+    if (visibleIncoming.length === 0) return;
+    setItems((prev) => {
+      if (replace) return visibleIncoming;
+      const bySlug = new Map<string, MediaItem>();
+      // Keep real loaded items, drop initial fallback placeholder
+      for (const it of prev) {
+        if (it.description !== 'Loading catalog...') bySlug.set(it.slug, it);
+      }
+      for (const it of visibleIncoming) {
+        bySlug.set(it.slug, it);
+      }
+      return Array.from(bySlug.values());
+    });
+  }, []);
+
+  const applyMetaConfig = useCallback((meta: CatalogShardMeta, isInitial: boolean) => {
+    const cfg = meta.siteConfig || {};
+    setCatalogMeta(meta);
+    setHeroTitle(meta.heroTitle || 'Today Special');
+    setHeroSlugs(Array.isArray(meta.heroSlugs) ? meta.heroSlugs : []);
+    setStreamBaseUrl(typeof meta.streamBaseUrl === 'string' ? meta.streamBaseUrl : '');
+    setSiteConfig(cfg);
+
+    if (isInitial) {
+      if (typeof cfg.autoPlayNextDefault === 'boolean') {
+        setAutoPlayNext(cfg.autoPlayNextDefault);
+      }
+      try {
+        const savedTheme = localStorage.getItem('lumina_theme_v3');
+        if (!savedTheme && (cfg.defaultTheme === 'dark' || cfg.defaultTheme === 'light')) {
+          setTheme(cfg.defaultTheme);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, []);
+
+  const fetchCatalogPage = useCallback(
+    async (categoryLabel: string, pageNum: number, replaceIfPageOne = false): Promise<boolean> => {
+      const scopeKey =
+        !categoryLabel || categoryLabel === 'All' ? 'all' : normalizeCategoryKey(categoryLabel);
+      try {
+        const res = await fetch(
+          `/api/catalog/page?category=${encodeURIComponent(scopeKey)}&page=${pageNum}`,
+          { cache: 'no-cache', headers: { 'X-Lumina-Client': 'web' } }
+        );
+        if (!res.ok) return false;
+        const payload = (await res.json()) as CatalogPagePayload;
+        if (!Array.isArray(payload.items)) return false;
+        shardedModeRef.current = true;
+        mergeCatalogItems(payload.items, replaceIfPageOne && scopeKey === 'all' && pageNum === 1);
+        setPageState((prev) => ({
+          ...prev,
+          [scopeKey]: {
+            page: payload.page,
+            hasMore: Boolean(payload.hasMore),
+            totalItems: payload.totalItems,
+          },
+        }));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [mergeCatalogItems]
+  );
+
   useEffect(() => {
     let cancelled = false;
     let lastFetchedAt = 0;
 
-    const loadCatalog = (isInitial: boolean) => {
+    const loadCatalog = async (isInitial: boolean) => {
       lastFetchedAt = Date.now();
-      fetch('/data/catalog.json', {
-        cache: 'no-cache',
-        headers: { 'X-Lumina-Client': 'web' },
-      })
+      const headers = { 'X-Lumina-Client': 'web' };
+
+      // Preferred O(1) paginated mode: tiny meta.json (~2 KB) + Page 1 (~40 KB)
+      try {
+        const [metaRes, pageRes] = await Promise.all([
+          fetch('/api/catalog/meta', { cache: 'no-cache', headers }),
+          fetch('/api/catalog/page?category=all&page=1', { cache: 'no-cache', headers }),
+        ]);
+        if (metaRes.ok && pageRes.ok) {
+          const meta = (await metaRes.json()) as CatalogShardMeta;
+          const page1 = (await pageRes.json()) as CatalogPagePayload;
+          if (!cancelled && meta && Array.isArray(page1.items) && page1.items.length > 0) {
+            shardedModeRef.current = true;
+            applyMetaConfig(meta, isInitial);
+            const visiblePage1 = page1.items.filter((i) => i && i.slug && !i.hidden);
+            mergeCatalogItems(visiblePage1, false);
+            setPageState((prev) => ({
+              ...prev,
+              all: { page: page1.page, hasMore: Boolean(page1.hasMore), totalItems: page1.totalItems },
+            }));
+
+            // Ensure deep-linked ?watch=<slug> loads even if it lives on a later page
+            const deepSlug = new URLSearchParams(window.location.search).get('watch') || '';
+            if (isInitial && deepSlug && !visiblePage1.some((i) => i.slug === deepSlug)) {
+              fetch(`/api/catalog/item?slug=${encodeURIComponent(deepSlug)}`, {
+                cache: 'no-cache',
+                headers,
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((data: { item?: MediaItem } | null) => {
+                  if (!cancelled && data?.item) {
+                    mergeCatalogItems([data.item], false);
+                    setActiveSlug(data.item.slug);
+                  }
+                })
+                .catch(() => {});
+            } else if (isInitial && visiblePage1.length > 0) {
+              setActiveSlug((curr) => {
+                if (new URLSearchParams(window.location.search).has('watch')) return curr;
+                const grouped = groupItemsIntoShows(visiblePage1);
+                const shuffled = shuffleWithSeed(grouped, initialSeedRef.current);
+                return shuffled[0]?.primaryItem.slug || visiblePage1[0].slug;
+              });
+            }
+            if (isInitial) setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // Fallback cleanly to legacy monolithic /data/catalog.json
+      }
+
+      fetch('/data/catalog.json', { cache: 'no-cache', headers })
         .then((res) => (res.ok ? res.json() : null))
         .then((db: CatalogDatabase | null) => {
           if (!cancelled && db) applyCatalogDatabase(db, isInitial);
@@ -256,11 +385,11 @@ export function App() {
         });
     };
 
-    loadCatalog(true);
+    void loadCatalog(true);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastFetchedAt > 30000) {
-        loadCatalog(false);
+        void loadCatalog(false);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -268,7 +397,50 @@ export function App() {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [applyCatalogDatabase]);
+  }, [applyCatalogDatabase, applyMetaConfig, mergeCatalogItems]);
+
+  // Fetch category Page 1 on demand when switching tabs in paginated mode
+  useEffect(() => {
+    if (!shardedModeRef.current || activeCategory === 'All') return;
+    const scopeKey = normalizeCategoryKey(activeCategory);
+    if (pageState[scopeKey]) return;
+    void fetchCatalogPage(activeCategory, 1, false);
+  }, [activeCategory, pageState, fetchCatalogPage]);
+
+  // Debounced server-side search across sharded search buckets
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || !shardedModeRef.current) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      fetch(
+        `/api/catalog/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(activeCategory)}&page=1&limit=30`,
+        { cache: 'no-cache', headers: { 'X-Lumina-Client': 'web' } }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res: CatalogSearchPayload | null) => {
+          if (!cancelled && res && Array.isArray(res.items) && res.items.length > 0) {
+            mergeCatalogItems(res.items, false);
+          }
+        })
+        .catch(() => {});
+    }, 240);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, activeCategory, mergeCatalogItems]);
+
+  const handleLoadMore = useCallback(() => {
+    if (!shardedModeRef.current || loadingMore) return;
+    const scopeKey = activeCategory === 'All' ? 'all' : normalizeCategoryKey(activeCategory);
+    const current = pageState[scopeKey];
+    if (!current || !current.hasMore) return;
+    setLoadingMore(true);
+    void fetchCatalogPage(activeCategory, current.page + 1, false).finally(() => {
+      setLoadingMore(false);
+    });
+  }, [activeCategory, loadingMore, pageState, fetchCatalogPage]);
 
   useEffect(() => {
     const configured = siteConfig.liveSyncSeconds;
@@ -282,10 +454,17 @@ export function App() {
 
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      fetch('/data/catalog.json', {
-        cache: 'no-cache',
-        headers: { 'X-Lumina-Client': 'web' },
-      })
+      const headers = { 'X-Lumina-Client': 'web' };
+      if (shardedModeRef.current) {
+        fetch('/api/catalog/meta', { cache: 'no-cache', headers })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((meta: CatalogShardMeta | null) => {
+            if (meta && typeof meta.totalItems === 'number') applyMetaConfig(meta, false);
+          })
+          .catch(() => {});
+        return;
+      }
+      fetch('/data/catalog.json', { cache: 'no-cache', headers })
         .then((res) => (res.ok ? res.json() : null))
         .then((db: CatalogDatabase | null) => {
           if (db) applyCatalogDatabase(db, false);
@@ -294,7 +473,7 @@ export function App() {
     }, intervalSec * 1000);
 
     return () => window.clearInterval(timer);
-  }, [siteConfig.liveSyncSeconds, applyCatalogDatabase]);
+  }, [siteConfig.liveSyncSeconds, applyCatalogDatabase, applyMetaConfig]);
 
   const hiddenCategorySet = useMemo(
     () =>
@@ -305,11 +484,14 @@ export function App() {
   );
 
   const orderedCategories = useMemo(() => {
+    const metaLabels = catalogMeta
+      ? Object.values(catalogMeta.categories || {}).map((c) => c.label)
+      : [];
     const present = Array.from(
       new Set(
-        items
-          .map((i) => i.category)
-          .filter((c) => c && !hiddenCategorySet.has(c.trim().toLowerCase()))
+        [...metaLabels, ...items.map((i) => i.category)].filter(
+          (c) => c && !hiddenCategorySet.has(c.trim().toLowerCase())
+        )
       )
     );
     const customOrder = siteConfig.categoryOrder || [];
@@ -322,7 +504,15 @@ export function App() {
       return a.localeCompare(b);
     });
     return ['All', ...sorted];
-  }, [items, hiddenCategorySet, siteConfig.categoryOrder]);
+  }, [catalogMeta, items, hiddenCategorySet, siteConfig.categoryOrder]);
+
+  const activeScopeKey =
+    activeCategory === 'All' ? 'all' : normalizeCategoryKey(activeCategory);
+  const activePageInfo = pageState[activeScopeKey];
+  const totalCatalogItems =
+    activeCategory === 'All'
+      ? catalogMeta?.totalItems ?? activePageInfo?.totalItems
+      : catalogMeta?.categories?.[activeScopeKey]?.totalItems ?? activePageInfo?.totalItems;
 
   useEffect(() => {
     if (activeCategory !== 'All' && !orderedCategories.includes(activeCategory)) {
@@ -837,6 +1027,10 @@ export function App() {
     onProgressUpdate: handleProgressUpdate,
     onRemoveContinue: handleRemoveContinue,
     onClearHistory: handleClearHistory,
+    totalCatalogItems,
+    hasMorePages: Boolean(activePageInfo?.hasMore),
+    loadingMore,
+    onLoadMore: handleLoadMore,
   };
 
   if (siteConfig.maintenanceMode) {

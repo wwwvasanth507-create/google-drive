@@ -31,6 +31,7 @@ import {
 import { CinemaPlayer } from './CinemaPlayer';
 import { HeroCarousel } from './HeroCarousel';
 import { PosterCard } from './PosterCard';
+import { LoadMoreBar } from './LoadMoreBar';
 
 import type {
   OfflineDownloadProgress,
@@ -94,6 +95,10 @@ export interface SharedViewProps {
   onProgressUpdate: (slug: string, currentTime: number, duration: number) => void;
   onRemoveContinue: (slug: string) => void;
   onClearHistory: () => void;
+  totalCatalogItems?: number;
+  hasMorePages?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }
 
 export function DesktopView(props: SharedViewProps) {
@@ -144,6 +149,10 @@ export function DesktopView(props: SharedViewProps) {
     onProgressUpdate,
     onRemoveContinue,
     onClearHistory,
+    totalCatalogItems,
+    hasMorePages,
+    loadingMore,
+    onLoadMore,
   } = props;
 
   const [selectedSeason, setSelectedSeason] = useState<number>(activeItem.season || 1);
@@ -467,7 +476,11 @@ export function DesktopView(props: SharedViewProps) {
                   {activeCategory === 'All' ? exploreHeading : activeCategory}
                   {activeTag ? ` • #${activeTag}` : ''}
                 </h2>
-                <span className="lm-section-count">{filteredShows.length}</span>
+                <span className="lm-section-count">
+                  {typeof totalCatalogItems === 'number' && totalCatalogItems > filteredShows.length && !searchQuery && !activeTag
+                    ? totalCatalogItems.toLocaleString()
+                    : filteredShows.length}
+                </span>
               </div>
 
               {loading ? (
@@ -477,20 +490,31 @@ export function DesktopView(props: SharedViewProps) {
                   ))}
                 </div>
               ) : filteredShows.length > 0 ? (
-                <div className="lm-poster-grid">
-                  {filteredShows.map((show) => (
-                    <PosterCard
-                      key={show.id}
-                      show={show}
-                      isActive={show.episodes.some((e) => e.slug === activeItem.slug)}
-                      isBookmarked={watchlistIds.has(show.id)}
-                      progressEntry={watchProgress[show.primaryItem.slug]}
-                      onPlay={onPlayShow}
-                      onInfo={onOpenInfo}
-                      onToggleBookmark={onToggleBookmark}
+                <>
+                  <div className="lm-poster-grid">
+                    {filteredShows.map((show) => (
+                      <PosterCard
+                        key={show.id}
+                        show={show}
+                        isActive={show.episodes.some((e) => e.slug === activeItem.slug)}
+                        isBookmarked={watchlistIds.has(show.id)}
+                        progressEntry={watchProgress[show.primaryItem.slug]}
+                        onPlay={onPlayShow}
+                        onInfo={onOpenInfo}
+                        onToggleBookmark={onToggleBookmark}
+                      />
+                    ))}
+                  </div>
+                  {onLoadMore && !searchQuery && !activeTag && (
+                    <LoadMoreBar
+                      hasMore={Boolean(hasMorePages)}
+                      loadingMore={Boolean(loadingMore)}
+                      loadedCount={filteredShows.length}
+                      totalCount={totalCatalogItems}
+                      onLoadMore={onLoadMore}
                     />
-                  ))}
-                </div>
+                  )}
+                </>
               ) : (
                 <div className="lm-empty-state">
                   <Film size={36} />
