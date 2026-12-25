@@ -258,9 +258,11 @@
         <path id="e-cf-do" class="edge-line active-cyan" d="M 345 290 C 345 360, 290 395, 235 425" />
         <path id="e-cf-edge" class="edge-line active-cyan" d="M 435 260 C 475 280, 480 305, 505 312" />
         <path id="e-edge-r2" class="edge-line active-cyan" d="M 685 312 C 725 312, 745 312, 780 312" />
-        <path id="e-r2-tg" class="edge-line active-green" d="M 870 355 C 865 395, 815 415, 760 432" />
-        <path id="e-tg-origin" class="edge-line" d="M 600 442 C 555 442, 535 442, 495 442" />
-        <path id="e-cron-tg" class="edge-line active-green" d="M 870 205 C 945 245, 955 390, 765 440" />
+        <path id="e-r2-pctg" class="edge-line" d="M 820 356 C 795 385, 765 395, 710 402" />
+        <path id="e-pctg-origin" class="edge-line" d="M 555 442 C 530 442, 515 442, 495 442" />
+        <path id="e-r2-tg" class="edge-line active-green" d="M 875 356 C 890 400, 865 445, 775 495" />
+        <path id="e-tg-origin" class="edge-line" d="M 600 495 C 520 500, 445 495, 405 484" />
+        <path id="e-cron-tg" class="edge-line active-green" d="M 930 224 C 985 280, 985 455, 775 495" />
         <path id="e-pc-gh" class="edge-line" d="M 595 125 L 595 152" />
 
         <!-- Edge Labels -->
@@ -272,7 +274,8 @@
         <text class="edge-label" x="442" y="305">4 MB blocks</text>
         <text class="edge-label" x="698" y="302">Miss → R2</text>
         <text class="edge-label" id="lbl-cron" x="880" y="255">Cron Wake</text>
-        <text class="edge-label" x="838" y="424">Cold Miss</text>
+        <text class="edge-label" x="772" y="388">PC TG (1st)</text>
+        <text class="edge-label" x="850" y="458">Failover → Render</text>
 
         <!-- Moving Packets Layer -->
         <g id="packetsLayer" filter="url(#glow)"></g>
@@ -341,11 +344,18 @@
           <text class="node-stat" x="14" y="66" id="s-r2">○ STANDBY (8/10 GB)</text>
         </g>
 
-        <g class="node-group st-ok" id="n-tg" data-node="tg" transform="translate(600,402)">
-          <rect class="node-box" width="175" height="82" />
-          <text class="node-title" x="14" y="27">Render TG Bridge</text>
-          <text class="node-sub" x="14" y="45">Node.js • 100 GB/mo</text>
-          <text class="node-stat" x="14" y="65" id="s-tg">● PROBING...</text>
+        <g class="node-group st-off" id="n-pctg" data-node="pctg" transform="translate(555,392)">
+          <rect class="node-box" width="190" height="58" />
+          <text class="node-title" x="12" y="21">PC TG Bridge (:8790)</text>
+          <text class="node-sub" x="12" y="36">1st Priority • Unlimited</text>
+          <text class="node-stat" x="12" y="50" id="s-pctg">○ NOT LINKED</text>
+        </g>
+
+        <g class="node-group st-ok" id="n-tg" data-node="tg" transform="translate(555,462)">
+          <rect class="node-box" width="220" height="62" />
+          <text class="node-title" x="12" y="22">Render TG Bridge (Backup)</text>
+          <text class="node-sub" x="12" y="38">Auto-Failover • 100 GB/mo</text>
+          <text class="node-stat" x="12" y="53" id="s-tg">● PROBING...</text>
         </g>
 
         <g class="node-group st-ok" id="n-origin" data-node="origin" transform="translate(320,402)">
@@ -516,10 +526,15 @@ const NODE_INFO = {
     desc: 'Total hard cap 8 GiB inside 10 GB Free Tier (2 GiB free safety buffer!). 1 GiB holds ~800K–1M metadata shards; 7 GiB holds hot LRU 4 MB video chunks.',
     risk: 'Free tier: 1M writes/mo & 10M reads/mo. Attach MEDIA_BUCKET binding in wrangler.jsonc to activate.',
   },
+  pctg: {
+    title: 'Home PC TG Bridge (:8790)',
+    desc: '1st-priority Telegram MTProto bridge running on your Home PC (unlimited broadband → saves Render 100 GB/mo!). Requires a SEPARATE 2nd TG_PC_SESSION.',
+    risk: 'Sudden PC power cut: Worker detects failure in <=3.5s (and instant <50ms during 30s cooldown) and switches immediately to Render!',
+  },
   tg: {
-    title: 'Render TG Stream Bridge',
-    desc: 'Stateless Node.js HTTP Range (206) streamer decrypting Telegram MTProto single & 1 GiB multi-part files on demand.',
-    risk: 'Render Free has 100 GB/mo outbound bandwidth (~65 fresh 1.5 GB movies). Edge + R2 caching protects it!',
+    title: 'Render TG Bridge (Backup)',
+    desc: '24/7 stateless Node.js HTTP Range (206) failover streamer. Automatically takes over whenever Home PC TG Bridge is offline, slow, or power-cut.',
+    risk: 'Render Free has 100 GB/mo outbound bandwidth. Edge + 7 GB R2 Cache + PC Primary keep Render nearly untouched!',
   },
   origin: {
     title: 'Mixed Video Origins',
@@ -601,6 +616,8 @@ function applyVisualState() {
   setEdge('e-cf-do', 'active-cyan');
   setEdge('e-cf-edge', 'active-cyan');
   setEdge('e-edge-r2', 'active-cyan');
+  setEdge('e-r2-pctg', '');
+  setEdge('e-pctg-origin', '');
   setEdge('e-r2-tg', 'active-green');
   setEdge('e-tg-origin', 'active-green');
   setEdge('e-cron-tg', 'active-green');
@@ -636,9 +653,22 @@ function applyVisualState() {
       d?.githubShards ? `● ${d.githubShards.totalItems} items • ${d.githubShards.source}` : '● READY');
     setNodeStatus('r2', d?.r2Cache?.bound ? 'st-ok' : 'st-off',
       d?.r2Cache?.bound ? `● ${fmtBytes(r2MetaUsed + r2Used)} / 8 GB` : '○ STANDBY (2 GB buf)');
+    if (d?.tgPcBridge?.online) {
+      setNodeStatus('pctg', d.tgPcBridge.extra?.connected === false ? 'st-warn' : 'st-ok',
+        `● ${d.tgPcBridge.latencyMs}ms • PRIMARY`);
+      setEdge('e-r2-pctg', 'active-green');
+      setEdge('e-pctg-origin', 'active-green');
+      setEdge('e-r2-tg', ''); // Render resting in hot standby!
+    } else if (d?.tgPcBridge?.configured) {
+      setNodeStatus('pctg', 'st-err', '✕ OFFLINE → RENDER');
+      setEdge('e-r2-pctg', 'active-red');
+      setEdge('e-r2-tg', 'active-amber');
+    } else {
+      setNodeStatus('pctg', 'st-off', '○ NOT LINKED');
+    }
     if (d?.tgBridge?.online) {
       setNodeStatus('tg', d.tgBridge.extra?.connected === false ? 'st-err' : 'st-ok',
-        `● ${d.tgBridge.latencyMs}ms • ${d.tgBridge.extra?.connected ? 'CONNECTED' : 'NO SESSION'}`);
+        `● ${d.tgBridge.latencyMs}ms • ${d?.tgPcBridge?.online ? 'STANDBY' : 'ACTIVE'}`);
     } else if (d?.tgBridge?.configured) {
       setNodeStatus('tg', 'st-warn', '▲ SLEEP / SLOW');
       setEdge('e-r2-tg', 'active-amber');
@@ -799,8 +829,15 @@ function renderInspector(nodeId) {
       ['Video LRU (7 GB)', `${fmtBytes(d?.r2Cache?.usedBytes)} (${d?.r2Cache?.entryCount || 0} chunks)`],
       ['Hits / Miss / Ev', `${d?.r2Cache?.hitCount || 0} / ${d?.r2Cache?.missCount || 0} / ${d?.r2Cache?.evictedCount || 0}`]
     );
+  } else if (nodeId === 'pctg') {
+    rows.push(
+      ['Configured', d?.tgPcBridge?.configured ? 'Yes' : 'Not linked'],
+      ['Online', d?.tgPcBridge?.online ? 'YES (Primary!)' : 'NO → Render'],
+      ['Latency', d?.tgPcBridge?.latencyMs != null ? `${d.tgPcBridge.latencyMs} ms` : '—'],
+      ['MTProto', d?.tgPcBridge?.extra?.connected ? 'CONNECTED' : '—']
+    );
   } else if (nodeId === 'tg') {
-    rows.push(['Online', d?.tgBridge?.online ? 'YES' : 'NO'], ['MTProto', d?.tgBridge?.extra?.connected ? 'CONNECTED' : '—'], ['Bandwidth', '100 GB/mo free']);
+    rows.push(['Role', d?.tgPcBridge?.online ? 'HOT STANDBY' : 'ACTIVE FAILOVER'], ['Online', d?.tgBridge?.online ? 'YES' : 'NO'], ['MTProto', d?.tgBridge?.extra?.connected ? 'CONNECTED' : '—'], ['Bandwidth', '100 GB/mo free']);
   } else if (nodeId === 'do') {
     rows.push(['Quota Used', `${(d?.quota?.used || 0).toLocaleString()}`], ['Limit', `${(d?.quota?.limit || 1_000_000).toLocaleString()}`], ['LRU Entries', String(d?.r2Cache?.entryCount || 0)]);
   } else if (nodeId === 'cron') {
@@ -966,7 +1003,10 @@ function tick(now) {
       spawnPacket('e-cf-edge', '#22d3ee', 850, '4 MB block served from Edge Cache', 'cyan');
       spawnPacket('e-edge-r2', '#a78bfa', 950);
       spawnPacket('e-cf-do', '#60a5fa', 780);
-      if (Math.random() < 0.35) spawnPacket('e-r2-tg', '#10b981', 1100, 'Cold miss → Render Telegram bridge (HTTP 206)', 'green');
+      if (Math.random() < 0.4) {
+        if (liveData?.tgPcBridge?.online) spawnPacket('e-r2-pctg', '#10b981', 900, 'PC TG Bridge streaming (Render saved!)', 'green');
+        else spawnPacket('e-r2-tg', '#10b981', 1100, 'Render TG Bridge streaming (HTTP 206)', 'green');
+      }
     }
   }
 

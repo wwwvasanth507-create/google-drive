@@ -583,14 +583,15 @@ async function fetchUpstreamBlock(
     const renderReady = renderBase && nowMs >= tgRenderCooldownUntil;
 
     if (pcReady) {
-      candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 8500 });
+      // Fast 3.5s fail-detect so sudden PC power cut immediately switches to Render!
+      candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 3500 });
     }
     if (renderReady) {
       candidates.push({ name: 'render', base: renderBase, key: env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 45000 });
     }
     // If both were in cooldown, still try both in priority order
     if (candidates.length === 0) {
-      if (pcBase) candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 8500 });
+      if (pcBase) candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 3500 });
       if (renderBase) candidates.push({ name: 'render', base: renderBase, key: env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 45000 });
     }
 
