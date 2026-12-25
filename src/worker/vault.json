@@ -405,5 +405,11 @@
     ],
     "mimeType": "video/x-matroska",
     "ext": "mkv"
+  },
+  "parimala-and-co": {
+    "tgChannel": "-1005693681101",
+    "tgMsgId": 2,
+    "mimeType": "video/x-matroska",
+    "ext": "mkv"
   }
 }

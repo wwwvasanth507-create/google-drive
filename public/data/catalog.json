@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.25.5",
+  "version": "2026.12.25.6",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -31,6 +31,32 @@
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "parimala-and-co",
+      "title": "Parimala and Co",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "Parimala and Co in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "2.54 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQYwU2pUG7hJaRn_jsIByXqP-AU64ytgJkr8EeoZTnD5A&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQYwU2pUG7hJaRn_jsIByXqP-AU64ytgJkr8EeoZTnD5A&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play Parimala and Co",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "idhayam-murali",
       "title": "Idhayam Murali",
