@@ -1,4 +1,4 @@
-param(
+﻿param(
   [int]$Port = 8788,
   [int]$MaxDbGb = 150,
   [string]$DataDir = "",
@@ -12,7 +12,21 @@ $ErrorActionPreference = "Continue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
 
+# Refresh Machine PATH so node.exe and cloudflared.exe are always found under SYSTEM boot context
+$MachinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$env:Path = (@($MachinePath, $UserPath, "C:\Program Files\nodejs", "C:\Program Files (x86)\cloudflared", "C:\Program Files\cloudflared") | Where-Object { $_ }) -join ";"
+
 if (-not $DataDir) { $DataDir = Join-Path $ScriptDir "lumina-data" }
+if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
+$LogFile = Join-Path $DataDir "boot.log"
+
+function Write-BootLog([string]$Msg) {
+  $Line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Msg"
+  Add-Content -Path $LogFile -Value $Line -ErrorAction SilentlyContinue
+  Write-Host $Line
+}
+
 $env:PORT = "$Port"
 $env:MAX_DB_GB = "$MaxDbGb"
 $env:LUMINA_DATA_DIR = $DataDir
@@ -20,7 +34,7 @@ if ($PcKey) { $env:PC_NODE_KEY = $PcKey }
 if ($R2SyncUrl) { $env:R2_SYNC_URL = $R2SyncUrl }
 if ($AdminSyncKey) { $env:ADMIN_SYNC_KEY = $AdminSyncKey }
 
-# Load optional local .env file (never committed to git!)
+# Load local .env file (never committed to git!)
 $EnvFile = Join-Path $ScriptDir ".env"
 if (Test-Path $EnvFile) {
   Get-Content $EnvFile | ForEach-Object {
@@ -32,44 +46,81 @@ if (Test-Path $EnvFile) {
   }
 }
 
-Write-Host "=== LUMINA Home PC Metadata Node ===" -ForegroundColor Cyan
-Write-Host "Data Dir: $DataDir | Port: $Port | Hard Storage Lock: ${MaxDbGb} GB" -ForegroundColor Gray
+$NodeExe = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
+if (-not $NodeExe) { $NodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source }
+$CfExe = (Get-Command cloudflared.exe -ErrorAction SilentlyContinue).Source
+if (-not $CfExe) { $CfExe = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source }
 
-# Optional free Cloudflare Tunnel auto-start
-if ($env:CLOUDFLARED_TOKEN -and (Get-Command cloudflared -ErrorAction SilentlyContinue)) {
-  Start-Process -FilePath "cloudflared" -ArgumentList "tunnel", "run", "--token", $env:CLOUDFLARED_TOKEN -WindowStyle Hidden
-  Write-Host "[OK] Cloudflare Tunnel started in background." -ForegroundColor Green
-}
+Write-BootLog "=== LUMINA Home PC Node starting (user=$env:USERNAME, port=$Port, lock=${MaxDbGb}GB) ==="
 
-# Optional Home PC Telegram Stream Bridge (requires SEPARATE 2nd TG_PC_SESSION!)
-if ($env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
-  $TgDir = Join-Path (Split-Path -Parent $ScriptDir) "tg-stream-server"
-  if (Test-Path (Join-Path $TgDir "server.mjs")) {
-    $TgCmd = "set `"PORT=8790`"&&set `"TG_API_ID=$($env:TG_API_ID)`"&&set `"TG_API_HASH=$($env:TG_API_HASH)`"&&set `"TG_SESSION=$($env:TG_PC_SESSION)`"&&set `"BRIDGE_KEY=$($env:TG_BRIDGE_PC_KEY)`"&&node server.mjs"
-    Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $TgCmd -WorkingDirectory $TgDir -WindowStyle Hidden
-    Write-Host "[OK] Home PC Telegram Bridge started on :8790." -ForegroundColor Green
-  }
-}
-
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Host "[ERROR] Node.js 22+ is required. Install from https://nodejs.org/" -ForegroundColor Red
+if (-not $NodeExe) {
+  Write-BootLog "[ERROR] node.exe not found! Install Node.js 22+ from https://nodejs.org/"
   exit 1
 }
 
-# Initial catch-up sync (waits 4s so server.mjs is already listening) + periodic 5-min sync loop
-Start-Job -ScriptBlock {
-  param($dir)
-  Set-Location $dir
-  Start-Sleep -Seconds 4
-  while ($true) {
-    node sync.mjs
-    Start-Sleep -Seconds 300
-  }
-} -ArgumentList $ScriptDir | Out-Null
+# Stop any stale duplicate instances before starting fresh (safe after reboot/restart)
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -match 'server\.mjs' -and $_.CommandLine -match 'lumina-pc-server|pc-node|tg-stream-server' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -match 'tunnel run' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-# Keep server alive forever (auto-restart on crash / reboot recovery)
+# 1. Self-healing Cloudflare Tunnel watcher (auto-restarts on network drop / crash)
+if ($env:CLOUDFLARED_TOKEN -and $CfExe) {
+  $CfToken = $env:CLOUDFLARED_TOKEN
+  Start-Job -ScriptBlock {
+    param($exe, $token, $log)
+    while ($true) {
+      Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Starting cloudflared tunnel..." -ErrorAction SilentlyContinue
+      & $exe tunnel run --token $token 2>&1 | Out-Null
+      Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] cloudflared exited — restarting in 5s" -ErrorAction SilentlyContinue
+      Start-Sleep -Seconds 5
+    }
+  } -ArgumentList $CfExe, $CfToken, $LogFile | Out-Null
+  Write-BootLog "[OK] Self-healing Cloudflare Tunnel watcher started."
+}
+
+# 2. Self-healing Home PC Telegram Stream Bridge watcher (port 8790, separate 2nd TG_PC_SESSION!)
+if ($env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
+  $TgDir = Join-Path (Split-Path -Parent $ScriptDir) "tg-stream-server"
+  if (Test-Path (Join-Path $TgDir "server.mjs")) {
+    Start-Job -ScriptBlock {
+      param($node, $dir, $apiId, $apiHash, $session, $key, $log)
+      Set-Location $dir
+      $env:PORT = "8790"
+      $env:TG_API_ID = $apiId
+      $env:TG_API_HASH = $apiHash
+      $env:TG_SESSION = $session
+      $env:BRIDGE_KEY = $key
+      while ($true) {
+        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Starting Home PC TG Bridge (:8790)..." -ErrorAction SilentlyContinue
+        & $node server.mjs 2>&1 | Out-Null
+        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] TG Bridge exited — restarting in 5s" -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 5
+      }
+    } -ArgumentList $NodeExe, $TgDir, $env:TG_API_ID, $env:TG_API_HASH, $env:TG_PC_SESSION, $env:TG_BRIDGE_PC_KEY, $LogFile | Out-Null
+    Write-BootLog "[OK] Self-healing Home PC Telegram Bridge watcher started (:8790)."
+  }
+}
+
+# 3. Resilient catch-up sync loop (retries every 30s until internet is back after power cut, then every 5 min!)
+Start-Job -ScriptBlock {
+  param($node, $dir, $log)
+  Set-Location $dir
+  Start-Sleep -Seconds 5
+  while ($true) {
+    $out = & $node sync.mjs 2>&1
+    $ok = ($LASTEXITCODE -eq 0)
+    Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] sync exit=$LASTEXITCODE :: $($out -join ' ')" -ErrorAction SilentlyContinue
+    if ($ok) { Start-Sleep -Seconds 300 } else { Start-Sleep -Seconds 30 }
+  }
+} -ArgumentList $NodeExe, $ScriptDir, $LogFile | Out-Null
+
+# 4. Keep PC Metadata Node alive forever (auto-restart on crash / reboot)
 while ($true) {
-  node server.mjs
-  Write-Host "[WARN] PC Node exited. Restarting in 3 seconds..." -ForegroundColor Yellow
+  Write-BootLog "[RUN] Starting pc-node server.mjs on :$Port..."
+  & $NodeExe (Join-Path $ScriptDir "server.mjs") 2>&1 | Out-Null
+  Write-BootLog "[WARN] pc-node exited (code=$LASTEXITCODE) — restarting in 3s..."
   Start-Sleep -Seconds 3
 }
