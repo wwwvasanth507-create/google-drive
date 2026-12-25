@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.25.7",
+  "version": "2026.12.25.8",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -20,7 +20,7 @@
     "r2QuotaMessage": "Sorry, monthly video request limit reached. Please come back and try after the countdown ends.",
     "logoUrl": "",
     "announcementEnabled": true,
-    "announcementText": "New movies are comming soon......",
+    "announcementText": "For the smoothest HD playback, please stream on a stable internet connection. If you notice any brief buffering or error, don't worry — auto-recovery fixes it automatically!",
     "announcementColor": "green",
     "footerText": "",
     "categoryOrder": [],
