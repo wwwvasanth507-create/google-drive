@@ -77,11 +77,11 @@ export async function handleSystemStatusRequest(
     githubInfo = await pingJson(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, 3000);
   }
 
-  // Read live Studio siteConfig.r2MonthlyLimit (from R2 meta -> GitHub meta -> catalog.json)
-  // so /architecture.html shows your EXACT configured cap instead of hardcoded 1,000,000!
+  // Prefer fresh GitHub meta/catalog siteConfig (~30s) over R2 mirror (5m sync)
+  // so Studio Site Settings changes appear almost immediately on /architecture.html!
   const liveSiteCfg = (
-    (r2MetaHead?.siteConfig as Record<string, unknown> | undefined) ||
     (githubInfo.json?.siteConfig as Record<string, unknown> | undefined) ||
+    (r2MetaHead?.siteConfig as Record<string, unknown> | undefined) ||
     {}
   );
   const rawLimit = Number(liveSiteCfg.r2MonthlyLimit);
