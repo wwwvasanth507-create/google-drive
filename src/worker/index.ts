@@ -3,6 +3,7 @@ import { handleTelegramRequest, type TelegramEnv } from './telegramWs';
 import { handleCatalogApiRequest, type CatalogEnv } from './catalogApi';
 import { handleSystemStatusRequest } from './systemStatus';
 import { handleR2MetaAdminRequest, type R2MetaEnv } from './r2Meta';
+import { recordCronRun } from './r2Quota';
 export { R2QuotaCounter } from './r2Quota';
 
 export interface Env extends MediaEnv, TelegramEnv, CatalogEnv, R2MetaEnv {
@@ -169,16 +170,27 @@ export default {
     return assetRes;
   },
 
-  // Free Cloudflare Cron Trigger (every 10 min) keeps Render Telegram bridge awake 24/7
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  // Free Cloudflare Cron Trigger keeps Render Telegram bridge awake 24/7
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const bridgeBase = env.TG_BRIDGE_URL?.trim().replace(/\/+$/, '');
-    if (!bridgeBase) return;
+    const expr = controller.cron || '*/10 * * * *';
     ctx.waitUntil(
-      fetch(`${bridgeBase}/health`, {
-        method: 'GET',
-        headers: { 'User-Agent': 'lumina-cf-keepalive/1.0' },
-        signal: AbortSignal.timeout(15000),
-      }).catch(() => {})
+      (async () => {
+        let ok = true;
+        if (bridgeBase) {
+          try {
+            const res = await fetch(`${bridgeBase}/health`, {
+              method: 'GET',
+              headers: { 'User-Agent': 'lumina-cf-keepalive/1.0' },
+              signal: AbortSignal.timeout(15000),
+            });
+            ok = res.ok;
+          } catch {
+            ok = false;
+          }
+        }
+        await recordCronRun(env.R2_QUOTA, expr, ok);
+      })()
     );
   },
 };

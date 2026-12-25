@@ -2,6 +2,7 @@ import {
   DEFAULT_MONTHLY_R2_LIMIT,
   R2_CACHE_MAX_BYTES,
   R2_META_MAX_BYTES,
+  getCronStatus,
   getR2LruStatus,
   getR2MetaUsageStatus,
   getR2QuotaStatus,
@@ -52,10 +53,11 @@ export async function handleSystemStatusRequest(
   const tgPcBase = env.TG_BRIDGE_PC_URL?.trim().replace(/\/+$/, '') || '';
   const now = Date.now();
 
-  const [quota, lru, metaUsage, r2MetaHead, pcPing, tgPing, tgPcPing, metaPing] = await Promise.all([
+  const [quota, lru, metaUsage, cronStatus, r2MetaHead, pcPing, tgPing, tgPcPing, metaPing] = await Promise.all([
     getR2QuotaStatus(env.R2_QUOTA, { enabled: true, limit: DEFAULT_MONTHLY_R2_LIMIT }),
     getR2LruStatus(env.R2_QUOTA),
     getR2MetaUsageStatus(env.R2_QUOTA),
+    getCronStatus(env.R2_QUOTA),
     readR2MetaJson<Record<string, unknown>>(env.MEDIA_BUCKET, 'meta.json'),
     pcBase
       ? pingJson(`${pcBase}/health`, 1500)
@@ -191,6 +193,7 @@ export async function handleSystemStatusRequest(
       activeCatalogPath: pcNode.online ? 'pc-node' : r2MetaHead ? 'r2-meta-shard' : githubSource,
       activeTgBridge: tgPcBridge.online ? 'home-pc' : tgBridge.online ? 'render' : 'none',
       quota,
+      cron: cronStatus,
       r2Meta: {
         bound: Boolean(env.MEDIA_BUCKET),
         synced: Boolean(r2MetaHead),

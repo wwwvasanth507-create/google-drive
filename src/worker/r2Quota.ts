@@ -19,6 +19,13 @@ export interface R2MetaUsageStatus {
   shardCount: number;
 }
 
+export interface CronRunStatus {
+  expr: string;
+  lastRunAt: number | null;
+  runCount: number;
+  lastOk: boolean | null;
+}
+
 interface StoredMetaUsageState {
   usedBytes: number;
   sizes: Record<string, number>;
@@ -316,6 +323,32 @@ export class R2QuotaCounter {
         } satisfies R2MetaUsageStatus),
         { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
       );
+    }
+
+    // Live Cron Trigger telemetry (captures exact controller.cron from Cloudflare Dashboard!)
+    if (url.pathname.startsWith('/cron/')) {
+      const stored = (await this.state.storage.get<CronRunStatus>('cron_status_v1')) || {
+        expr: '*/10 * * * *',
+        lastRunAt: null,
+        runCount: 0,
+        lastOk: null,
+      };
+      if (request.method === 'POST' && url.pathname === '/cron/record') {
+        const body = (await request.json().catch(() => ({}))) as { expr?: string; ok?: boolean };
+        const next: CronRunStatus = {
+          expr: String(body.expr || stored.expr || '*/10 * * * *').trim(),
+          lastRunAt: Date.now(),
+          runCount: (stored.runCount || 0) + 1,
+          lastOk: typeof body.ok === 'boolean' ? body.ok : true,
+        };
+        await this.state.storage.put('cron_status_v1', next);
+        return new Response(JSON.stringify(next), {
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        });
+      }
+      return new Response(JSON.stringify(stored), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
     }
 
     const record = await this.loadCurrent(month);
@@ -618,4 +651,42 @@ export async function trackR2MetaShardWrites(
   } catch {
     return { ok: true };
   }
+}
+
+export async function recordCronRun(
+  namespace: DurableObjectNamespace | undefined,
+  expr: string,
+  ok: boolean
+): Promise<void> {
+  if (!namespace) return;
+  try {
+    const stub = getQuotaStub(namespace);
+    await stub.fetch('https://r2-quota.internal/cron/record', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expr, ok }),
+    });
+  } catch {
+    // Never fail scheduled handler if telemetry write hiccups
+  }
+}
+
+export async function getCronStatus(
+  namespace: DurableObjectNamespace | undefined
+): Promise<CronRunStatus> {
+  const fallback: CronRunStatus = {
+    expr: '',
+    lastRunAt: null,
+    runCount: 0,
+    lastOk: null,
+  };
+  if (!namespace) return fallback;
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/cron/status');
+    if (res.ok) return (await res.json()) as CronRunStatus;
+  } catch {
+    // Ignore
+  }
+  return fallback;
 }
