@@ -45,7 +45,7 @@ if ($env:CLOUDFLARED_TOKEN -and (Get-Command cloudflared -ErrorAction SilentlyCo
 if ($env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
   $TgDir = Join-Path (Split-Path -Parent $ScriptDir) "tg-stream-server"
   if (Test-Path (Join-Path $TgDir "server.mjs")) {
-    $TgCmd = "set PORT=8790 && set TG_API_ID=$($env:TG_API_ID) && set TG_API_HASH=$($env:TG_API_HASH) && set TG_SESSION=$($env:TG_PC_SESSION) && set BRIDGE_KEY=$($env:TG_BRIDGE_PC_KEY) && node server.mjs"
+    $TgCmd = "set `"PORT=8790`"&&set `"TG_API_ID=$($env:TG_API_ID)`"&&set `"TG_API_HASH=$($env:TG_API_HASH)`"&&set `"TG_SESSION=$($env:TG_PC_SESSION)`"&&set `"BRIDGE_KEY=$($env:TG_BRIDGE_PC_KEY)`"&&node server.mjs"
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $TgCmd -WorkingDirectory $TgDir -WindowStyle Hidden
     Write-Host "[OK] Home PC Telegram Bridge started on :8790." -ForegroundColor Green
   }
@@ -56,18 +56,16 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   exit 1
 }
 
-# Periodic catch-up sync job (every 5 minutes)
+# Initial catch-up sync (waits 4s so server.mjs is already listening) + periodic 5-min sync loop
 Start-Job -ScriptBlock {
   param($dir)
   Set-Location $dir
+  Start-Sleep -Seconds 4
   while ($true) {
-    Start-Sleep -Seconds 300
     node sync.mjs
+    Start-Sleep -Seconds 300
   }
 } -ArgumentList $ScriptDir | Out-Null
-
-Write-Host "[SYNC] Running initial catch-up sync after boot..." -ForegroundColor Yellow
-node sync.mjs
 
 # Keep server alive forever (auto-restart on crash / reboot recovery)
 while ($true) {
