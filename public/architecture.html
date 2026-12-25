@@ -261,7 +261,7 @@
         <text class="edge-label" x="442" y="305">4 MB blocks</text>
         <text class="edge-label" x="698" y="302">Miss → R2</text>
         <text class="edge-label" x="880" y="255">10m Cron</text>
-        <text class="edge-label" x="822" y="410">Cold Miss</text>
+        <text class="edge-label" x="838" y="424">Cold Miss</text>
 
         <!-- Moving Packets Layer -->
         <g id="packetsLayer" filter="url(#glow)"></g>
@@ -473,7 +473,7 @@ const NODE_INFO = {
   },
   do: {
     title: 'Durable Object (No D1!)',
-    desc: 'SQLite-backed DO holding both the exact Monthly 1M Quota Counter and the 8 GiB R2 LRU cache index (zero R2 LIST ops!).',
+    desc: 'SQLite-backed DO holding the exact Monthly 1M Quota Counter, 1 GiB R2 Metadata ledger, and 7 GiB R2 LRU cache index (zero R2 LIST ops!).',
     risk: 'Zero D1 database used anywhere in this repository.',
   },
   edge: {
@@ -587,10 +587,12 @@ function applyVisualState() {
       setNodeStatus('tg', 'st-off', '○ UNCONFIGURED');
     }
     setNodeStatus('cf', d?.quota?.blocked ? 'st-err' : 'st-ok', d?.quota?.blocked ? '✕ 429 BLOCKED' : '● ONLINE • No D1');
+    setNodeStatus('do', d?.quota?.blocked ? 'st-err' : 'st-ok', d?.quota?.blocked ? '● CAP 1,000,000 HIT' : `● ${qUsed.toLocaleString()} / ${qLimit.toLocaleString()}`);
   } else if (scenario === 'powercut') {
     setNodeStatus('pc', 'st-err', '✕ POWER CUT / OFF');
     setNodeStatus('gh', 'st-warn', '● TAKING OVER 100%');
     setNodeStatus('cf', 'st-ok', '● ZERO DOWNTIME');
+    setNodeStatus('do', 'st-ok', '● SQLite DO (No D1)');
     setEdge('e-cf-pc', 'active-red');
     setEdge('e-cf-gh', 'active-amber');
     issues.unshift({ severity: 'warn', component: 'DEMO • Power Cut', text: 'Home PC lost electricity! Worker timed out in 1.5s and instantly routed all traffic to Cloud Shards.' });
@@ -604,6 +606,7 @@ function applyVisualState() {
   } else if (scenario === 'rendersleep') {
     setNodeStatus('tg', 'st-err', '✕ SLEEPING / RETRY');
     setNodeStatus('cron', 'st-ok', '● WAKING BRIDGE NOW');
+    setNodeStatus('do', 'st-ok', '● SQLite DO (No D1)');
     setEdge('e-r2-tg', 'active-red');
     setEdge('e-cron-tg', 'active-green');
     issues.unshift({ severity: 'warn', component: 'DEMO • Render Sleep', text: 'Uncached Telegram video triggered retry; 10-min Cron Trigger waking Render server automatically.' });
