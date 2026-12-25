@@ -211,7 +211,7 @@
     <div class="sep"></div>
     <button class="scn-btn active" data-scn="live">1. Live Status</button>
     <button class="scn-btn" data-scn="powercut">2. Power Cut (PC Down)</button>
-    <button class="scn-btn" data-scn="r2full">3. R2 8 GB Full (LRU)</button>
+    <button class="scn-btn" data-scn="r2full">3. R2 7 GB Full (LRU)</button>
     <button class="scn-btn" data-scn="rendersleep">4. Render Sleep + Cron</button>
     <button class="scn-btn" data-scn="quota">5. 1M Quota Limit</button>
     <div class="spacer"></div>
@@ -225,7 +225,7 @@
   <div class="narration">
     <span class="narr-badge" id="narrBadge">LIVE</span>
     <div class="narr-text" id="narrText">
-      <strong>Normal Mode:</strong> Requests enter Cloudflare Worker (vk), fetch 50-item pages from Home PC (or Cloud Shards automatically), stream 4 MB blocks via Edge Cache → 8 GB R2 Hot LRU Cache → Origins.
+      <strong>Normal Mode:</strong> Requests enter Cloudflare Worker (vk), fetch 50-item pages from Home PC (150 GB lock) → <strong>1 GB R2 Metadata</strong> → GitHub Shards, stream 4 MB blocks via Edge Cache → <strong>7 GB R2 Hot LRU</strong> → Origins (2 GB Free Buffer).
     </div>
   </div>
 
@@ -325,9 +325,9 @@
 
         <g class="node-group st-off" id="n-r2" data-node="r2" transform="translate(780,272)">
           <rect class="node-box" width="190" height="84" />
-          <text class="node-title" x="14" y="27">R2 Hot LRU Cache</text>
-          <text class="node-sub" x="14" y="45">Layer 2 • 8 GB Hard Cap</text>
-          <text class="node-stat" x="14" y="66" id="s-r2">○ STANDBY (2 GB buf)</text>
+          <text class="node-title" x="14" y="27">R2 (1GB Meta + 7GB)</text>
+          <text class="node-sub" x="14" y="45">Hot LRU • 2 GB Free Buf</text>
+          <text class="node-stat" x="14" y="66" id="s-r2">○ STANDBY (8/10 GB)</text>
         </g>
 
         <g class="node-group st-ok" id="n-tg" data-node="tg" transform="translate(600,402)">
@@ -375,7 +375,7 @@
 
   <div class="bottom-grid">
     <div class="card">
-      <h3>R2 Hot LRU Cache <span class="tiny" id="r2Label">0.00 / 8.00 GB</span></h3>
+      <h3>R2 (1 GB Meta + 7 GB Cache) <span class="tiny" id="r2Label">0.00 / 7.00 GB</span></h3>
       <div class="meter-track">
         <div class="meter-fill" id="r2Fill"></div>
         <div class="meter-safe" title="2 GB Safety Buffer under 10 GB Free Tier"></div>
@@ -482,9 +482,9 @@ const NODE_INFO = {
     risk: 'Per-datacenter cache; evicted automatically by Cloudflare when idle.',
   },
   r2: {
-    title: 'R2 Hot LRU Cache (Layer 2 • 8 GB)',
-    desc: 'Hard-capped at 8 GiB (2 GiB safety buffer below 10 GB Free Tier). Stores active watching chunks & auto-evicts oldest on overflow.',
-    risk: 'Free tier: 1M writes/mo & 10M reads/mo. Attach MEDIA_BUCKET binding in wrangler.jsonc to enable.',
+    title: 'R2 (1 GB Meta + 7 GB Video Cache)',
+    desc: 'Total hard cap 8 GiB inside 10 GB Free Tier (2 GiB free safety buffer!). 1 GiB holds ~800K–1M metadata shards; 7 GiB holds hot LRU 4 MB video chunks.',
+    risk: 'Free tier: 1M writes/mo & 10M reads/mo. Attach MEDIA_BUCKET binding in wrangler.jsonc to activate.',
   },
   tg: {
     title: 'Render TG Stream Bridge',
@@ -623,7 +623,7 @@ function applyVisualState() {
   const r2Fill = document.getElementById('r2Fill');
   r2Fill.style.width = `${r2Pct}%`;
   r2Fill.style.background = r2Pct >= 75 ? 'linear-gradient(90deg, #f59e0b, #f43f5e)' : 'linear-gradient(90deg, #10b981, #22d3ee)';
-  document.getElementById('r2Label').textContent = `${fmtGB(r2Used)} / 8.00 GB cap (10 GB free)`;
+  document.getElementById('r2Label').textContent = `${fmtGB(r2Used)} / 7.00 GB cache (+1 GB meta)`;
   document.getElementById('r2Meta').textContent = `${d?.r2Cache?.entryCount || 0} chunks cached • ${r2Evicted} evicted`;
 
   // Update Quota Gauge

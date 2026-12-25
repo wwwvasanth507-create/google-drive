@@ -1,9 +1,12 @@
 import {
   DEFAULT_MONTHLY_R2_LIMIT,
   R2_CACHE_MAX_BYTES,
+  R2_META_MAX_BYTES,
   getR2LruStatus,
+  getR2MetaUsageStatus,
   getR2QuotaStatus,
 } from './r2Quota';
+import { readR2MetaJson } from './r2Meta';
 import type { MediaEnv } from './mediaEdge';
 import type { CatalogEnv } from './catalogApi';
 
@@ -46,16 +49,22 @@ export async function handleSystemStatusRequest(
 
   const pcBase = env.PC_NODE_URL?.trim().replace(/\/+$/, '') || '';
   const tgBase = env.TG_BRIDGE_URL?.trim().replace(/\/+$/, '') || '';
+  const tgPcBase = env.TG_BRIDGE_PC_URL?.trim().replace(/\/+$/, '') || '';
   const now = Date.now();
 
-  const [quota, lru, pcPing, tgPing, metaPing] = await Promise.all([
+  const [quota, lru, metaUsage, r2MetaHead, pcPing, tgPing, tgPcPing, metaPing] = await Promise.all([
     getR2QuotaStatus(env.R2_QUOTA, { enabled: true, limit: DEFAULT_MONTHLY_R2_LIMIT }),
     getR2LruStatus(env.R2_QUOTA),
+    getR2MetaUsageStatus(env.R2_QUOTA),
+    readR2MetaJson<Record<string, unknown>>(env.MEDIA_BUCKET, 'meta.json'),
     pcBase
       ? pingJson(`${pcBase}/health`, 1500)
       : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
     tgBase
       ? pingJson(`${tgBase}/health`, 2200)
+      : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
+    tgPcBase
+      ? pingJson(`${tgPcBase}/health`, 1500)
       : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
     pingJson(`${REPO_RAW_BASE}/public/data/meta.json?t=${Math.floor(now / 30000)}`, 2500),
   ]);
@@ -157,13 +166,38 @@ export async function handleSystemStatusRequest(
     });
   }
 
+  const tgPcBridge: ProbeResult = {
+    configured: Boolean(tgPcBase),
+    online: Boolean(tgPcBase && tgPcPing.ok),
+    latencyMs: tgPcBase ? tgPcPing.latencyMs : null,
+    detail: !tgPcBase
+      ? 'Optional — set TG_BRIDGE_PC_URL to stream from Home PC first and save Render 100 GB/mo'
+      : tgPcPing.ok
+      ? 'Home PC TG Bridge primary active (saving Render bandwidth!)'
+      : `Offline / slow (${tgPcPing.err}) — auto-switched to Render`,
+    extra: tgPcPing.json
+      ? {
+          connected: Boolean(tgPcPing.json.connected),
+          dialogsLoaded: Boolean(tgPcPing.json.dialogsLoaded),
+        }
+      : undefined,
+  };
+
   return new Response(
     JSON.stringify({
       ok: true,
       checkedAt: new Date().toISOString(),
       worker: { online: true, name: 'vk', region: 'Cloudflare Edge', hasD1: false },
-      activeCatalogPath: pcNode.online ? 'pc-node' : githubSource,
+      activeCatalogPath: pcNode.online ? 'pc-node' : r2MetaHead ? 'r2-meta-shard' : githubSource,
+      activeTgBridge: tgPcBridge.online ? 'home-pc' : tgBridge.online ? 'render' : 'none',
       quota,
+      r2Meta: {
+        bound: Boolean(env.MEDIA_BUCKET),
+        synced: Boolean(r2MetaHead),
+        usedBytes: metaUsage.usedBytes,
+        capBytes: R2_META_MAX_BYTES,
+        shardCount: metaUsage.shardCount,
+      },
       r2Cache: {
         bound: Boolean(env.MEDIA_BUCKET),
         usedBytes: lru.usedBytes,
@@ -176,6 +210,7 @@ export async function handleSystemStatusRequest(
       },
       pcNode,
       tgBridge,
+      tgPcBridge,
       githubShards: {
         online: githubInfo.ok,
         latencyMs: githubInfo.latencyMs,

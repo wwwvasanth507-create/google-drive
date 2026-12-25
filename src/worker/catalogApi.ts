@@ -1,3 +1,4 @@
+import { readR2MetaJson } from './r2Meta';
 import type { CatalogDatabase, MediaItem } from '../shared/catalog';
 import {
   CATALOG_PAGE_SIZE,
@@ -113,11 +114,21 @@ function buildMetaFromCatalog(db: CatalogDatabase, pageSize: number): CatalogSha
   };
 }
 
-async function getMeta(bypassCache: boolean): Promise<{ meta: CatalogShardMeta; source: string } | null> {
+async function getMeta(
+  bypassCache: boolean,
+  bucket?: R2Bucket
+): Promise<{ meta: CatalogShardMeta; source: string } | null> {
   const now = Date.now();
   if (!bypassCache && metaCache && now < metaCache.expiresAt) {
     return { meta: metaCache.data, source: 'meta-cache' };
   }
+  // Priority 2: R2 Metadata Backend (1 GiB cap inside free tier)
+  const r2Meta = await readR2MetaJson<CatalogShardMeta>(bucket, 'meta.json');
+  if (r2Meta && typeof r2Meta.totalItems === 'number' && r2Meta.categories) {
+    metaCache = { expiresAt: now + CACHE_TTL_MS, data: r2Meta };
+    return { meta: r2Meta, source: 'r2-meta-shard' };
+  }
+  // Priority 3: GitHub Shards
   const shardMeta = await fetchRepoJson<CatalogShardMeta>('public/data/meta.json', bypassCache);
   if (shardMeta && typeof shardMeta.totalItems === 'number' && shardMeta.categories) {
     metaCache = { expiresAt: now + CACHE_TTL_MS, data: shardMeta };
@@ -133,7 +144,8 @@ async function getMeta(bypassCache: boolean): Promise<{ meta: CatalogShardMeta; 
 async function getPage(
   categoryParam: string,
   pageNum: number,
-  bypassCache: boolean
+  bypassCache: boolean,
+  bucket?: R2Bucket
 ): Promise<{ payload: CatalogPagePayload; source: string } | null> {
   const cleanCat = String(categoryParam || 'all').trim();
   const isAll = !cleanCat || cleanCat.toLowerCase() === 'all';
@@ -149,6 +161,14 @@ async function getPage(
     }
   }
 
+  // Priority 2: R2 Metadata Page Shard
+  const r2Shard = await readR2MetaJson<CatalogPagePayload>(bucket, catalogPagePath(scopeKey, page));
+  if (r2Shard && Array.isArray(r2Shard.items)) {
+    setBounded(pageCache, cacheKey, { expiresAt: now + CACHE_TTL_MS, data: r2Shard });
+    return { payload: r2Shard, source: 'r2-page-shard' };
+  }
+
+  // Priority 3: GitHub Page Shard
   const shard = await fetchRepoJson<CatalogPagePayload>(catalogPagePath(scopeKey, page), bypassCache);
   if (shard && Array.isArray(shard.items)) {
     setBounded(pageCache, cacheKey, { expiresAt: now + CACHE_TTL_MS, data: shard });
@@ -191,11 +211,20 @@ function matchesQuery(item: { title: string; category: string; subtitle?: string
   return false;
 }
 
-async function getSearchBucket(key: string, bypassCache: boolean): Promise<SearchShardEntry[] | null> {
+async function getSearchBucket(
+  key: string,
+  bypassCache: boolean,
+  bucket?: R2Bucket
+): Promise<SearchShardEntry[] | null> {
   const now = Date.now();
   if (!bypassCache) {
     const cached = searchCache.get(key);
     if (cached && now < cached.expiresAt) return cached.data;
+  }
+  const r2Entries = await readR2MetaJson<SearchShardEntry[]>(bucket, searchShardPath(key));
+  if (Array.isArray(r2Entries)) {
+    setBounded(searchCache, key, { expiresAt: now + CACHE_TTL_MS, data: r2Entries });
+    return r2Entries;
   }
   const entries = await fetchRepoJson<SearchShardEntry[]>(searchShardPath(key), bypassCache);
   if (Array.isArray(entries)) {
@@ -210,7 +239,8 @@ async function handleSearch(
   categoryParam: string,
   pageNum: number,
   limitNum: number,
-  bypassCache: boolean
+  bypassCache: boolean,
+  bucket?: R2Bucket
 ): Promise<CatalogSearchPayload | null> {
   const qLower = query.trim().toLowerCase();
   const cleanCat = String(categoryParam || 'all').trim();
@@ -219,11 +249,11 @@ async function handleSearch(
   const page = Math.max(1, Math.floor(pageNum) || 1);
   const limit = Math.min(50, Math.max(1, Math.floor(limitNum) || 24));
 
-  const metaRes = await getMeta(bypassCache);
+  const metaRes = await getMeta(bypassCache, bucket);
   const version = metaRes?.meta.version || '1.0.0';
 
   if (!qLower) {
-    const pageRes = await getPage(cleanCat, page, bypassCache);
+    const pageRes = await getPage(cleanCat, page, bypassCache, bucket);
     if (!pageRes) return null;
     return {
       version: pageRes.payload.version,
@@ -242,10 +272,10 @@ async function handleSearch(
 
   // Fast O(1) bucket read when search starts with a letter/digit
   const bKey = searchBucketKey(qLower);
-  const bucket = await getSearchBucket(bKey, bypassCache);
-  if (bucket) {
+  const searchEntries = await getSearchBucket(bKey, bypassCache, bucket);
+  if (searchEntries) {
     usedBucket = true;
-    const bucketHits = bucket.filter(
+    const bucketHits = searchEntries.filter(
       (e) =>
         (isAll || normalizeCategoryKey(e.category) === scopeKey) &&
         matchesQuery(e, qLower)
@@ -284,6 +314,7 @@ async function handleSearch(
 export interface CatalogEnv {
   PC_NODE_URL?: string;
   PC_NODE_KEY?: string;
+  MEDIA_BUCKET?: R2Bucket;
 }
 
 const PC_NODE_TIMEOUT_MS = 1500;
@@ -339,7 +370,7 @@ export async function handleCatalogApiRequest(
         'X-Catalog-Version': pcMeta.version || '1.0.0',
       });
     }
-    const res = await getMeta(bypassCache);
+    const res = await getMeta(bypassCache, env?.MEDIA_BUCKET);
     if (!res) return jsonNotFound('Catalog metadata unavailable');
     return jsonPrivate(res.meta, {
       'X-Catalog-Source': res.source,
@@ -360,7 +391,7 @@ export async function handleCatalogApiRequest(
         'X-Catalog-Version': pcPage.version || '1.0.0',
       });
     }
-    const res = await getPage(category, page, bypassCache);
+    const res = await getPage(category, page, bypassCache, env?.MEDIA_BUCKET);
     if (!res) return jsonNotFound('Catalog page unavailable');
     return jsonPrivate(res.payload, {
       'X-Catalog-Source': res.source,
@@ -383,7 +414,7 @@ export async function handleCatalogApiRequest(
         'X-Catalog-Version': pcSearch.version || '1.0.0',
       });
     }
-    const payload = await handleSearch(q, category, page, limit, bypassCache);
+    const payload = await handleSearch(q, category, page, limit, bypassCache, env?.MEDIA_BUCKET);
     if (!payload) return jsonNotFound('Search unavailable');
     return jsonPrivate(payload, { 'X-Catalog-Version': payload.version });
   }

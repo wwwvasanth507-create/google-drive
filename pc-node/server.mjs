@@ -7,6 +7,8 @@ const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = path.resolve(process.env.LUMINA_DATA_DIR || './lumina-data');
 const DB_PATH = path.join(DATA_DIR, 'lumina-metadata.sqlite');
 const NODE_KEY = String(process.env.PC_NODE_KEY || '').trim();
+const MAX_DB_GB = Math.max(1, Number(process.env.MAX_DB_GB || 150));
+const MAX_DB_BYTES = Math.floor(MAX_DB_GB * 1024 * 1024 * 1024);
 const PAGE_SIZE = 50;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -130,7 +132,7 @@ function loadFallback() {
 
 function getDbSizeBytes() {
   let total = 0;
-  for (const f of [DB_PATH, `${DB_PATH}-wal`, FALLBACK_CATALOG_FILE, FALLBACK_VAULT_FILE]) {
+  for (const f of [DB_PATH, `${DB_PATH}-wal`, `${DB_PATH}-shm`, FALLBACK_CATALOG_FILE, FALLBACK_VAULT_FILE]) {
     try {
       if (fs.existsSync(f)) total += fs.statSync(f).size;
     } catch {
@@ -300,13 +302,19 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/' || url.pathname === '/health') {
       const meta = getMetaPayload();
+      const dbSizeBytes = getDbSizeBytes();
+      const storagePercent = Math.min(100, Math.round((dbSizeBytes / MAX_DB_BYTES) * 10000) / 100);
       return sendJson(res, 200, {
         ok: true,
         service: 'lumina-pc-node',
         mode: storageMode,
         totalItems: meta.totalItems,
         version: meta.version,
-        dbSizeBytes: getDbSizeBytes(),
+        dbSizeBytes,
+        maxDbBytes: MAX_DB_BYTES,
+        maxDbGb: MAX_DB_GB,
+        storagePercent,
+        storageLocked: dbSizeBytes >= MAX_DB_BYTES,
         uptimeSec: Math.round(process.uptime()),
       });
     }
@@ -362,6 +370,16 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/sync/push') {
       const body = await readJsonBody(req);
+      const currentBytes = getDbSizeBytes();
+      const incomingBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
+      if (currentBytes + incomingBytes > MAX_DB_BYTES) {
+        return sendJson(res, 507, {
+          error: 'PC_STORAGE_LOCK_150GB',
+          message: `Local PC storage lock (${MAX_DB_GB} GB) reached. Refusing write to protect disk.`,
+          dbSizeBytes: currentBytes,
+          maxDbBytes: MAX_DB_BYTES,
+        });
+      }
       const nowIso = new Date().toISOString();
       const items = Array.isArray(body.items) ? body.items : [];
       const vault = body.vault && typeof body.vault === 'object' ? body.vault : {};

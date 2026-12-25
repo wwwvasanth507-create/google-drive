@@ -2,9 +2,10 @@ import { handleApiRequest, type MediaEnv } from './mediaEdge';
 import { handleTelegramRequest, type TelegramEnv } from './telegramWs';
 import { handleCatalogApiRequest, type CatalogEnv } from './catalogApi';
 import { handleSystemStatusRequest } from './systemStatus';
+import { handleR2MetaAdminRequest, type R2MetaEnv } from './r2Meta';
 export { R2QuotaCounter } from './r2Quota';
 
-export interface Env extends MediaEnv, TelegramEnv, CatalogEnv {
+export interface Env extends MediaEnv, TelegramEnv, CatalogEnv, R2MetaEnv {
   ASSETS: Fetcher;
 }
 
@@ -65,6 +66,11 @@ export default {
     const tgResponse = await handleTelegramRequest(request, env);
     if (tgResponse) {
       return tgResponse;
+    }
+
+    const r2MetaAdminRes = await handleR2MetaAdminRequest(request, env);
+    if (r2MetaAdminRes) {
+      return r2MetaAdminRes;
     }
 
     const statusResponse = await handleSystemStatusRequest(request, env);

@@ -9,6 +9,7 @@ import {
   type QuotaRuntimeConfig,
 } from './r2Quota';
 import type { R2QuotaStatus, SiteConfig } from '../shared/catalog';
+import { readR2MetaJson } from './r2Meta';
 import { vaultShardPath } from '../shared/sharding';
 
 export interface TgMediaPart {
@@ -33,7 +34,12 @@ export interface MediaEnv {
   R2_QUOTA?: DurableObjectNamespace;
   TG_BRIDGE_URL?: string;
   TG_BRIDGE_KEY?: string;
+  TG_BRIDGE_PC_URL?: string;
+  TG_BRIDGE_PC_KEY?: string;
 }
+
+let tgPcCooldownUntil = 0;
+let tgRenderCooldownUntil = 0;
 
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
 const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
@@ -119,14 +125,23 @@ function quotaExceededResponse(status: R2QuotaStatus): Response {
   );
 }
 
-async function resolveVaultSource(slug: string): Promise<VaultMediaSource | undefined> {
+async function resolveVaultSource(slug: string, env?: MediaEnv): Promise<VaultMediaSource | undefined> {
   const now = Date.now();
   const cachedShard = vaultShardCache.get(slug);
   if (cachedShard && now < cachedShard.expiresAt && cachedShard.value) {
     return cachedShard.value;
   }
 
-  // O(1) per-slug vault shard (~300 bytes) — constant speed at any catalog size
+  // Priority 1: R2 Metadata Vault Shard (1 GiB cap, ultra-fast edge read!)
+  if (env?.MEDIA_BUCKET) {
+    const r2Vault = await readR2MetaJson<VaultMediaSource>(env.MEDIA_BUCKET, vaultShardPath(slug));
+    if (r2Vault && r2Vault.mimeType) {
+      setVaultShardCached(slug, r2Vault);
+      return r2Vault;
+    }
+  }
+
+  // Priority 2: GitHub per-slug vault shard (~300 bytes) — constant speed at any catalog size
   try {
     const shardRes = await fetch(
       `${REPO_RAW_BASE}/${vaultShardPath(slug)}?t=${Math.floor(now / VAULT_SHARD_TTL_MS)}`,
@@ -492,30 +507,29 @@ async function fetchUpstreamBlock(
     source.tgChannel?.trim() && Array.isArray(source.tgParts) && source.tgParts.length > 0
   );
   const hasTgSingle = Boolean(source.tgChannel?.trim() && Number(source.tgMsgId) > 0);
+  let tgRoutePath = '';
 
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
   } else if (hasTgMulti) {
-    if (!env?.TG_BRIDGE_URL?.trim()) {
+    if (!env?.TG_BRIDGE_PC_URL?.trim() && !env?.TG_BRIDGE_URL?.trim()) {
       throw new Error('TG_BRIDGE_NOT_CONFIGURED');
     }
-    const bridgeBase = env.TG_BRIDGE_URL.trim().replace(/\/+$/, '');
-    upstreamUrl = `${bridgeBase}/stream-multi/${encodeURIComponent(source.tgChannel!.trim())}`;
-    extraBridgeKey = env.TG_BRIDGE_KEY?.trim() || '';
+    tgRoutePath = `/stream-multi/${encodeURIComponent(source.tgChannel!.trim())}`;
     extraPartsHeader = source.tgParts!
       .filter((p) => Number(p.msgId) > 0 && Number(p.size) > 0)
       .map((p) => `${Math.floor(Number(p.msgId))}:${Math.floor(Number(p.size))}`)
       .join(',');
     extraMimeHeader = getBrowserContentType(source);
+    upstreamUrl = `${(env?.TG_BRIDGE_URL || env?.TG_BRIDGE_PC_URL)!.trim().replace(/\/+$/, '')}${tgRoutePath}`;
+    extraBridgeKey = env?.TG_BRIDGE_KEY?.trim() || '';
   } else if (hasTgSingle) {
-    if (!env?.TG_BRIDGE_URL?.trim()) {
+    if (!env?.TG_BRIDGE_PC_URL?.trim() && !env?.TG_BRIDGE_URL?.trim()) {
       throw new Error('TG_BRIDGE_NOT_CONFIGURED');
     }
-    const bridgeBase = env.TG_BRIDGE_URL.trim().replace(/\/+$/, '');
-    upstreamUrl = `${bridgeBase}/stream/${encodeURIComponent(
-      source.tgChannel!.trim()
-    )}/${Math.floor(Number(source.tgMsgId))}`;
-    extraBridgeKey = env.TG_BRIDGE_KEY?.trim() || '';
+    tgRoutePath = `/stream/${encodeURIComponent(source.tgChannel!.trim())}/${Math.floor(Number(source.tgMsgId))}`;
+    upstreamUrl = `${(env?.TG_BRIDGE_URL || env?.TG_BRIDGE_PC_URL)!.trim().replace(/\/+$/, '')}${tgRoutePath}`;
+    extraBridgeKey = env?.TG_BRIDGE_KEY?.trim() || '';
   } else if (source.youtubeId?.trim()) {
     const yt = await resolveYouTubeTopStream(source.youtubeId.trim(), tier);
     upstreamUrl = yt.url;
@@ -553,26 +567,86 @@ async function fetchUpstreamBlock(
   }
 
   const isTgBridge = Boolean((hasTgMulti || hasTgSingle) && !source.r2Url?.trim());
-  let upstream = await fetch(upstreamUrl, {
-    method: 'GET',
-    headers: reqHeaders,
-    redirect: 'follow',
-    signal: AbortSignal.timeout(isTgBridge ? 45000 : 15000),
-  });
+  let upstream: Response | null = null;
 
-  // Up to 3 automatic retries on transient Telegram bridge 502/503/504
   if (isTgBridge) {
-    for (let retry = 1; retry <= 3; retry++) {
-      if (upstream.status !== 502 && upstream.status !== 503 && upstream.status !== 504) break;
-      await upstream.body?.cancel().catch(() => {});
-      await new Promise((r) => setTimeout(r, retry * 750));
-      upstream = await fetch(upstreamUrl, {
-        method: 'GET',
-        headers: reqHeaders,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(45000),
-      });
+    // Smart Dual-Bridge Failover:
+    // 1. Prefer Home PC Bridge (saves Render 100 GB/mo!) if configured & healthy.
+    // 2. Auto-switch to Render Bridge if PC is off, slow, power cut, or returns 429/5xx.
+    // 3. Auto-switch back to Home PC if Render is sleeping/throttled/out of bandwidth!
+    const nowMs = Date.now();
+    const candidates: Array<{ name: 'pc' | 'render'; base: string; key: string; timeoutMs: number }> = [];
+    const pcBase = env?.TG_BRIDGE_PC_URL?.trim().replace(/\/+$/, '') || '';
+    const renderBase = env?.TG_BRIDGE_URL?.trim().replace(/\/+$/, '') || '';
+
+    const pcReady = pcBase && nowMs >= tgPcCooldownUntil;
+    const renderReady = renderBase && nowMs >= tgRenderCooldownUntil;
+
+    if (pcReady) {
+      candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 8500 });
     }
+    if (renderReady) {
+      candidates.push({ name: 'render', base: renderBase, key: env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 45000 });
+    }
+    // If both were in cooldown, still try both in priority order
+    if (candidates.length === 0) {
+      if (pcBase) candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 8500 });
+      if (renderBase) candidates.push({ name: 'render', base: renderBase, key: env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 45000 });
+    }
+
+    let lastErr: unknown = null;
+    for (const cand of candidates) {
+      const attemptHeaders = new Headers(reqHeaders);
+      if (cand.key) attemptHeaders.set('X-Lumina-Bridge-Key', cand.key);
+      else attemptHeaders.delete('X-Lumina-Bridge-Key');
+      const targetUrl = `${cand.base}${tgRoutePath}`;
+      try {
+        let res = await fetch(targetUrl, {
+          method: 'GET',
+          headers: attemptHeaders,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(cand.timeoutMs),
+        });
+        // Retry Render up to 2 times only if no other fallback bridge is available
+        if (cand.name === 'render' && candidates.length === 1) {
+          for (let retry = 1; retry <= 2; retry++) {
+            if (res.status !== 502 && res.status !== 503 && res.status !== 504) break;
+            await res.body?.cancel().catch(() => {});
+            await new Promise((r) => setTimeout(r, retry * 750));
+            res = await fetch(targetUrl, {
+              method: 'GET',
+              headers: attemptHeaders,
+              redirect: 'follow',
+              signal: AbortSignal.timeout(cand.timeoutMs),
+            });
+          }
+        }
+        const badStatus = res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504 || res.status === 402;
+        if (badStatus && candidates.length > 1) {
+          await res.body?.cancel().catch(() => {});
+          if (cand.name === 'pc') tgPcCooldownUntil = Date.now() + 30_000;
+          else tgRenderCooldownUntil = Date.now() + 60_000;
+          lastErr = new Error(`${cand.name.toUpperCase()}_STATUS_${res.status}`);
+          continue;
+        }
+        upstream = res;
+        break;
+      } catch (err) {
+        if (cand.name === 'pc') tgPcCooldownUntil = Date.now() + 30_000;
+        else tgRenderCooldownUntil = Date.now() + 30_000;
+        lastErr = err;
+      }
+    }
+    if (!upstream) {
+      throw lastErr instanceof Error ? lastErr : new Error('TG_ALL_BRIDGES_UNAVAILABLE');
+    }
+  } else {
+    upstream = await fetch(upstreamUrl, {
+      method: 'GET',
+      headers: reqHeaders,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
+    });
   }
 
   const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -799,7 +873,7 @@ async function handleMediaStream(
   env?: MediaEnv,
   ctx?: ExecutionContext
 ): Promise<Response> {
-  const source = await resolveVaultSource(slug);
+  const source = await resolveVaultSource(slug, env);
   if (!source) {
     return jsonError('Media not found', 404);
   }
@@ -937,7 +1011,7 @@ function getSafeSourceKind(
 }
 
 async function handleSourceInfo(slug: string, env?: MediaEnv): Promise<Response> {
-  const source = await resolveVaultSource(slug);
+  const source = await resolveVaultSource(slug, env);
   if (!source) {
     return jsonError('Media not found', 404);
   }
@@ -969,7 +1043,7 @@ async function handleInAppDownload(
   env?: MediaEnv,
   ctx?: ExecutionContext
 ): Promise<Response> {
-  const source = await resolveVaultSource(slug);
+  const source = await resolveVaultSource(slug, env);
   if (!source) {
     return jsonError('Media not found', 404);
   }

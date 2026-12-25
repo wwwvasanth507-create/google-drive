@@ -1,7 +1,8 @@
 import type { R2QuotaStatus } from '../shared/catalog';
 
 export const DEFAULT_MONTHLY_R2_LIMIT = 1_000_000;
-export const R2_CACHE_MAX_BYTES = 8 * 1024 * 1024 * 1024; // Hard 8 GiB cap (2 GiB safety buffer under 10 GB free tier)
+export const R2_META_MAX_BYTES = 1 * 1024 * 1024 * 1024; // Hard 1 GiB cap for R2 metadata shards (~800K-1M movies)
+export const R2_CACHE_MAX_BYTES = 7 * 1024 * 1024 * 1024; // Hard 7 GiB cap for Hot LRU Video Cache (1+7 = 8 GiB, 2 GiB free buffer under 10 GB!)
 
 export interface R2LruStatus {
   usedBytes: number;
@@ -10,6 +11,17 @@ export interface R2LruStatus {
   evictedCount: number;
   hitCount: number;
   missCount: number;
+}
+
+export interface R2MetaUsageStatus {
+  usedBytes: number;
+  capBytes: number;
+  shardCount: number;
+}
+
+interface StoredMetaUsageState {
+  usedBytes: number;
+  sizes: Record<string, number>;
 }
 
 interface StoredLruEntry {
@@ -91,9 +103,27 @@ export class R2QuotaCounter {
   private readonly state: DurableObjectState;
   private cached: StoredQuotaRecord | null = null;
   private lruCached: StoredLruState | null = null;
+  private metaUsageCached: StoredMetaUsageState | null = null;
 
   constructor(state: DurableObjectState) {
     this.state = state;
+  }
+
+  private async loadMetaUsage(): Promise<StoredMetaUsageState> {
+    if (!this.metaUsageCached) {
+      const stored = await this.state.storage.get<StoredMetaUsageState>('r2_meta_usage_v1');
+      if (stored && stored.sizes && typeof stored.usedBytes === 'number') {
+        this.metaUsageCached = stored;
+      } else {
+        this.metaUsageCached = { usedBytes: 0, sizes: {} };
+      }
+    }
+    return this.metaUsageCached;
+  }
+
+  private async saveMetaUsage(state: StoredMetaUsageState): Promise<void> {
+    this.metaUsageCached = state;
+    await this.state.storage.put('r2_meta_usage_v1', state);
   }
 
   private async loadLru(): Promise<StoredLruState> {
@@ -133,7 +163,7 @@ export class R2QuotaCounter {
     const url = new URL(request.url);
     const { month, resetAt, retryAfterSeconds } = getMonthWindow();
 
-    // 8 GiB hard-capped R2 Hot LRU Cache ledger (zero R2 LIST calls, zero D1!)
+    // 7 GiB hard-capped R2 Hot LRU Cache ledger (zero R2 LIST calls, zero D1!)
     if (url.pathname.startsWith('/lru/')) {
       const lru = await this.loadLru();
 
@@ -212,6 +242,78 @@ export class R2QuotaCounter {
           hitCount: lru.hitCount,
           missCount: lru.missCount,
         } satisfies R2LruStatus),
+        { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+      );
+    }
+
+    // 1 GiB hard-capped R2 Metadata Shards ledger (zero R2 LIST ops, zero D1!)
+    if (url.pathname.startsWith('/meta-usage/')) {
+      const usage = await this.loadMetaUsage();
+
+      if (request.method === 'POST' && url.pathname === '/meta-usage/track') {
+        const body = (await request.json().catch(() => ({}))) as {
+          items?: Array<{ key: string; bytes: number; remove?: boolean }>;
+        };
+        const items = Array.isArray(body.items) ? body.items : [];
+        let projectedBytes = usage.usedBytes;
+
+        for (const it of items) {
+          const k = String(it?.key || '').trim();
+          if (!k) continue;
+          const prevSize = usage.sizes[k] || 0;
+          if (it.remove) {
+            projectedBytes = Math.max(0, projectedBytes - prevSize);
+          } else {
+            const nextSize = Math.max(0, Math.floor(Number(it.bytes) || 0));
+            projectedBytes = Math.max(0, projectedBytes - prevSize + nextSize);
+          }
+        }
+
+        if (projectedBytes > R2_META_MAX_BYTES) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'R2_META_CAP_EXCEEDED',
+              usedBytes: usage.usedBytes,
+              projectedBytes,
+              capBytes: R2_META_MAX_BYTES,
+            }),
+            { status: 507, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+          );
+        }
+
+        for (const it of items) {
+          const k = String(it?.key || '').trim();
+          if (!k) continue;
+          const prevSize = usage.sizes[k] || 0;
+          if (it.remove) {
+            usage.usedBytes = Math.max(0, usage.usedBytes - prevSize);
+            delete usage.sizes[k];
+          } else {
+            const nextSize = Math.max(0, Math.floor(Number(it.bytes) || 0));
+            usage.usedBytes = Math.max(0, usage.usedBytes - prevSize + nextSize);
+            usage.sizes[k] = nextSize;
+          }
+        }
+        await this.saveMetaUsage(usage);
+
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            usedBytes: usage.usedBytes,
+            capBytes: R2_META_MAX_BYTES,
+            shardCount: Object.keys(usage.sizes).length,
+          } satisfies R2MetaUsageStatus & { ok: boolean }),
+          { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          usedBytes: usage.usedBytes,
+          capBytes: R2_META_MAX_BYTES,
+          shardCount: Object.keys(usage.sizes).length,
+        } satisfies R2MetaUsageStatus),
         { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
       );
     }
@@ -472,5 +574,48 @@ export async function recordR2LruMiss(
     await stub.fetch('https://r2-quota.internal/lru/miss', { method: 'POST' });
   } catch {
     // Ignore
+  }
+}
+
+export async function getR2MetaUsageStatus(
+  namespace: DurableObjectNamespace | undefined
+): Promise<R2MetaUsageStatus> {
+  if (!namespace) {
+    return { usedBytes: 0, capBytes: R2_META_MAX_BYTES, shardCount: 0 };
+  }
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/meta-usage/status');
+    if (res.ok) return (await res.json()) as R2MetaUsageStatus;
+  } catch {
+    // Fallback cleanly
+  }
+  return { usedBytes: 0, capBytes: R2_META_MAX_BYTES, shardCount: 0 };
+}
+
+export async function trackR2MetaShardWrites(
+  namespace: DurableObjectNamespace | undefined,
+  items: Array<{ key: string; bytes: number; remove?: boolean }>
+): Promise<{ ok: boolean; status?: R2MetaUsageStatus; error?: string }> {
+  if (!namespace || items.length === 0) {
+    return { ok: true };
+  }
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/meta-usage/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    });
+    const data = (await res.json().catch(() => ({}))) as R2MetaUsageStatus & {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { ok: false, error: data.error || 'R2_META_CAP_EXCEEDED', status: data };
+    }
+    return { ok: true, status: data };
+  } catch {
+    return { ok: true };
   }
 }
