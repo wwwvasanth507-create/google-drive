@@ -1,4 +1,4 @@
-﻿param(
+param(
   [int]$Port = 8788,
   [int]$MaxDbGb = 150,
   [string]$DataDir = "",
