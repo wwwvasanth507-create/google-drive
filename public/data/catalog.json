@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.25.8",
+  "version": "2026.12.25.9",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -31,6 +31,32 @@
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "96",
+      "title": "96",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "96 in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "1.44 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRMtPbpBTa6hW8SXX46DS1chtiNLz-Y3FX1k6LEdox1dg&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRMtPbpBTa6hW8SXX46DS1chtiNLz-Y3FX1k6LEdox1dg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play 96",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "idhayam-murali",
       "title": "Idhayam Murali",

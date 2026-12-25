@@ -1,4 +1,19 @@
 {
+  "96": {
+    "tgChannel": "-1005693681101",
+    "tgParts": [
+      {
+        "msgId": 3,
+        "size": 1073741824
+      },
+      {
+        "msgId": 4,
+        "size": 471302094
+      }
+    ],
+    "mimeType": "video/mp4",
+    "ext": "mp4"
+  },
   "varisu-tamil": {
     "r2Key": "varisu-tamil.mkv",
     "r2Url": "",
