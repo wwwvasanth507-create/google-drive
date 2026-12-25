@@ -53,8 +53,7 @@ export async function handleSystemStatusRequest(
   const tgPcBase = env.TG_BRIDGE_PC_URL?.trim().replace(/\/+$/, '') || '';
   const now = Date.now();
 
-  const [quota, lru, metaUsage, cronStatus, r2MetaHead, pcPing, tgPing, tgPcPing, metaPing] = await Promise.all([
-    getR2QuotaStatus(env.R2_QUOTA, { enabled: true, limit: DEFAULT_MONTHLY_R2_LIMIT }),
+  const [lru, metaUsage, cronStatus, r2MetaHead, pcPing, tgPing, tgPcPing, metaPing] = await Promise.all([
     getR2LruStatus(env.R2_QUOTA),
     getR2MetaUsageStatus(env.R2_QUOTA),
     getCronStatus(env.R2_QUOTA),
@@ -77,6 +76,21 @@ export async function handleSystemStatusRequest(
     githubSource = 'catalog-fallback';
     githubInfo = await pingJson(`${REPO_RAW_BASE}/public/data/catalog.json?t=${Math.floor(now / 30000)}`, 3000);
   }
+
+  // Read live Studio siteConfig.r2MonthlyLimit (from R2 meta -> GitHub meta -> catalog.json)
+  // so /architecture.html shows your EXACT configured cap instead of hardcoded 1,000,000!
+  const liveSiteCfg = (
+    (r2MetaHead?.siteConfig as Record<string, unknown> | undefined) ||
+    (githubInfo.json?.siteConfig as Record<string, unknown> | undefined) ||
+    {}
+  );
+  const rawLimit = Number(liveSiteCfg.r2MonthlyLimit);
+  const liveLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : DEFAULT_MONTHLY_R2_LIMIT;
+  const quota = await getR2QuotaStatus(env.R2_QUOTA, {
+    enabled: liveSiteCfg.r2QuotaEnabled !== false,
+    limit: liveLimit,
+    message: typeof liveSiteCfg.r2QuotaMessage === 'string' ? liveSiteCfg.r2QuotaMessage : undefined,
+  });
 
   const pcNode: ProbeResult = {
     configured: Boolean(pcBase),
