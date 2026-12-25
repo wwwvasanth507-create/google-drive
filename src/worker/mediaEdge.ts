@@ -7,6 +7,11 @@ import {
 } from './r2Quota';
 import type { R2QuotaStatus, SiteConfig } from '../shared/catalog';
 
+export interface TgMediaPart {
+  msgId: number;
+  size: number;
+}
+
 export interface VaultMediaSource {
   r2Key?: string;
   r2Url?: string;
@@ -14,6 +19,7 @@ export interface VaultMediaSource {
   sourceId?: string;
   tgChannel?: string;
   tgMsgId?: number;
+  tgParts?: TgMediaPart[];
   mimeType: string;
   ext: string;
 }
@@ -436,16 +442,35 @@ async function fetchUpstreamBlock(
   let qualitiesLabel: string | undefined;
   let dualAudio = false;
   let extraBridgeKey = '';
+  let extraPartsHeader = '';
+  let extraMimeHeader = '';
+
+  const hasTgMulti = Boolean(
+    source.tgChannel?.trim() && Array.isArray(source.tgParts) && source.tgParts.length > 0
+  );
+  const hasTgSingle = Boolean(source.tgChannel?.trim() && Number(source.tgMsgId) > 0);
 
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
-  } else if (source.tgChannel?.trim() && Number(source.tgMsgId) > 0) {
+  } else if (hasTgMulti) {
+    if (!env?.TG_BRIDGE_URL?.trim()) {
+      throw new Error('TG_BRIDGE_NOT_CONFIGURED');
+    }
+    const bridgeBase = env.TG_BRIDGE_URL.trim().replace(/\/+$/, '');
+    upstreamUrl = `${bridgeBase}/stream-multi/${encodeURIComponent(source.tgChannel!.trim())}`;
+    extraBridgeKey = env.TG_BRIDGE_KEY?.trim() || '';
+    extraPartsHeader = source.tgParts!
+      .filter((p) => Number(p.msgId) > 0 && Number(p.size) > 0)
+      .map((p) => `${Math.floor(Number(p.msgId))}:${Math.floor(Number(p.size))}`)
+      .join(',');
+    extraMimeHeader = getBrowserContentType(source);
+  } else if (hasTgSingle) {
     if (!env?.TG_BRIDGE_URL?.trim()) {
       throw new Error('TG_BRIDGE_NOT_CONFIGURED');
     }
     const bridgeBase = env.TG_BRIDGE_URL.trim().replace(/\/+$/, '');
     upstreamUrl = `${bridgeBase}/stream/${encodeURIComponent(
-      source.tgChannel.trim()
+      source.tgChannel!.trim()
     )}/${Math.floor(Number(source.tgMsgId))}`;
     extraBridgeKey = env.TG_BRIDGE_KEY?.trim() || '';
   } else if (source.youtubeId?.trim()) {
@@ -473,12 +498,18 @@ async function fetchUpstreamBlock(
   if (extraBridgeKey) {
     reqHeaders.set('X-Lumina-Bridge-Key', extraBridgeKey);
   }
+  if (extraPartsHeader) {
+    reqHeaders.set('X-Lumina-Parts', extraPartsHeader);
+  }
+  if (extraMimeHeader) {
+    reqHeaders.set('X-Lumina-Mime', extraMimeHeader);
+  }
 
   if (!upstreamUrl) {
     throw new Error('NO_UPSTREAM_SOURCE');
   }
 
-  const isTgBridge = Boolean(source.tgChannel?.trim() && Number(source.tgMsgId) > 0 && !source.r2Url?.trim());
+  const isTgBridge = Boolean((hasTgMulti || hasTgSingle) && !source.r2Url?.trim());
   let upstream = await fetch(upstreamUrl, {
     method: 'GET',
     headers: reqHeaders,
@@ -573,7 +604,10 @@ async function fetchUpstreamBlock(
 }
 
 function sourceFingerprint(source: VaultMediaSource): string {
-  const raw = `${source.youtubeId || ''}|${source.sourceId || ''}|${source.r2Url || ''}|${source.r2Key || ''}|${source.tgChannel || ''}:${source.tgMsgId || ''}`;
+  const partsSig = Array.isArray(source.tgParts)
+    ? source.tgParts.map((p) => `${p.msgId}:${p.size}`).join(',')
+    : '';
+  const raw = `${source.youtubeId || ''}|${source.sourceId || ''}|${source.r2Url || ''}|${source.r2Key || ''}|${source.tgChannel || ''}:${source.tgMsgId || ''}|${partsSig}`;
   let hash = 2166136261;
   for (let i = 0; i < raw.length; i++) {
     hash ^= raw.charCodeAt(i);
@@ -791,7 +825,7 @@ function getSafeSourceKind(
   env?: MediaEnv
 ): 'youtube' | 'drive' | 'r2' {
   if (source.r2Url?.trim()) return 'r2';
-  if (source.tgChannel?.trim() && Number(source.tgMsgId) > 0) return 'r2';
+  if (source.tgChannel?.trim() && (Number(source.tgMsgId) > 0 || (Array.isArray(source.tgParts) && source.tgParts.length > 0))) return 'r2';
   if (source.youtubeId?.trim()) return 'youtube';
   if (source.sourceId?.trim()) return 'drive';
   if (env?.MEDIA_BUCKET && source.r2Key?.trim()) return 'r2';

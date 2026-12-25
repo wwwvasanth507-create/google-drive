@@ -1523,7 +1523,7 @@ function detectSourceKindClient(item) {
   if ((item.directUrl || '').trim()) return 'direct';
   const v = state.vault[item.slug] || {};
   if (v.youtubeId) return 'youtube';
-  if (v.tgChannel && Number(v.tgMsgId) > 0) return 'telegram';
+  if (v.tgChannel && (Number(v.tgMsgId) > 0 || (Array.isArray(v.tgParts) && v.tgParts.length > 0))) return 'telegram';
   if (v.sourceId) return 'drive';
   return 'r2';
 }
@@ -2020,6 +2020,7 @@ function buildItemAndVaultFromModal() {
   if (seasonVal) item.season = Number(seasonVal); else delete item.season;
   if (epVal) item.episode = Number(epVal); else delete item.episode;
 
+  const existingVault = state.vault[document.getElementById('edSlug').value.trim()] || state.vault[editingOriginalSlug] || {};
   const vaultEntry = {
     r2Key: document.getElementById('edVaultR2Key').value.trim() || `${newSlug}.${document.getElementById('edVaultExt').value.trim() || 'mp4'}`,
     r2Url: document.getElementById('edVaultR2Url').value.trim(),
@@ -2027,12 +2028,16 @@ function buildItemAndVaultFromModal() {
     sourceId: document.getElementById('edVaultDrive').value.trim(),
     tgChannel: document.getElementById('edVaultTgChannel').value.trim(),
     tgMsgId: Number(document.getElementById('edVaultTgMsgId').value) || 0,
+    ...(Array.isArray(existingVault.tgParts) && existingVault.tgParts.length > 0 ? { tgParts: existingVault.tgParts } : {}),
     mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
     ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
   };
   if (!vaultEntry.youtubeId) delete vaultEntry.youtubeId;
-  if (!vaultEntry.tgChannel || !vaultEntry.tgMsgId) {
+  if (!vaultEntry.tgChannel || (!vaultEntry.tgMsgId && !vaultEntry.tgParts)) {
     delete vaultEntry.tgChannel;
+    delete vaultEntry.tgMsgId;
+  }
+  if (vaultEntry.tgParts && !vaultEntry.tgMsgId) {
     delete vaultEntry.tgMsgId;
   }
   return { item, vaultEntry };
@@ -3190,6 +3195,23 @@ function fmtSizeBytes(bytes) {
   return `${mb.toFixed(1)} MB`;
 }
 
+const TG_SPLIT_BYTES = 1024 * 1024 * 1024; // Exact 1 GiB lossless chunks
+
+function parseTgPartCaption(caption) {
+  const m = String(caption || '').match(/^\[LUMINA-PART\s+(\d+)\/(\d+)\]\s*(.*?)\s*\|\s*id=([a-z0-9_-]+)\s*\|\s*total=(\d+)\s*\|\s*size=(\d+)\s*\|\s*mime=([^|\s]+)\s*\|\s*ext=([a-z0-9]+)/i);
+  if (!m) return null;
+  return {
+    index: Number(m[1]),
+    count: Number(m[2]),
+    title: m[3].trim(),
+    groupId: m[4],
+    totalBytes: Number(m[5]),
+    size: Number(m[6]),
+    mimeType: m[7],
+    ext: m[8],
+  };
+}
+
 async function tgLoadChannelVideos() {
   if (!tgClient) return;
   const target = document.getElementById('tgChannelSelect').value || 'me';
@@ -3197,14 +3219,36 @@ async function tgLoadChannelVideos() {
   const body = document.getElementById('tgVideosBody');
   body.innerHTML = '';
   try {
-    const msgs = await tgClient.getMessages(target, { limit: 40 });
-    const videos = msgs.filter((m) => {
+    const msgs = await tgClient.getMessages(target, { limit: 100 });
+    const partGroups = new Map();
+    const singles = [];
+
+    for (const m of msgs) {
       const doc = m?.media?.document;
-      if (!doc) return false;
+      if (!doc) continue;
+      const partMeta = parseTgPartCaption(m.message);
+      if (partMeta) {
+        const g = partGroups.get(partMeta.groupId) || {
+          groupId: partMeta.groupId,
+          title: partMeta.title,
+          count: partMeta.count,
+          totalBytes: partMeta.totalBytes,
+          mimeType: partMeta.mimeType,
+          date: m.date || 0,
+          parts: [],
+        };
+        g.parts.push({ index: partMeta.index, msgId: m.id, size: Number(doc.size?.value ?? doc.size ?? partMeta.size) });
+        if ((m.date || 0) > g.date) g.date = m.date;
+        partGroups.set(partMeta.groupId, g);
+        continue;
+      }
       const mime = String(doc.mimeType || '').toLowerCase();
-      return mime.startsWith('video/') || mime === 'application/octet-stream';
-    });
-    if (videos.length === 0) {
+      if (mime.startsWith('video/') || mime === 'application/octet-stream') {
+        singles.push(m);
+      }
+    }
+
+    if (partGroups.size === 0 && singles.length === 0) {
       const tr = makeEl('tr');
       const td = makeEl('td', '', 'No videos found in this channel yet. Upload one above!');
       td.colSpan = 5;
@@ -3212,7 +3256,32 @@ async function tgLoadChannelVideos() {
       body.appendChild(tr);
       return;
     }
-    for (const m of videos) {
+
+    // Show grouped lossless multi-part videos as ONE single row!
+    for (const g of partGroups.values()) {
+      const sortedParts = g.parts.sort((a, b) => a.index - b.index);
+      const complete = sortedParts.length === g.count;
+      const actualTotal = sortedParts.reduce((acc, p) => acc + p.size, 0);
+      const sizeStr = `${fmtSizeBytes(actualTotal)} (${sortedParts.length}/${g.count} parts)`;
+      const dt = g.date ? new Date(g.date * 1000).toLocaleDateString() : '-';
+      const actionTd = makeEl('td');
+      const pubBtn = makeEl('button', complete ? 'btn-gold btn-sm' : 'btn-sec btn-sm', complete ? 'Publish Single File' : `Incomplete (${sortedParts.length}/${g.count})`);
+      pubBtn.type = 'button';
+      pubBtn.disabled = !complete;
+      pubBtn.onclick = () => tgPublishMultiVideo(target, sortedParts.map((p) => ({ msgId: p.msgId, size: p.size })), g.title, fmtSizeBytes(actualTotal), g.mimeType);
+      actionTd.appendChild(pubBtn);
+      const tr = makeEl('tr');
+      tr.append(
+        makeEl('td', '', `${sortedParts[0]?.msgId || ''}..`),
+        makeEl('td', '', g.title),
+        makeEl('td', '', sizeStr),
+        makeEl('td', '', dt),
+        actionTd
+      );
+      body.appendChild(tr);
+    }
+
+    for (const m of singles) {
       const doc = m.media.document;
       const nameAttr = (doc.attributes || []).find((a) => a.fileName);
       const label = (m.message || nameAttr?.fileName || `Video #${m.id}`).slice(0, 70);
@@ -3236,6 +3305,36 @@ async function tgLoadChannelVideos() {
     }
   } catch (err) {
     showToast('tgStorageStatus', `Load videos error: ${err.message}`, 'err');
+  }
+}
+
+async function tgPublishMultiVideo(tgChannel, tgParts, defaultTitle, sizeLabel, mimeType) {
+  const title = prompt('Website Display Title:', defaultTitle);
+  if (!title || !title.trim()) return;
+  const category = prompt('Category (Movies, Anime Series, Music Cinema, Kids, Comedy):', 'Movies') || 'Movies';
+  const poster = prompt('Poster URL (optional — paste JPG/PNG link or leave blank for now):', '') || '';
+  try {
+    showToast('tgStorageStatus', `Publishing "${title.trim()}" (${tgParts.length} lossless parts as 1 single file)...`);
+    const res = await apiJson('/api/telegram/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: title.trim(),
+        category: category.trim(),
+        tgChannel,
+        tgParts,
+        poster: poster.trim(),
+        sizeLabel,
+        mimeType,
+      }),
+    });
+    showToast(
+      'tgStorageStatus',
+      `Published "${title.trim()}" as ONE seamless file (/api/v/${res.slug}, ${tgParts.length} parts, v${res.version})!`,
+      'ok'
+    );
+    await refreshState();
+  } catch (err) {
+    showToast('tgStorageStatus', `Publish failed: ${err.message}`, 'err');
   }
 }
 
@@ -3291,21 +3390,69 @@ async function tgUploadVideo() {
   bar.style.width = '2%';
 
   try {
-    showToast('tgStorageStatus', `Uploading "${file.name}" directly to Telegram...`);
-    await tgClient.sendFile(target, {
-      file,
-      caption,
-      forceDocument: false,
-      progressCallback: (progress) => {
-        const pct = Math.max(1, Math.min(100, Math.round((Number(progress) || 0) * 100)));
-        bar.style.width = `${pct}%`;
-        showToast('tgStorageStatus', `Uploading "${file.name}" — ${pct}%`);
-      },
-    });
-    bar.style.width = '100%';
+    if (file.size <= TG_SPLIT_BYTES) {
+      showToast('tgStorageStatus', `Uploading "${file.name}" directly to Telegram...`);
+      await tgClient.sendFile(target, {
+        file,
+        caption,
+        forceDocument: false,
+        progressCallback: (progress) => {
+          const pct = Math.max(1, Math.min(100, Math.round((Number(progress) || 0) * 100)));
+          bar.style.width = `${pct}%`;
+          showToast('tgStorageStatus', `Uploading "${file.name}" — ${pct}%`);
+        },
+      });
+      bar.style.width = '100%';
+      showToast('tgStorageStatus', 'Uploaded to Telegram private storage!', 'ok');
+    } else {
+      // Lossless automatic 1 GiB raw byte splitting — zero quality loss, plays & downloads as 1 single file!
+      const totalParts = Math.ceil(file.size / TG_SPLIT_BYTES);
+      const groupId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const cleanName = caption.replace(/\|/g, ' ').trim();
+      const rawExt = (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      const mime = rawExt === 'mkv' ? 'video/x-matroska' : (file.type || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+      const uploadedParts = [];
+
+      for (let i = 0; i < totalParts; i++) {
+        const start = i * TG_SPLIT_BYTES;
+        const end = Math.min(file.size, start + TG_SPLIT_BYTES);
+        const partSize = end - start;
+        const partNum = i + 1;
+        const partFile = new File(
+          [file.slice(start, end)],
+          `${cleanName}.part${String(partNum).padStart(2, '0')}.${rawExt}`,
+          { type: 'application/octet-stream' }
+        );
+        const partCaption = `[LUMINA-PART ${partNum}/${totalParts}] ${cleanName} | id=${groupId} | total=${file.size} | size=${partSize} | mime=${mime} | ext=${rawExt}`;
+
+        const sentMsg = await tgClient.sendFile(target, {
+          file: partFile,
+          caption: partCaption,
+          forceDocument: true,
+          progressCallback: (progress) => {
+            const partPct = Math.max(0, Math.min(1, Number(progress) || 0));
+            const overallBytes = start + partPct * partSize;
+            const overallPct = Math.max(1, Math.min(100, Math.round((overallBytes / file.size) * 100)));
+            bar.style.width = `${overallPct}%`;
+            showToast(
+              'tgStorageStatus',
+              `Uploading Part ${partNum}/${totalParts} (${fmtSizeBytes(partSize)}) • Overall ${overallPct}%`
+            );
+          },
+        });
+        uploadedParts.push({ msgId: sentMsg.id, size: partSize });
+      }
+
+      bar.style.width = '100%';
+      showToast(
+        'tgStorageStatus',
+        `All ${totalParts} lossless parts uploaded (${fmtSizeBytes(file.size)})! Click "Publish Single File" below to stream as ONE movie.`,
+        'ok'
+      );
+    }
+
     fileInput.value = '';
     document.getElementById('tgUploadCaption').value = '';
-    showToast('tgStorageStatus', 'Uploaded to Telegram private storage!', 'ok');
     await tgLoadChannelVideos();
   } catch (err) {
     showToast('tgStorageStatus', `Upload failed: ${err?.message || err}`, 'err');

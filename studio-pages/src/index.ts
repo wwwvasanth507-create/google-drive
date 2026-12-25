@@ -76,6 +76,11 @@ interface CatalogDatabase {
   items: MediaItem[];
 }
 
+interface TgMediaPart {
+  msgId: number;
+  size: number;
+}
+
 interface VaultMediaSource {
   r2Key?: string;
   r2Url?: string;
@@ -83,6 +88,7 @@ interface VaultMediaSource {
   sourceId?: string;
   tgChannel?: string;
   tgMsgId?: number;
+  tgParts?: TgMediaPart[];
   mimeType: string;
   ext: string;
 }
@@ -871,7 +877,7 @@ function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
     const v = vault[it.slug];
     if (it.directUrl?.trim()) sourceStats.direct++;
     else if (v?.youtubeId) sourceStats.youtube++;
-    else if (v?.tgChannel && Number(v?.tgMsgId) > 0) sourceStats.telegram++;
+    else if (v?.tgChannel && (Number(v?.tgMsgId) > 0 || (Array.isArray(v?.tgParts) && v.tgParts.length > 0))) sourceStats.telegram++;
     else if (v?.sourceId) sourceStats.drive++;
     else sourceStats.r2++;
 
@@ -1668,6 +1674,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         category?: string;
         tgChannel?: string;
         tgMsgId?: number;
+        tgParts?: TgMediaPart[];
         poster?: string;
         quality?: string;
         year?: string;
@@ -1677,19 +1684,37 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const title = String(body.title || '').trim();
       const tgChannel = String(body.tgChannel || '').trim();
       const tgMsgId = Math.floor(Number(body.tgMsgId) || 0);
-      if (!title || !tgChannel || tgMsgId <= 0) {
-        return json({ error: 'title, tgChannel, and tgMsgId are required' }, 400);
+      const tgParts = Array.isArray(body.tgParts)
+        ? body.tgParts
+            .map((p) => ({
+              msgId: Math.floor(Number(p.msgId) || 0),
+              size: Math.floor(Number(p.size) || 0),
+            }))
+            .filter((p) => p.msgId > 0 && p.size > 0)
+        : [];
+      const hasMulti = tgParts.length > 0;
+      if (!title || !tgChannel || (!hasMulti && tgMsgId <= 0)) {
+        return json({ error: 'title, tgChannel, and tgMsgId or tgParts are required' }, 400);
       }
 
       const db = await readRepoDatabase(env);
-      let slug = slugify(title) || `tg-${tgMsgId}`;
+      const firstId = hasMulti ? tgParts[0].msgId : tgMsgId;
+      let slug = slugify(title) || `tg-${firstId}`;
       if (db.catalog.items.some((i) => i.slug === slug)) {
-        slug = `${slug}-${tgMsgId}`;
+        slug = `${slug}-${firstId}`;
       }
       const mimeType = String(body.mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
       const ext = mimeType.includes('mkv') || mimeType.includes('matroska') ? 'mkv' : 'mp4';
       const category = String(body.category || 'Movies').trim() || 'Movies';
       const poster = normalizeExternalPosterUrl(String(body.poster || ''));
+      const computedBytes = hasMulti ? tgParts.reduce((a, p) => a + p.size, 0) : 0;
+      const autoSizeLabel =
+        body.sizeLabel?.trim() ||
+        (computedBytes >= 1024 * 1024 * 1024
+          ? `${(computedBytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+          : computedBytes > 0
+          ? `${(computedBytes / (1024 * 1024)).toFixed(1)} MB`
+          : '');
 
       const item: MediaItem = {
         slug,
@@ -1701,7 +1726,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         year: String(body.year || new Date().getFullYear()),
         durationLabel: 'HD Stream',
         quality: String(body.quality || '1080p'),
-        sizeLabel: String(body.sizeLabel || ''),
+        sizeLabel: autoSizeLabel,
         poster,
         banner: poster,
         directUrl: '',
@@ -1717,19 +1742,31 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       };
 
       db.catalog.items.unshift(item);
-      db.vault[slug] = {
-        tgChannel,
-        tgMsgId,
-        mimeType,
-        ext,
-      };
+      db.vault[slug] = hasMulti
+        ? {
+            tgChannel,
+            tgParts,
+            mimeType,
+            ext,
+          }
+        : {
+            tgChannel,
+            tgMsgId,
+            mimeType,
+            ext,
+          };
       db.catalog.version = bumpCatalogVersion(db.catalog.version);
       const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
-      const commit = await commitAtomicFiles(env, writes, `Studio: publish Telegram video ${title}`);
+      const commit = await commitAtomicFiles(
+        env,
+        writes,
+        `Studio: publish Telegram video ${title}${hasMulti ? ` (${tgParts.length} parts)` : ''}`
+      );
       return json({
         ok: true,
         slug,
         item,
+        partsCount: hasMulti ? tgParts.length : 1,
         version: db.catalog.version,
         commitSha: commit.sha,
       });

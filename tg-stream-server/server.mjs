@@ -92,6 +92,105 @@ async function resolveVideoMessage(channelId, msgId) {
   return info;
 }
 
+function parsePartsHeader(raw) {
+  if (!raw) return null;
+  const parts = String(raw)
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [idStr, sizeStr] = entry.split(':');
+      const msgId = Math.floor(Number(idStr) || 0);
+      const size = Math.floor(Number(sizeStr) || 0);
+      return msgId > 0 && size > 0 ? { msgId, size } : null;
+    })
+    .filter(Boolean);
+  return parts.length > 0 ? parts : null;
+}
+
+async function streamOneSegment({
+  channelId,
+  msgId,
+  partOffset,
+  partLength,
+  res,
+  headers,
+  range,
+  headersSentRef,
+  abortCtrl,
+  isAborted,
+}) {
+  const CHUNK = 512 * 1024;
+  let remaining = partLength;
+  let cursor = partOffset;
+  let currentInfo = await resolveVideoMessage(channelId, msgId);
+  if (!currentInfo || currentInfo.size <= 0) {
+    throw new Error(`Telegram part msg=${msgId} not found`);
+  }
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const iter = client.iterDownload(currentInfo.doc, {
+        offset: cursor,
+        requestSize: CHUNK,
+        limit: remaining,
+        signal: abortCtrl.signal,
+      });
+
+      for await (const rawChunk of iter) {
+        if (remaining <= 0 || isAborted() || res.destroyed) break;
+        let buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+        if (buf.length > remaining) {
+          buf = buf.subarray(0, remaining);
+        }
+        if (!headersSentRef.sent) {
+          res.writeHead(range.isPartial ? 206 : 200, headers);
+          headersSentRef.sent = true;
+        }
+        cursor += buf.length;
+        remaining -= buf.length;
+        if (!res.write(buf)) {
+          await new Promise((resolve) => res.once('drain', resolve));
+        }
+      }
+
+      if (remaining > 0 && !isAborted() && !res.destroyed && attempt < 2) {
+        console.warn(`[stream] short read ch=${channelId} msg=${msgId} remaining=${remaining}, retrying`);
+        docCache.delete(`${channelId}:${msgId}`);
+        currentInfo = (await resolveVideoMessage(channelId, msgId)) || currentInfo;
+        continue;
+      }
+      break;
+    } catch (streamErr) {
+      const msg = String(streamErr?.message || streamErr);
+      const floodMatch = msg.match(/FLOOD_WAIT_(\d+)/i);
+      const isFileRef = /FILE_REFERENCE/i.test(msg);
+      if (attempt < 2 && !isAborted() && !res.destroyed) {
+        if (isFileRef) {
+          console.warn(`[stream] refreshing expired file_reference for ${channelId}:${msgId}`);
+          docCache.delete(`${channelId}:${msgId}`);
+          const refreshed = await resolveVideoMessage(channelId, msgId);
+          if (refreshed) currentInfo = refreshed;
+          continue;
+        }
+        if (floodMatch) {
+          const waitSec = Math.min(8, Number(floodMatch[1]) || 2);
+          console.warn(`[stream] FLOOD_WAIT_${waitSec}s, waiting & retrying`);
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          continue;
+        }
+        if (!headersSentRef.sent) {
+          console.warn(`[stream] transient error before headers (${msg}), retrying once`);
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+      }
+      throw streamErr;
+    }
+  }
+  return partLength - remaining;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://localhost:${PORT}`);
@@ -109,8 +208,9 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const multiMatch = url.pathname.match(/^\/stream-multi\/([a-zA-Z0-9_-]+)$/);
     const streamMatch = url.pathname.match(/^\/stream\/([a-zA-Z0-9_-]+)\/(\d+)$/);
-    if (!streamMatch) {
+    if (!multiMatch && !streamMatch) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not found' }));
       return;
@@ -123,6 +223,98 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: 'Forbidden' }));
         return;
       }
+    }
+
+    // Virtual single-file streaming across multiple 1 GiB lossless Telegram parts
+    if (multiMatch) {
+      const channelId = multiMatch[1];
+      const parts = parsePartsHeader(req.headers['x-lumina-parts'] || url.searchParams.get('parts'));
+      if (!parts) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Missing X-Lumina-Parts header' }));
+        return;
+      }
+
+      const totalSize = parts.reduce((acc, p) => acc + p.size, 0);
+      const mimeType =
+        String(req.headers['x-lumina-mime'] || url.searchParams.get('mime') || 'video/mp4')
+          .split(';')[0]
+          .trim() || 'video/mp4';
+
+      const range = parseRange(req.headers.range, totalSize);
+      if (!range) {
+        res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` });
+        res.end();
+        return;
+      }
+
+      const length = range.end - range.start + 1;
+      const headers = {
+        'Content-Type': mimeType,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(length),
+        'Cache-Control': 'private, max-age=86400',
+      };
+      if (range.isPartial) {
+        headers['Content-Range'] = `bytes ${range.start}-${range.end}/${totalSize}`;
+      }
+
+      if (req.method === 'HEAD') {
+        res.writeHead(range.isPartial ? 206 : 200, headers);
+        res.end();
+        return;
+      }
+
+      let clientAborted = false;
+      const abortCtrl = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          clientAborted = true;
+          abortCtrl.abort();
+        }
+      });
+
+      const headersSentRef = { sent: false };
+      let totalSent = 0;
+      let virtualBase = 0;
+      console.log(
+        `[stream-multi] ch=${channelId} parts=${parts.length} range=${range.start}-${range.end}/${totalSize} len=${length}`
+      );
+
+      for (const part of parts) {
+        const partStart = virtualBase;
+        const partEnd = virtualBase + part.size - 1;
+        virtualBase += part.size;
+
+        if (partEnd < range.start) continue;
+        if (partStart > range.end) break;
+        if (clientAborted || res.destroyed) break;
+
+        const sliceStart = Math.max(range.start, partStart);
+        const sliceEnd = Math.min(range.end, partEnd);
+        const segOffset = sliceStart - partStart;
+        const segLength = sliceEnd - sliceStart + 1;
+
+        totalSent += await streamOneSegment({
+          channelId,
+          msgId: part.msgId,
+          partOffset: segOffset,
+          partLength: segLength,
+          res,
+          headers,
+          range,
+          headersSentRef,
+          abortCtrl,
+          isAborted: () => clientAborted,
+        });
+      }
+
+      if (!headersSentRef.sent && !res.headersSent) {
+        throw new Error('Telegram multi-part returned 0 bytes for requested range');
+      }
+      console.log(`[stream-multi] done ch=${channelId} sent=${totalSent}/${length}`);
+      if (!res.writableEnded) res.end();
+      return;
     }
 
     const channelId = streamMatch[1];
@@ -158,12 +350,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Stream exact requested byte range in 512 KB MTProto chunks with auto file-ref refresh & retry
-    const CHUNK = 512 * 1024;
-    let remaining = length;
     let clientAborted = false;
     const abortCtrl = new AbortController();
-
     res.on('close', () => {
       if (!res.writableEnded) {
         clientAborted = true;
@@ -175,75 +363,24 @@ const server = http.createServer(async (req, res) => {
       `[stream] ch=${channelId} msg=${msgId} range=${range.start}-${range.end}/${info.size} len=${length}`
     );
 
-    let currentInfo = info;
-    let headersSent = false;
-    let cursor = range.start;
+    const headersSentRef = { sent: false };
+    const sent = await streamOneSegment({
+      channelId,
+      msgId,
+      partOffset: range.start,
+      partLength: length,
+      res,
+      headers,
+      range,
+      headersSentRef,
+      abortCtrl,
+      isAborted: () => clientAborted,
+    });
 
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const iter = client.iterDownload(currentInfo.doc, {
-          offset: cursor,
-          requestSize: CHUNK,
-          limit: remaining,
-          signal: abortCtrl.signal,
-        });
-
-        for await (const rawChunk of iter) {
-          if (remaining <= 0 || clientAborted || res.destroyed) break;
-          let buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-          if (buf.length > remaining) {
-            buf = buf.subarray(0, remaining);
-          }
-          if (!headersSent) {
-            res.writeHead(range.isPartial ? 206 : 200, headers);
-            headersSent = true;
-          }
-          cursor += buf.length;
-          remaining -= buf.length;
-          if (!res.write(buf)) {
-            await new Promise((resolve) => res.once('drain', resolve));
-          }
-        }
-
-        if (remaining > 0 && !clientAborted && !res.destroyed && attempt < 2) {
-          console.warn(`[stream] short read ch=${channelId} msg=${msgId} remaining=${remaining}, retrying`);
-          docCache.delete(`${channelId}:${msgId}`);
-          currentInfo = (await resolveVideoMessage(channelId, msgId)) || currentInfo;
-          continue;
-        }
-        break;
-      } catch (streamErr) {
-        const msg = String(streamErr?.message || streamErr);
-        const floodMatch = msg.match(/FLOOD_WAIT_(\d+)/i);
-        const isFileRef = /FILE_REFERENCE/i.test(msg);
-        if (attempt < 2 && !clientAborted && !res.destroyed) {
-          if (isFileRef) {
-            console.warn(`[stream] refreshing expired file_reference for ${channelId}:${msgId}`);
-            docCache.delete(`${channelId}:${msgId}`);
-            const refreshed = await resolveVideoMessage(channelId, msgId);
-            if (refreshed) currentInfo = refreshed;
-            continue;
-          }
-          if (floodMatch) {
-            const waitSec = Math.min(8, Number(floodMatch[1]) || 2);
-            console.warn(`[stream] FLOOD_WAIT_${waitSec}s, waiting & retrying`);
-            await new Promise((r) => setTimeout(r, waitSec * 1000));
-            continue;
-          }
-          if (!headersSent) {
-            console.warn(`[stream] transient error before headers (${msg}), retrying once`);
-            await new Promise((r) => setTimeout(r, 800));
-            continue;
-          }
-        }
-        throw streamErr;
-      }
-    }
-
-    if (!headersSent && !res.headersSent) {
+    if (!headersSentRef.sent && !res.headersSent) {
       throw new Error('Telegram returned 0 bytes for requested range');
     }
-    console.log(`[stream] done ch=${channelId} msg=${msgId} sent=${length - remaining}/${length}`);
+    console.log(`[stream] done ch=${channelId} msg=${msgId} sent=${sent}/${length}`);
 
     if (!res.writableEnded) res.end();
   } catch (err) {
