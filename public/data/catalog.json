@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.3",
+  "version": "2026.12.26.4",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -31,6 +31,32 @@
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "jana-nayagan",
+      "title": "Jana Nayagan",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "Jana Nayagan in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "2.13 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSyTNFtwDu3Ckx1-4DHmC-PB97F97Q-xjsSiX5ZzmE6NQ&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSyTNFtwDu3Ckx1-4DHmC-PB97F97Q-xjsSiX5ZzmE6NQ&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play Jana Nayagan",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "96",
       "title": "96",
