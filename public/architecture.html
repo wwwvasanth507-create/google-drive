@@ -516,7 +516,7 @@
   </div>
 
   <div class="card" style="margin-top:14px;">
-    <h3>Live Flow Monitor (Animated Packet Trace) <span class="tiny">Simulated + Real Probes</span></h3>
+    <h3>Live Event Log <span class="tiny">100% Real Telemetry — Zero Simulated Logs</span></h3>
     <div class="log-feed" id="logFeed"></div>
   </div>
 
@@ -570,8 +570,8 @@
       </div>
       <div class="kpi">
         <div class="kpi-lbl">Old / Cached Concurrent Viewers</div>
-        <div class="kpi-val green" id="kpiHotViewers">100+</div>
-        <div class="kpi-sub" id="kpiHotViewersSub">CF Edge + 7 GB R2 Cache (0 PC load)</div>
+        <div class="kpi-val green" id="kpiHotViewers">—</div>
+        <div class="kpi-sub" id="kpiHotViewersSub">Waiting for live R2/Edge data…</div>
       </div>
     </div>
 
@@ -1030,9 +1030,25 @@ function renderCapacityStudio() {
   document.getElementById('lblMoviesPerUser').textContent = String(moviesPerUser);
   document.getElementById('lblDuration').textContent = `${Math.floor(durMin / 60)}h ${durMin % 60}m`;
 
-  const d = liveData || {};
+  if (!liveData) {
+    document.getElementById('kpiMoviesLeft').textContent = '—';
+    document.getElementById('kpiMoviesLeftSub').textContent = 'Waiting for live /api/system/status…';
+    document.getElementById('kpiUsersLeft').textContent = '—';
+    document.getElementById('kpiUsersLeftSub').textContent = 'No simulated values shown';
+    document.getElementById('kpiColdViewers').textContent = '—';
+    document.getElementById('kpiColdViewersSub').textContent = 'Waiting for live PC telemetry…';
+    document.getElementById('kpiHotViewers').textContent = '—';
+    document.getElementById('kpiHotViewersSub').textContent = 'Waiting for live R2 telemetry…';
+    document.getElementById('capBottleneck').className = 'pill warn';
+    document.getElementById('capBottleneck').textContent = 'Waiting for live data…';
+    document.getElementById('limitsAuditBody').innerHTML =
+      '<tr><td colspan="7" class="tiny">Waiting for real live response from <code>/api/system/status</code> (zero fake/simulated numbers).</td></tr>';
+    return;
+  }
+
+  const d = liveData;
   const qUsed = Number(d.quota?.used || 0);
-  const qLimit = Number(d.quota?.limit || 1_000_000);
+  const qLimit = Number(d.quota?.limit || 1);
   const qRem = Math.max(0, qLimit - qUsed);
   const qPct = Math.min(100, (qUsed / Math.max(1, qLimit)) * 100);
 
@@ -1061,9 +1077,12 @@ function renderCapacityStudio() {
   document.getElementById('kpiUsersLeft').textContent = remUsers.toLocaleString();
   document.getElementById('kpiUsersLeftSub').textContent =
     `At ${moviesPerUser}× ${movieGb.toFixed(1)} GB/mo (cap: ${fullCapUsers.toLocaleString()} users/mo)`;
-  document.getElementById('kpiColdViewers').textContent = `${safeColdPc}–${rawColdPc}`;
+  document.getElementById('kpiColdViewers').textContent = d.pcNode?.online ? `${safeColdPc}–${rawColdPc}` : '0 (PC OFF)';
   document.getElementById('kpiColdViewersSub').textContent =
-    `Needs ${spikeMbps.toFixed(1)} Mbps/user • 100 diff = ${Math.ceil(100 * spikeMbps)} Mbps`;
+    `Est. at ${pcMbps} Mbps slider • RTT: ${d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms` : 'offline'}`;
+  document.getElementById('kpiHotViewers').textContent = d.r2Cache?.bound ? 'Edge+R2' : 'Edge Only';
+  document.getElementById('kpiHotViewersSub').textContent =
+    `Live R2 cached: ${fmtBytes(d.r2Cache?.usedBytes || 0)} (${d.r2Cache?.entryCount || 0} chunks, ${d.r2Cache?.hitCount || 0} hits)`;
   document.getElementById('lblBitrate').textContent =
     `Avg: ${avgMbps.toFixed(2)} Mbps • Peak: ${spikeMbps.toFixed(2)} Mbps`;
   document.getElementById('lblTgParts').textContent =
@@ -1136,20 +1155,20 @@ function renderCapacityStudio() {
   const pcPct = (pcUsedB / pcMaxB) * 100;
 
   const auditRows = [
-    ['Studio Monthly Video Cap', qLimit.toLocaleString() + ' reqs/mo', qUsed.toLocaleString(), qRem.toLocaleString() + ` (~${remGb.toFixed(1)} GB)`, qPct.toFixed(2) + '%', `Change up to 1,000,000 free (~4 TB/mo)`, statusTag(qPct)],
-    ['CF Workers Free (vk)', '100,000 req/day (~3M/mo)', `${qUsed.toLocaleString()} mo`, `~${Math.max(0, 3_000_000 - qUsed - cronPerMo).toLocaleString()}/mo`, ((qUsed / 3_000_000) * 100).toFixed(2) + '%', '10 ms CPU/req • Edge Cache free', statusTag((qUsed / 3_000_000) * 100)],
+    ['Studio Monthly Video Cap', qLimit.toLocaleString() + ' reqs/mo', qUsed.toLocaleString(), qRem.toLocaleString() + ` (~${remGb.toFixed(1)} GB)`, qPct.toFixed(2) + '%', `Live from Studio siteConfig + DO`, statusTag(qPct)],
+    ['CF Workers Free (vk)', '100,000 req/day (~3M/mo)', `${qUsed.toLocaleString()} video GETs`, 'See CF Dashboard for UI reqs', 'Live GETs', '10 ms CPU/req • Edge Cache free', statusTag((qUsed / 3_000_000) * 100)],
     ['R2 Total Storage (10 GB Free)', '10.00 GB (8 GB hard cap)', fmtBytes(r2MetaB + r2CacheB), fmtBytes(Math.max(0, 10 * 1024 ** 3 - r2MetaB - r2CacheB)), r2TotalPct.toFixed(2) + '%', '2.00 GB safety buffer untouched!', statusTag(r2TotalPct)],
-    ['R2 Meta Shards Cap', '1.00 GB cap', fmtBytes(r2MetaB), fmtBytes(Math.max(0, r2MetaCap - r2MetaB)), r2MetaPct.toFixed(3) + '%', 'Blocks at HTTP 507 safely', statusTag(r2MetaPct)],
-    ['R2 Hot LRU Video Cache', '7.00 GB cap', fmtBytes(r2CacheB), fmtBytes(Math.max(0, r2CacheCap - r2CacheB)), r2CachePct.toFixed(1) + '%', `Auto-evicts oldest • ${d.r2Cache?.evictedCount || 0} evicted`, statusTag(r2CachePct)],
-    ['R2 Free Ops (A / B)', '1M writes / 10M reads / mo', `${d.r2Cache?.entryCount || 0} cached`, 'Well within free tier', '<1%', 'Zero R2 LIST ops (DO ledger!)', '<span class="tag ok">SAFE</span>'],
-    ['Durable Object (No D1!)', '100K req/day • 5 GB SQLite', '4 tiny ledgers (<1 MB)', '~4.99 GB left', '<0.1%', 'Quota + LRU + Meta + Cron', '<span class="tag ok">SAFE</span>'],
-    ['CF Cron Keep-Alive', 'Included in Workers Free', `${cronExpr} (${d.cron?.runCount || 0} runs)`, `~${cronPerMo.toLocaleString()} calls/mo`, cronPct.toFixed(2) + '%', cronExpr.startsWith('*/1 ') ? 'Use */10 to save 90% calls!' : 'Optimal wake interval', cronExpr.startsWith('*/1 ') ? '<span class="tag warn">TUNING</span>' : '<span class="tag ok">SAFE</span>'],
-    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GB hard lock`, fmtBytes(pcUsedB), fmtBytes(Math.max(0, pcMaxB - pcUsedB)), pcPct.toFixed(3) + '%', 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
-    ['Home PC Upload Bandwidth', `${pcMbps} Mbps (slider)`, d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms RTT` : '—', `${safeColdPc} cold ${movieGb.toFixed(1)} GB users`, '—', pcMbps < 50 ? 'Upgrade to 100+ Mbps for scale' : 'Good symmetric fiber', pcMbps < 25 ? '<span class="tag warn">LOW</span>' : '<span class="tag ok">GOOD</span>'],
-    ['Render Free Backup', '100 GB/mo • 750 hrs/mo', d.tgPcBridge?.online ? '~0 GB (Standby!)' : 'Active', `~${renderFreshMovies} fresh movies/mo`, d.tgPcBridge?.online ? '0%' : 'Active', '0.1 CPU / 512 MB RAM failover', d.tgBridge?.online ? '<span class="tag ok">READY</span>' : '<span class="tag warn">SLEEP</span>'],
-    ['Telegram Free Account', '1.95 GiB/file • Unlimited*', `${partsPerMovie}×1 GiB/movie`, 'Private channel(s)', '—', 'FLOOD_WAIT & single-acct risk', '<span class="tag warn">BACKUP</span>'],
-    ['GitHub Free Repo', '100 MB/file • ~1–5 GB repo', `${curItems} items`, '~50K safe movies', '<1%', 'NO video chunks (ToS rule!)', '<span class="tag ok">SAFE</span>'],
-    ['Cloudflare Tunnel (vdnet.in)', 'Unlimited Free Tunnels', d.pcNode?.online ? 'Healthy' : 'Down', '2 routes (pc + tgpc)', '—', 'Pre-login SYSTEM autostart', d.pcNode?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">DOWN</span>'],
+    ['R2 Meta Shards Cap', '1.00 GB cap', `${fmtBytes(r2MetaB)} (${d.r2Meta?.shardCount || 0} shards)`, fmtBytes(Math.max(0, r2MetaCap - r2MetaB)), r2MetaPct.toFixed(3) + '%', 'Blocks at HTTP 507 safely', statusTag(r2MetaPct)],
+    ['R2 Hot LRU Video Cache', '7.00 GB cap', `${fmtBytes(r2CacheB)} (${d.r2Cache?.entryCount || 0} chunks)`, fmtBytes(Math.max(0, r2CacheCap - r2CacheB)), r2CachePct.toFixed(1) + '%', `Hits: ${d.r2Cache?.hitCount || 0} • Miss: ${d.r2Cache?.missCount || 0} • Ev: ${d.r2Cache?.evictedCount || 0}`, statusTag(r2CachePct)],
+    ['R2 Free Ops (A / B)', '1M writes / 10M reads / mo', `${d.r2Cache?.missCount || 0} cache misses / ${d.r2Cache?.hitCount || 0} hits`, 'See CF Dashboard for exact ops', 'Tracked', 'Zero R2 LIST ops (DO ledger)', '<span class="tag info">LIVE</span>'],
+    ['Durable Object (No D1!)', '100K req/day • 5 GB SQLite', `${(d.r2Cache?.entryCount || 0) + (d.r2Meta?.shardCount || 0) + 2} live keys`, 'See CF Dashboard for exact bytes', d.quota?.storage || 'DO', 'Quota + LRU + Meta + Cron', '<span class="tag ok">ACTIVE</span>'],
+    ['CF Cron Keep-Alive', 'Included in Workers Free', `${d.cron?.expr || 'No run yet'} (${d.cron?.runCount || 0} runs)`, d.cron?.lastRunAt ? `Last: ${new Date(d.cron.lastRunAt).toLocaleTimeString()}` : 'Waiting', d.cron?.lastOk === false ? 'ERR' : 'OK', cronExpr.startsWith('*/1 ') ? 'Use */10 to cut 90% calls!' : 'Live from controller.cron', cronExpr.startsWith('*/1 ') ? '<span class="tag warn">TUNING</span>' : '<span class="tag ok">LIVE</span>'],
+    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GB hard lock`, d.pcNode?.online ? fmtBytes(pcUsedB) : 'Offline', d.pcNode?.online ? fmtBytes(Math.max(0, pcMaxB - pcUsedB)) : '—', d.pcNode?.online ? pcPct.toFixed(3) + '%' : '—', 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
+    ['Home PC Link (RTT live)', `${pcMbps} Mbps (your slider)`, d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms RTT` : 'Offline', `${safeColdPc}–${rawColdPc} est. cold`, 'Slider', 'ISP Mbps is manual input; RTT is live', d.pcNode?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
+    ['Render Free Backup', '100 GB/mo • 750 hrs/mo', d.tgBridge?.online ? `${d.tgBridge.latencyMs} ms (${d.tgPcBridge?.online ? 'Standby' : 'Active'})` : 'Offline', 'Check Render Dashboard', '—', 'Render API does not expose GB left', d.tgBridge?.online ? '<span class="tag ok">READY</span>' : '<span class="tag warn">DOWN</span>'],
+    ['PC TG Bridge (:8790)', 'Home broadband', d.tgPcBridge?.online ? `${d.tgPcBridge.latencyMs} ms (Primary)` : 'Offline', d.tgPcBridge?.extra?.connected ? 'MTProto Connected' : '—', 'Live', 'Saves Render 100 GB/mo when ON', d.tgPcBridge?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
+    ['GitHub Metadata Shards', '100 MB/file • ~1–5 GB repo', `${curItems} items (${d.githubShards?.pages || 0} pgs)`, d.githubShards?.version || '—', 'Live', `Source: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">DOWN</span>'],
+    ['Maintenance Mode', 'Studio live toggle', d.maintenance?.enabled ? 'ON (HTTP 503 streams)' : 'OFF (Open)', '—', 'Live', d.maintenance?.enabled ? 'Blocking /api/v/* & /api/download/*' : 'All streams open', d.maintenance?.enabled ? '<span class="tag warn">ON</span>' : '<span class="tag ok">OFF</span>'],
   ];
   document.getElementById('limitsAuditBody').innerHTML = auditRows
     .map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td class="tiny">${r[5]}</td><td>${r[6]}</td></tr>`)
@@ -1284,30 +1303,22 @@ async function refreshLive() {
     document.getElementById('modePill').textContent = 'LIVE TELEMETRY';
     document.getElementById('modePill').className = 'pill ok';
     document.getElementById('lastCheckPill').textContent = `Updated ${new Date().toLocaleTimeString()}`;
-    addLog(`Probe OK: path=${liveData.activeCatalogPath}, req=${liveData.quota.used}, pc=${pcNowOnline ? `${liveData.pcNode.latencyMs}ms` : 'OFF'}`, 'green');
-  } catch {
-    document.getElementById('modePill').textContent = 'DEMO PREVIEW';
-    document.getElementById('modePill').className = 'pill warn';
-    document.getElementById('lastCheckPill').textContent = 'Offline preview mode';
-    if (!liveData) {
-      liveData = {
-        activeCatalogPath: 'meta-shard',
-        quota: { used: 12450, limit: 1_000_000, percentUsed: 1.2, blocked: false, resetAt: new Date(Date.now() + 86400000 * 12).toISOString() },
-        r2Cache: { bound: false, usedBytes: 0, capBytes: 8 * 1024 * 1024 * 1024, entryCount: 0, evictedCount: 0 },
-        pcNode: { configured: false, online: false, latencyMs: null },
-        tgBridge: { configured: true, online: true, latencyMs: 420, extra: { connected: true } },
-        githubShards: { online: true, source: 'meta-shard', totalItems: 74, pages: 2 },
-        issues: [{ severity: 'info', component: 'Preview Mode', text: 'Deploy to Cloudflare Workers to view real-time live pings on this page.' }],
-      };
-    }
+    addLog(`Probe OK: path=${liveData.activeCatalogPath}, tg=${liveData.activeTgBridge}, req=${liveData.quota.used}/${liveData.quota.limit}, r2Cache=${fmtBytes(liveData.r2Cache.usedBytes)}, pc=${pcNowOnline ? `${liveData.pcNode.latencyMs}ms` : 'OFF'}`, 'green');
+  } catch (err) {
+    // STRICT NO-FAKE-DATA RULE: Never inject simulated/mock numbers when live API fails!
+    liveData = null;
+    document.getElementById('modePill').textContent = 'API UNREACHABLE';
+    document.getElementById('modePill').className = 'pill err';
+    document.getElementById('lastCheckPill').textContent = `Retry at ${new Date(Date.now() + 5000).toLocaleTimeString()}`;
+    addLog(`Live probe failed (${err?.message || 'network error'}) — no fake data displayed`, 'red');
   }
   applyVisualState();
 }
 
-// Animated glowing packet engine
+// Animated glowing packet engine (ZERO fake log lines!)
 const packetsLayer = document.getElementById('packetsLayer');
 const activePackets = [];
-function spawnPacket(edgeId, color, durMs, note, logCls) {
+function spawnPacket(edgeId, color, durMs) {
   const pathEl = document.getElementById(edgeId);
   if (!pathEl) return;
   const totalLen = pathEl.getTotalLength();
@@ -1316,7 +1327,6 @@ function spawnPacket(edgeId, color, durMs, note, logCls) {
   c.setAttribute('fill', color);
   packetsLayer.appendChild(c);
   activePackets.push({ el: c, pathEl, totalLen, t: 0, dur: durMs });
-  if (note && Math.random() < 0.45) addLog(note, logCls || 'cyan');
 }
 
 let spawnTimer = 0;
