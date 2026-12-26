@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.25.7",
+  "version": "2026.12.26.2",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -16,21 +16,47 @@
     "searchPlaceholder": "Search shows, movies, music...",
     "liveSyncSeconds": 60,
     "r2QuotaEnabled": true,
-    "r2MonthlyLimit": 10000,
+    "r2MonthlyLimit": 100000,
     "r2QuotaMessage": "Sorry, monthly video request limit reached. Please come back and try after the countdown ends.",
     "logoUrl": "",
     "announcementEnabled": true,
-    "announcementText": "New movies are comming soon......",
+    "announcementText": "For the smoothest HD playback, please stream on a stable internet connection. If you notice any brief buffering or error, don't worry — auto-recovery fixes it automatically!",
     "announcementColor": "green",
     "footerText": "",
     "categoryOrder": [],
     "hiddenCategories": [],
-    "maintenanceMode": false,
+    "maintenanceMode": true,
     "maintenanceMessage": "Sorry for the delay 😔by developer VASANTH V",
     "forceInstallApp": false,
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "96",
+      "title": "96",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "96 in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "1.44 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRMtPbpBTa6hW8SXX46DS1chtiNLz-Y3FX1k6LEdox1dg&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRMtPbpBTa6hW8SXX46DS1chtiNLz-Y3FX1k6LEdox1dg&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play 96",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "idhayam-murali",
       "title": "Idhayam Murali",
