@@ -196,6 +196,20 @@
     .back-link { color: var(--cyan); text-decoration: none; font-size: 12px; font-weight: 600; }
     .back-link:hover { text-decoration: underline; }
     .tiny { font-size: 11px; color: var(--muted); }
+    .maint-banner {
+      display: none; align-items: center; gap: 12px;
+      background: linear-gradient(90deg, rgba(245,158,11,0.22), rgba(217,119,6,0.12));
+      border: 1px solid rgba(245,158,11,0.58); border-radius: 12px;
+      padding: 11px 15px; margin-bottom: 12px;
+      box-shadow: 0 0 24px rgba(245,158,11,0.18);
+    }
+    .maint-banner.show { display: flex; }
+    .maint-pill {
+      padding: 4px 10px; border-radius: 99px; font-size: 10.5px; font-weight: 800;
+      letter-spacing: 0.06em; background: var(--amber); color: #111; white-space: nowrap;
+      animation: pulse 1.6s infinite;
+    }
+    .maint-msg { font-size: 12.5px; color: #fef3c7; line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -230,6 +244,11 @@
     <button class="spd-btn" data-spd="2">2×</button>
     <button id="refreshBtn">↻ Refresh Live</button>
     <div class="tour-bar" id="tourBar"></div>
+  </div>
+
+  <div class="maint-banner" id="maintBanner" role="status">
+    <span class="maint-pill">MAINTENANCE MODE ON</span>
+    <div class="maint-msg" id="maintMsg">Website UI &amp; direct Worker stream APIs (/api/v/*, /api/download/*) return HTTP 503. Backend nodes &amp; Studio remain ONLINE.</div>
   </div>
 
   <div class="narration">
@@ -456,17 +475,17 @@ const SCENARIOS = [
   {
     id: 'live',
     badge: 'LIVE STATUS',
-    text: '<strong>Normal Live Mode:</strong> Real health telemetry polled every 10s. Catalog reads try Home PC first (1.5s timeout), else Cloud Shards; streams hit Edge Cache → 8 GB R2 Hot LRU → Origins.',
+    text: '<strong>Normal Live Mode:</strong> Real health telemetry polled every 5s. Catalog reads try Home PC first (1.5s timeout), else 1 GB R2 Meta / Cloud Shards; streams hit Edge Cache → 7 GB R2 Hot LRU → PC TG / Render.',
   },
   {
     id: 'powercut',
     badge: 'POWER CUT DEMO',
-    text: '<strong>Home PC Current Poidichu!</strong> Worker detects timeout in <strong>1.5s</strong> and silently reroutes every packet to <strong>GitHub Cloud Shards</strong>. Users experience <strong>ZERO downtime & ZERO errors</strong>!',
+    text: '<strong>Home PC Current Poidichu!</strong> Worker detects timeout in <strong>1.5s</strong> and silently reroutes every packet to <strong>R2 / GitHub Cloud Shards</strong>. Users experience <strong>ZERO downtime &amp; ZERO errors</strong>!',
   },
   {
     id: 'r2full',
-    badge: 'R2 8 GB CAP DEMO',
-    text: '<strong>R2 Cache Hits 8.00 GB:</strong> Durable Object LRU tracker automatically evicts oldest unwatched 4 MB chunks before saving new ones — <strong>2.00 GB safety margin</strong> stays untouched (₹0 guaranteed!).',
+    badge: 'R2 7 GB CAP DEMO',
+    text: '<strong>R2 Cache Hits 7.00 GB:</strong> Durable Object LRU tracker automatically evicts oldest unwatched 4 MB chunks before saving new ones — <strong>2.00 GB safety margin</strong> stays untouched (₹0 guaranteed!).',
   },
   {
     id: 'rendersleep',
@@ -524,7 +543,7 @@ const NODE_INFO = {
   r2: {
     title: 'R2 (1 GB Meta + 7 GB Video Cache)',
     desc: 'Total hard cap 8 GiB inside 10 GB Free Tier (2 GiB free safety buffer!). 1 GiB holds ~800K–1M metadata shards; 7 GiB holds hot LRU 4 MB video chunks.',
-    risk: 'Free tier: 1M writes/mo & 10M reads/mo. Attach MEDIA_BUCKET binding in wrangler.jsonc to activate.',
+    risk: 'Free tier: 1M writes/mo & 10M reads/mo. Oldest unwatched video chunks auto-evict cleanly when 7 GiB is reached!',
   },
   pctg: {
     title: 'Home PC TG Bridge (:8790)',
@@ -675,7 +694,23 @@ function applyVisualState() {
     } else {
       setNodeStatus('tg', 'st-off', '○ UNCONFIGURED');
     }
-    setNodeStatus('cf', d?.quota?.blocked ? 'st-err' : 'st-ok', d?.quota?.blocked ? '✕ 429 BLOCKED' : '● ONLINE • No D1');
+    const maintOn = Boolean(d?.maintenance?.enabled);
+    const maintBanner = document.getElementById('maintBanner');
+    const maintMsg = document.getElementById('maintMsg');
+    if (maintBanner) maintBanner.classList.toggle('show', maintOn);
+    if (maintMsg && maintOn) {
+      maintMsg.textContent = '';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Worker HTTP 503 blocking /api/v/* & /api/download/*';
+      maintMsg.appendChild(strong);
+      maintMsg.appendChild(document.createTextNode(` • ${d.maintenance.message || 'We are updating the library. Please check back shortly.'} (Studio, Home PC, R2 & /architecture.html stay ONLINE)`));
+    }
+    if (maintOn) {
+      setNodeStatus('cf', 'st-warn', '▲ MAINTENANCE ON (503)');
+      setEdge('e-user-cf', 'active-amber');
+    } else {
+      setNodeStatus('cf', d?.quota?.blocked ? 'st-err' : 'st-ok', d?.quota?.blocked ? '✕ 429 BLOCKED' : '● ONLINE • No D1');
+    }
     setNodeStatus('do', d?.quota?.blocked ? 'st-err' : 'st-ok', d?.quota?.blocked ? '● CAP 1,000,000 HIT' : `● ${qUsed.toLocaleString()} / ${qLimit.toLocaleString()}`);
     // Live Cron Trigger display (updates automatically when Cloudflare fires your new cron schedule!)
     const c = d?.cron;

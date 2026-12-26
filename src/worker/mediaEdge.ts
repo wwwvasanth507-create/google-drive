@@ -47,7 +47,12 @@ let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> 
 const vaultShardCache = new Map<string, { expiresAt: number; value: VaultMediaSource | null }>();
 const MAX_VAULT_SHARD_CACHE = 500;
 const VAULT_SHARD_TTL_MS = 60_000;
-let liveQuotaCfgCache: { expiresAt: number; cfg: QuotaRuntimeConfig } | null = null;
+interface RuntimeSiteConfig extends QuotaRuntimeConfig {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+}
+
+let liveQuotaCfgCache: { expiresAt: number; cfg: RuntimeSiteConfig } | null = null;
 
 function setVaultShardCached(slug: string, value: VaultMediaSource | null): void {
   if (vaultShardCache.size >= MAX_VAULT_SHARD_CACHE) {
@@ -57,14 +62,16 @@ function setVaultShardCached(slug: string, value: VaultMediaSource | null): void
   vaultShardCache.set(slug, { expiresAt: Date.now() + VAULT_SHARD_TTL_MS, value });
 }
 
-async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
+async function resolveQuotaConfig(): Promise<RuntimeSiteConfig> {
   const now = Date.now();
   if (liveQuotaCfgCache && now < liveQuotaCfgCache.expiresAt) {
     return liveQuotaCfgCache.cfg;
   }
-  const fallback: QuotaRuntimeConfig = liveQuotaCfgCache?.cfg || {
+  const fallback: RuntimeSiteConfig = liveQuotaCfgCache?.cfg || {
     enabled: true,
     limit: DEFAULT_MONTHLY_R2_LIMIT,
+    maintenanceMode: false,
+    maintenanceMessage: 'We are updating the library. Please check back shortly.',
   };
   try {
     // Prefer tiny sharded meta.json (~2 KB) over full catalog.json
@@ -80,10 +87,15 @@ async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
       const parsed = (await res.json()) as { siteConfig?: SiteConfig };
       const sc = parsed.siteConfig || {};
       const limitNum = Number(sc.r2MonthlyLimit);
-      const cfg: QuotaRuntimeConfig = {
+      const cfg: RuntimeSiteConfig = {
         enabled: sc.r2QuotaEnabled !== false,
         limit: Number.isFinite(limitNum) && limitNum > 0 ? Math.floor(limitNum) : DEFAULT_MONTHLY_R2_LIMIT,
         message: typeof sc.r2QuotaMessage === 'string' ? sc.r2QuotaMessage : undefined,
+        maintenanceMode: Boolean(sc.maintenanceMode),
+        maintenanceMessage:
+          typeof sc.maintenanceMessage === 'string' && sc.maintenanceMessage.trim()
+            ? sc.maintenanceMessage.trim()
+            : 'We are updating the library. Please check back shortly.',
       };
       liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
       return cfg;
@@ -93,6 +105,24 @@ async function resolveQuotaConfig(): Promise<QuotaRuntimeConfig> {
   }
   liveQuotaCfgCache = { expiresAt: now + 10_000, cfg: fallback };
   return fallback;
+}
+
+function maintenanceBlockedResponse(message: string): Response {
+  return new Response(
+    JSON.stringify({
+      error: 'MAINTENANCE_MODE',
+      message: message || 'We are updating the library. Please check back shortly.',
+    }),
+    {
+      status: 503,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Retry-After': '300',
+        ...BASE_CORS_HEADERS,
+      },
+    }
+  );
 }
 
 function quotaExceededResponse(status: R2QuotaStatus): Response {
@@ -883,6 +913,12 @@ async function handleMediaStream(
   const tier: YouTubeTier = reqUrl.searchParams.get('q') === 'top2' ? 'top2' : 'top1';
   const track: MediaTrackKind = reqUrl.searchParams.get('track') === 'audio' ? 'audio' : 'video';
   const quotaCfg = await resolveQuotaConfig();
+
+  // Worker-level block for direct /api/v/* & /api/download/* when Maintenance Mode is ON
+  // (keeps /api/catalog/*, /api/system/status, /architecture.html, and Studio completely open!)
+  if (quotaCfg.maintenanceMode) {
+    return maintenanceBlockedResponse(quotaCfg.maintenanceMessage);
+  }
 
   try {
     // 0. Enforce AND count global monthly request cap across ALL videos

@@ -92,6 +92,12 @@ export async function handleSystemStatusRequest(
     message: typeof liveSiteCfg.r2QuotaMessage === 'string' ? liveSiteCfg.r2QuotaMessage : undefined,
   });
 
+  const maintenanceMode = Boolean(liveSiteCfg.maintenanceMode);
+  const maintenanceMessage =
+    typeof liveSiteCfg.maintenanceMessage === 'string' && liveSiteCfg.maintenanceMessage.trim()
+      ? liveSiteCfg.maintenanceMessage.trim()
+      : 'We are updating the library. Please check back shortly.';
+
   const pcNode: ProbeResult = {
     configured: Boolean(pcBase),
     online: Boolean(pcBase && pcPing.ok),
@@ -178,6 +184,14 @@ export async function handleSystemStatusRequest(
       text: `Monthly request quota is at ${quota.percentUsed}%. Consider monitoring traffic.`,
     });
   }
+  if (maintenanceMode) {
+    issues.unshift({
+      severity: 'warn',
+      component: 'Maintenance Mode',
+      text: `MAINTENANCE MODE IS ON — UI shows maintenance screen and Worker blocks direct /api/v/* & /api/download/* (HTTP 503). Message: "${maintenanceMessage}"`,
+    });
+  }
+
   if (githubSource === 'catalog-fallback' && githubInfo.ok) {
     issues.push({
       severity: 'info',
@@ -211,6 +225,10 @@ export async function handleSystemStatusRequest(
       activeCatalogPath: pcNode.online ? 'pc-node' : r2MetaHead ? 'r2-meta-shard' : githubSource,
       activeTgBridge: tgPcBridge.online ? 'home-pc' : tgBridge.online ? 'render' : 'none',
       quota,
+      maintenance: {
+        enabled: maintenanceMode,
+        message: maintenanceMessage,
+      },
       cron: cronStatus,
       r2Meta: {
         bound: Boolean(env.MEDIA_BUCKET),
