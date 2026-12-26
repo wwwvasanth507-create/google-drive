@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.9",
+  "version": "2026.12.26.10",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -31,6 +31,32 @@
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "o-m-operation-mole",
+      "title": "O.M Operation Mole",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "O.M Operation Mole in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "2.20 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQzyc2_l88r3Wvq5huWw7K8bf96PnpcHQPKYv3ylnkl1g&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQzyc2_l88r3Wvq5huWw7K8bf96PnpcHQPKYv3ylnkl1g&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play O.M Operation Mole",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "mandaadi",
       "title": "Mandaadi",
