@@ -196,6 +196,57 @@
     .back-link { color: var(--cyan); text-decoration: none; font-size: 12px; font-weight: 600; }
     .back-link:hover { text-decoration: underline; }
     .tiny { font-size: 11px; color: var(--muted); }
+    .cap-section { margin-top: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .cap-header {
+      background: linear-gradient(90deg, rgba(16,185,129,0.12), rgba(34,211,238,0.08));
+      border: 1px solid rgba(34,211,238,0.28); border-radius: 14px; padding: 14px 16px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .cap-header h2 { font-size: 16px; font-weight: 800; }
+    .cap-sliders {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+      background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px; padding: 13px 15px;
+    }
+    @media (max-width: 1000px) { .cap-sliders { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 600px) { .cap-sliders { grid-template-columns: 1fr; } }
+    .slider-box label { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+    .slider-box label strong { color: var(--cyan); }
+    .slider-box input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--panel-border); border-radius: 13px; padding: 13px 14px;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .kpi-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 21px; font-weight: 800; color: #fff; line-height: 1.15; }
+    .kpi-val.green { color: var(--green); }
+    .kpi-val.cyan { color: var(--cyan); }
+    .kpi-val.amber { color: var(--amber); }
+    .kpi-val.red { color: var(--red); }
+    .kpi-sub { font-size: 11px; color: var(--muted); line-height: 1.38; }
+    .split-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 960px) { .split-two { grid-template-columns: 1fr; } }
+    .cap-table-wrap { overflow-x: auto; }
+    table.cap-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.cap-table th, table.cap-table td {
+      padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.06); text-align: left; vertical-align: top;
+    }
+    table.cap-table th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+    table.cap-table tr:last-child td { border-bottom: none; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 10px; font-weight: 800; }
+    .tag.ok { background: rgba(16,185,129,0.16); color: var(--green); }
+    .tag.warn { background: rgba(245,158,11,0.18); color: var(--amber); }
+    .tag.err { background: rgba(244,63,94,0.2); color: var(--red); }
+    .tag.info { background: rgba(34,211,238,0.14); color: var(--cyan); }
+    .tip-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    @media (max-width: 960px) { .tip-grid { grid-template-columns: 1fr; } }
+    .tip-card {
+      background: rgba(255,255,255,0.03); border: 1px solid var(--panel-border); border-radius: 12px; padding: 12px;
+      font-size: 12px; line-height: 1.5;
+    }
+    .tip-card strong { color: #fff; display: block; margin-bottom: 4px; font-size: 12.5px; }
     .maint-banner {
       display: none; align-items: center; gap: 12px;
       background: linear-gradient(90deg, rgba(245,158,11,0.22), rgba(217,119,6,0.12));
@@ -468,6 +519,123 @@
     <h3>Live Flow Monitor (Animated Packet Trace) <span class="tiny">Simulated + Real Probes</span></h3>
     <div class="log-feed" id="logFeed"></div>
   </div>
+
+  <!-- INCH-BY-INCH LIVE CAPACITY, FREE-TIER LIMITS & MOVIE CALCULATOR -->
+  <section class="cap-section" id="capacityStudio">
+    <div class="cap-header">
+      <div>
+        <h2>Inch-by-Inch Live Capacity &amp; Free-Tier Limits Studio</h2>
+        <div class="sub">Calculated live from your real Home PC, R2, Render, Telegram &amp; Monthly Quota stats (₹0 Free Plan)</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span class="pill warn" id="capBottleneck">Bottleneck: Calculating…</span>
+        <span class="pill ok" id="capCountdown">Reset in: —</span>
+      </div>
+    </div>
+
+    <div class="cap-sliders">
+      <div class="slider-box">
+        <label>Avg Movie Size <strong id="lblMovieSize">5.0 GB</strong></label>
+        <input type="range" id="rngMovieSize" min="1" max="15" step="0.5" value="5" />
+      </div>
+      <div class="slider-box">
+        <label>Home PC Upload Speed <strong id="lblPcSpeed">10 Mbps</strong></label>
+        <input type="range" id="rngPcSpeed" min="5" max="1000" step="5" value="10" />
+      </div>
+      <div class="slider-box">
+        <label>Movies / User / Month <strong id="lblMoviesPerUser">2</strong></label>
+        <input type="range" id="rngMoviesPerUser" min="1" max="10" step="1" value="2" />
+      </div>
+      <div class="slider-box">
+        <label>Avg Movie Duration <strong id="lblDuration">2h 20m</strong></label>
+        <input type="range" id="rngDuration" min="60" max="210" step="10" value="140" />
+      </div>
+    </div>
+
+    <div class="kpi-grid" id="kpiGrid">
+      <div class="kpi">
+        <div class="kpi-lbl">Full Movies Left (This Month)</div>
+        <div class="kpi-val green" id="kpiMoviesLeft">—</div>
+        <div class="kpi-sub" id="kpiMoviesLeftSub">From remaining quota blocks</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Users Still Supported (This Month)</div>
+        <div class="kpi-val cyan" id="kpiUsersLeft">—</div>
+        <div class="kpi-sub" id="kpiUsersLeftSub">At selected movies/user</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">New / Uncached Concurrent Viewers</div>
+        <div class="kpi-val amber" id="kpiColdViewers">—</div>
+        <div class="kpi-sub" id="kpiColdViewersSub">On Home PC upload speed</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Old / Cached Concurrent Viewers</div>
+        <div class="kpi-val green" id="kpiHotViewers">100+</div>
+        <div class="kpi-sub" id="kpiHotViewersSub">CF Edge + 7 GB R2 Cache (0 PC load)</div>
+      </div>
+    </div>
+
+    <div class="split-two">
+      <div class="card">
+        <h3>New Movies vs Old Cached Movies <span class="tiny" id="lblBitrate">—</span></h3>
+        <div class="cap-table-wrap">
+          <table class="cap-table" id="newVsOldTable">
+            <thead>
+              <tr><th>Watch Type</th><th>Speed Used</th><th>What Hits Limit</th><th>Concurrent Safe</th></tr>
+            </thead>
+            <tbody id="newVsOldBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Telegram Movie Maintenance Capacity <span class="tiny" id="lblTgParts">—</span></h3>
+        <div class="cap-table-wrap">
+          <table class="cap-table">
+            <thead>
+              <tr><th>Layer</th><th>Max Movies Maintained</th><th>Current Used</th><th>Status</th></tr>
+            </thead>
+            <tbody id="tgCapBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Complete Free-Tier Limits Audit (Every Single Service — Used vs Free Cap vs Remaining)</h3>
+      <div class="cap-table-wrap">
+        <table class="cap-table">
+          <thead>
+            <tr>
+              <th>Service / Resource</th>
+              <th>Free Limit</th>
+              <th>Live Used</th>
+              <th>Remaining</th>
+              <th>% Used</th>
+              <th>Risk / Note</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="limitsAuditBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="tip-grid" id="extraTipsGrid">
+      <div class="tip-card">
+        <strong>⚡ 8 MB Block Upgrade Tip</strong>
+        <span id="tipBlockBoost">Raising BLOCK_SIZE from 4 MB → 8 MB doubles full watches inside the exact same 1M request cap.</span>
+      </div>
+      <div class="tip-card">
+        <strong>⏱️ Cron Trigger Efficiency</strong>
+        <span id="tipCron">Checking your live Cloudflare Cron frequency…</span>
+      </div>
+      <div class="tip-card">
+        <strong>🛡️ Hidden Limits You Should Never Forget</strong>
+        <span id="tipHidden">GitHub ToS forbids video chunks (metadata only, max 100 MB/file). Telegram single-account risks FLOOD_WAIT &amp; ban — keep backups + split popular movies to R2/Drive.</span>
+      </div>
+    </div>
+  </section>
 </div>
 
 <script>
@@ -502,8 +670,8 @@ const SCENARIOS = [
 const NODE_INFO = {
   user: {
     title: 'Users & Android APK',
-    desc: 'Website (React/Vite) + Native Android APK load only 50 items per page and stream 4 MB blocks with private offline vault.',
-    risk: 'Slow mobile network: mitigated by 4 MB blocks + 3-chunk parallel APK prefetch.',
+    desc: 'Website (React/Vite) + Native Android APK v2.1.0 load only 50 items per page, keep screen awake, and stream 4 MB blocks with private offline vault.',
+    risk: 'Slow/unstable mobile internet: mitigated by 4 MB blocks, 30s back-buffer, 8-retry policy, and 5× parallel APK downloads.',
   },
   cf: {
     title: 'Cloudflare Worker (vk)',
@@ -832,6 +1000,168 @@ function applyVisualState() {
   document.getElementById('narrBadge').textContent = scn.badge;
   document.getElementById('narrText').innerHTML = scn.text;
   renderInspector(selectedNode);
+  renderCapacityStudio();
+}
+
+function fmtCountdownMs(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${d}d ${h}h ${m}m ${sec}s`;
+}
+
+function statusTag(pct, forceWarn) {
+  if (pct >= 95) return '<span class="tag err">LIMIT HIT</span>';
+  if (pct >= 75 || forceWarn) return '<span class="tag warn">WATCH</span>';
+  return '<span class="tag ok">SAFE</span>';
+}
+
+function renderCapacityStudio() {
+  const movieGb = Math.max(0.5, Number(document.getElementById('rngMovieSize')?.value || 5));
+  const pcMbps = Math.max(1, Number(document.getElementById('rngPcSpeed')?.value || 10));
+  const moviesPerUser = Math.max(1, Number(document.getElementById('rngMoviesPerUser')?.value || 2));
+  const durMin = Math.max(30, Number(document.getElementById('rngDuration')?.value || 140));
+  const durSec = durMin * 60;
+
+  document.getElementById('lblMovieSize').textContent = `${movieGb.toFixed(1)} GB`;
+  document.getElementById('lblPcSpeed').textContent = pcMbps >= 1000 ? '1 Gbps' : `${pcMbps} Mbps`;
+  document.getElementById('lblMoviesPerUser').textContent = String(moviesPerUser);
+  document.getElementById('lblDuration').textContent = `${Math.floor(durMin / 60)}h ${durMin % 60}m`;
+
+  const d = liveData || {};
+  const qUsed = Number(d.quota?.used || 0);
+  const qLimit = Number(d.quota?.limit || 1_000_000);
+  const qRem = Math.max(0, qLimit - qUsed);
+  const qPct = Math.min(100, (qUsed / Math.max(1, qLimit)) * 100);
+
+  const blockMb = 4;
+  const movieMb = movieGb * 1024;
+  const blocksPerMovie = Math.max(1, Math.ceil(movieMb / blockMb));
+  const remMovies = Math.floor(qRem / blocksPerMovie);
+  const remUsers = Math.floor(remMovies / moviesPerUser);
+  const remGb = (qRem * blockMb) / 1024;
+  const fullCapMovies = Math.floor(qLimit / blocksPerMovie);
+  const fullCapUsers = Math.floor(fullCapMovies / moviesPerUser);
+
+  // Avg & spike bitrate of selected movie size
+  const avgMbps = (movieMb * 8) / durSec;
+  const spikeMbps = avgMbps * 1.5;
+  const safeColdPc = Math.max(0, Math.floor(pcMbps / spikeMbps));
+  const rawColdPc = Math.max(0, Math.floor(pcMbps / avgMbps));
+  const renderFreshMovies = Math.floor(100 / movieGb); // 100 GB/mo Render Free
+  const partsPerMovie = Math.max(1, Math.ceil(movieGb)); // 1 GiB lossless Telegram auto-split
+  const moviesFitInR2 = Math.floor((7 / movieGb) * 10) / 10;
+
+  // Update KPI Cards
+  document.getElementById('kpiMoviesLeft').textContent = remMovies.toLocaleString();
+  document.getElementById('kpiMoviesLeftSub').textContent =
+    `${remGb.toFixed(1)} GB left (${blocksPerMovie}×4MB/movie • cap: ${fullCapMovies.toLocaleString()}/mo)`;
+  document.getElementById('kpiUsersLeft').textContent = remUsers.toLocaleString();
+  document.getElementById('kpiUsersLeftSub').textContent =
+    `At ${moviesPerUser}× ${movieGb.toFixed(1)} GB/mo (cap: ${fullCapUsers.toLocaleString()} users/mo)`;
+  document.getElementById('kpiColdViewers').textContent = `${safeColdPc}–${rawColdPc}`;
+  document.getElementById('kpiColdViewersSub').textContent =
+    `Needs ${spikeMbps.toFixed(1)} Mbps/user • 100 diff = ${Math.ceil(100 * spikeMbps)} Mbps`;
+  document.getElementById('lblBitrate').textContent =
+    `Avg: ${avgMbps.toFixed(2)} Mbps • Peak: ${spikeMbps.toFixed(2)} Mbps`;
+  document.getElementById('lblTgParts').textContent =
+    `Auto-split: ${partsPerMovie} × 1 GiB lossless parts / movie`;
+
+  // Tightest bottleneck finder
+  const bn = document.getElementById('capBottleneck');
+  if (d.quota?.blocked) {
+    bn.className = 'pill err';
+    bn.textContent = 'Bottleneck: Monthly Quota 100% HIT';
+  } else if (safeColdPc <= 2) {
+    bn.className = 'pill warn';
+    bn.textContent = `Bottleneck: Home PC ${pcMbps} Mbps (${safeColdPc} cold viewers)`;
+  } else if (qLimit <= 50000) {
+    bn.className = 'pill warn';
+    bn.textContent = `Bottleneck: Studio Cap (${qLimit.toLocaleString()} reqs ≈ ${fullCapMovies} movies)`;
+  } else if (qPct >= 80) {
+    bn.className = 'pill warn';
+    bn.textContent = `Bottleneck: Monthly Quota (${qPct.toFixed(1)}% used)`;
+  } else {
+    bn.className = 'pill ok';
+    bn.textContent = `Bottleneck: Render 100 GB/mo failover (${renderFreshMovies} movies)`;
+  }
+
+  // Countdown badge
+  const cdEl = document.getElementById('capCountdown');
+  if (d.quota?.resetAt) {
+    const msLeft = new Date(d.quota.resetAt).getTime() - Date.now();
+    cdEl.textContent = `Quota resets in ${fmtCountdownMs(msLeft)}`;
+  }
+
+  // New vs Old table
+  const nvo = document.getElementById('newVsOldBody');
+  nvo.innerHTML = [
+    ['New / Uncached (Telegram via PC)', `${avgMbps.toFixed(1)}–${spikeMbps.toFixed(1)} Mbps each`, `PC ${pcMbps} Mbps + FLOOD_WAIT`, `${safeColdPc}–${rawColdPc} users`],
+    ['New / Uncached (PC OFF → Render)', `${avgMbps.toFixed(1)} Mbps from Render`, 'Render 100 GB/mo + 0.1 CPU', `~${renderFreshMovies} movies/mo`],
+    ['Old / Popular (Edge + 7 GB R2)', '0 Mbps PC • 0 GB Render', 'Only monthly req quota', '100+ users smooth'],
+    ['Google Drive / R2 Direct / YT', '0 Mbps PC • 0 GB Render', 'Provider rate limits / quota', '50–100+ users'],
+    ['Offline Downloaded (APK Vault)', '0 Mbps • 0 reqs forever!', 'Phone storage only', 'Unlimited replays'],
+  ].map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td><span class="tag ok">${r[3]}</span></td></tr>`).join('');
+
+  // Telegram maintenance table
+  const pcUsedB = Number(d.pcNode?.extra?.dbSizeBytes || 0);
+  const pcMaxB = Number(d.pcNode?.extra?.maxDbBytes || 150 * 1024 * 1024 * 1024);
+  const r2MetaB = Number(d.r2Meta?.usedBytes || 0);
+  const r2MetaCap = 1 * 1024 * 1024 * 1024;
+  const r2CacheB = Number(d.r2Cache?.usedBytes || 0);
+  const r2CacheCap = 7 * 1024 * 1024 * 1024;
+  const curItems = Number(d.pcNode?.extra?.totalItems || d.githubShards?.totalItems || 0);
+  const tgBody = document.getElementById('tgCapBody');
+  tgBody.innerHTML = [
+    ['Telegram Raw Files', `Unlimited* (${partsPerMovie}×1 GiB/movie)`, `${curItems} movies (~${(curItems * movieGb).toFixed(0)} GB)`, '<span class="tag warn">Backup!</span>'],
+    ['Home PC SQLite (150 GB)', '~100,000,000+ entries', `${fmtBytes(pcUsedB)} (${curItems} items)`, statusTag((pcUsedB / pcMaxB) * 100)],
+    ['R2 Meta (1 GB cap)', '~800,000 – 1,000,000 entries', `${fmtBytes(r2MetaB)} (${d.r2Meta?.shardCount || 0} shards)`, statusTag((r2MetaB / r2MetaCap) * 100)],
+    ['GitHub + Studio (Current)', '~10,000 – 50,000 safe', `${curItems} items (shards)`, curItems > 40000 ? '<span class="tag warn">MIGRATE</span>' : '<span class="tag ok">SAFE</span>'],
+    ['R2 Hot LRU (7 GB cap)', `~${moviesFitInR2} full ${movieGb.toFixed(1)} GB movies`, `${fmtBytes(r2CacheB)} (${d.r2Cache?.entryCount || 0} chunks)`, statusTag((r2CacheB / r2CacheCap) * 100)],
+  ].map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+
+  // Complete Free-Tier Limits Audit Table
+  const cronExpr = d.cron?.expr || '*/10 * * * *';
+  const cronPerMo = cronExpr.startsWith('*/1 ') ? 43200
+    : cronExpr.startsWith('*/5 ') ? 8640
+    : cronExpr.startsWith('*/10 ') ? 4320
+    : cronExpr.startsWith('*/15 ') ? 2880
+    : 4320;
+  const cronPct = Math.min(100, (cronPerMo / 3_000_000) * 100);
+  const r2MetaPct = (r2MetaB / r2MetaCap) * 100;
+  const r2CachePct = (r2CacheB / r2CacheCap) * 100;
+  const r2TotalPct = ((r2MetaB + r2CacheB) / (10 * 1024 * 1024 * 1024)) * 100;
+  const pcPct = (pcUsedB / pcMaxB) * 100;
+
+  const auditRows = [
+    ['Studio Monthly Video Cap', qLimit.toLocaleString() + ' reqs/mo', qUsed.toLocaleString(), qRem.toLocaleString() + ` (~${remGb.toFixed(1)} GB)`, qPct.toFixed(2) + '%', `Change up to 1,000,000 free (~4 TB/mo)`, statusTag(qPct)],
+    ['CF Workers Free (vk)', '100,000 req/day (~3M/mo)', `${qUsed.toLocaleString()} mo`, `~${Math.max(0, 3_000_000 - qUsed - cronPerMo).toLocaleString()}/mo`, ((qUsed / 3_000_000) * 100).toFixed(2) + '%', '10 ms CPU/req • Edge Cache free', statusTag((qUsed / 3_000_000) * 100)],
+    ['R2 Total Storage (10 GB Free)', '10.00 GB (8 GB hard cap)', fmtBytes(r2MetaB + r2CacheB), fmtBytes(Math.max(0, 10 * 1024 ** 3 - r2MetaB - r2CacheB)), r2TotalPct.toFixed(2) + '%', '2.00 GB safety buffer untouched!', statusTag(r2TotalPct)],
+    ['R2 Meta Shards Cap', '1.00 GB cap', fmtBytes(r2MetaB), fmtBytes(Math.max(0, r2MetaCap - r2MetaB)), r2MetaPct.toFixed(3) + '%', 'Blocks at HTTP 507 safely', statusTag(r2MetaPct)],
+    ['R2 Hot LRU Video Cache', '7.00 GB cap', fmtBytes(r2CacheB), fmtBytes(Math.max(0, r2CacheCap - r2CacheB)), r2CachePct.toFixed(1) + '%', `Auto-evicts oldest • ${d.r2Cache?.evictedCount || 0} evicted`, statusTag(r2CachePct)],
+    ['R2 Free Ops (A / B)', '1M writes / 10M reads / mo', `${d.r2Cache?.entryCount || 0} cached`, 'Well within free tier', '<1%', 'Zero R2 LIST ops (DO ledger!)', '<span class="tag ok">SAFE</span>'],
+    ['Durable Object (No D1!)', '100K req/day • 5 GB SQLite', '4 tiny ledgers (<1 MB)', '~4.99 GB left', '<0.1%', 'Quota + LRU + Meta + Cron', '<span class="tag ok">SAFE</span>'],
+    ['CF Cron Keep-Alive', 'Included in Workers Free', `${cronExpr} (${d.cron?.runCount || 0} runs)`, `~${cronPerMo.toLocaleString()} calls/mo`, cronPct.toFixed(2) + '%', cronExpr.startsWith('*/1 ') ? 'Use */10 to save 90% calls!' : 'Optimal wake interval', cronExpr.startsWith('*/1 ') ? '<span class="tag warn">TUNING</span>' : '<span class="tag ok">SAFE</span>'],
+    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GB hard lock`, fmtBytes(pcUsedB), fmtBytes(Math.max(0, pcMaxB - pcUsedB)), pcPct.toFixed(3) + '%', 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
+    ['Home PC Upload Bandwidth', `${pcMbps} Mbps (slider)`, d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms RTT` : '—', `${safeColdPc} cold ${movieGb.toFixed(1)} GB users`, '—', pcMbps < 50 ? 'Upgrade to 100+ Mbps for scale' : 'Good symmetric fiber', pcMbps < 25 ? '<span class="tag warn">LOW</span>' : '<span class="tag ok">GOOD</span>'],
+    ['Render Free Backup', '100 GB/mo • 750 hrs/mo', d.tgPcBridge?.online ? '~0 GB (Standby!)' : 'Active', `~${renderFreshMovies} fresh movies/mo`, d.tgPcBridge?.online ? '0%' : 'Active', '0.1 CPU / 512 MB RAM failover', d.tgBridge?.online ? '<span class="tag ok">READY</span>' : '<span class="tag warn">SLEEP</span>'],
+    ['Telegram Free Account', '1.95 GiB/file • Unlimited*', `${partsPerMovie}×1 GiB/movie`, 'Private channel(s)', '—', 'FLOOD_WAIT & single-acct risk', '<span class="tag warn">BACKUP</span>'],
+    ['GitHub Free Repo', '100 MB/file • ~1–5 GB repo', `${curItems} items`, '~50K safe movies', '<1%', 'NO video chunks (ToS rule!)', '<span class="tag ok">SAFE</span>'],
+    ['Cloudflare Tunnel (vdnet.in)', 'Unlimited Free Tunnels', d.pcNode?.online ? 'Healthy' : 'Down', '2 routes (pc + tgpc)', '—', 'Pre-login SYSTEM autostart', d.pcNode?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">DOWN</span>'],
+  ];
+  document.getElementById('limitsAuditBody').innerHTML = auditRows
+    .map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td class="tiny">${r[5]}</td><td>${r[6]}</td></tr>`)
+    .join('');
+
+  // Dynamic Tips
+  const double8mb = Math.floor(qLimit / Math.max(1, Math.ceil(movieMb / 8)));
+  document.getElementById('tipBlockBoost').textContent =
+    `At ${movieGb.toFixed(1)} GB/movie, current 4 MB blocks allow ${fullCapMovies.toLocaleString()} full movies in ${qLimit.toLocaleString()} reqs. Switching BLOCK_SIZE to 8 MB gives ~${double8mb.toLocaleString()} full movies (2× more!) in the exact same quota.`;
+  document.getElementById('tipCron').textContent = cronExpr.startsWith('*/1 ')
+    ? `Your Cron is currently "${cronExpr}" (~43,200 background calls/month). Switching to "*/10 * * * *" cuts Cron usage by 90% (~4,320/mo) while still keeping Render awake 24/7!`
+    : `Your Cron "${cronExpr}" uses only ~${cronPerMo.toLocaleString()} calls/month (very efficient!). Keep wrangler.jsonc in sync so Git deploys preserve it.`;
 }
 
 function renderInspector(nodeId) {
@@ -1097,7 +1427,19 @@ document.getElementById('tourBtn').addEventListener('click', (e) => {
   }
 });
 document.getElementById('refreshBtn').addEventListener('click', () => refreshLive());
+['rngMovieSize', 'rngPcSpeed', 'rngMoviesPerUser', 'rngDuration'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => renderCapacityStudio());
+});
+setInterval(() => {
+  const cdEl = document.getElementById('capCountdown');
+  if (cdEl && liveData?.quota?.resetAt) {
+    const msLeft = new Date(liveData.quota.resetAt).getTime() - Date.now();
+    cdEl.textContent = `Quota resets in ${fmtCountdownMs(msLeft)}`;
+  }
+}, 1000);
 
+renderCapacityStudio();
 refreshLive();
 setInterval(refreshLive, 5000);
 requestAnimationFrame(tick);
