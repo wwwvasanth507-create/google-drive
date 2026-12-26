@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.6",
+  "version": "2026.12.26.7",
   "streamBaseUrl": "",
   "heroTitle": "Today Special",
   "heroSlugs": [
@@ -31,6 +31,32 @@
     "resumePlaybackEnabled": false
   },
   "items": [
+    {
+      "slug": "mandaadi",
+      "title": "Mandaadi",
+      "subtitle": "Movies • Telegram Cloud",
+      "description": "Mandaadi in LUMINA Cinema.",
+      "category": "Movies",
+      "badge": "FULL MOVIE",
+      "year": "2026",
+      "durationLabel": "HD Stream",
+      "quality": "1080p",
+      "sizeLabel": "1.74 GB",
+      "poster": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSEe9Cdmnqy3MeV_7xDXMONMidSZfRMeoSdQR2P4FL6CA&s=10",
+      "banner": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSEe9Cdmnqy3MeV_7xDXMONMidSZfRMeoSdQR2P4FL6CA&s=10",
+      "directUrl": "",
+      "tags": [
+        "Movies"
+      ],
+      "chapters": [
+        {
+          "label": "Start Watching",
+          "timeSeconds": 0,
+          "description": "Play Mandaadi",
+          "tint": "#e50914"
+        }
+      ]
+    },
     {
       "slug": "vishwanath-and-sons",
       "title": "Vishwanath and Sons",
