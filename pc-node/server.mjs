@@ -77,7 +77,7 @@ function timingSafeEqualStr(a, b) {
 }
 
 function checkAuth(req) {
-  if (!NODE_KEY) return true;
+  if (!NODE_KEY) return false;
   const provided = String(req.headers['x-lumina-pc-key'] || '');
   return timingSafeEqualStr(provided, NODE_KEY);
 }
@@ -115,7 +115,7 @@ function readJsonBody(req, maxBytes = 20 * 1024 * 1024) {
 }
 
 function atomicWriteJson(filePath, data) {
-  const tmp = `${filePath}.tmp`;
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
   fs.renameSync(tmp, filePath);
 }
@@ -270,15 +270,16 @@ function getSearchPayload(query, categoryParam, pageParam, limitParam) {
   }
 
   if (db) {
-    const like = `%${qLower}%`;
+    const escaped = qLower.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+    const like = `%${escaped}%`;
     const metaRow = db.prepare('SELECT value FROM meta WHERE key = ?').get('site_meta');
     const version = (metaRow ? JSON.parse(metaRow.value).version : '1.0.0') || '1.0.0';
     const totalRow = isAll
-      ? db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND (title_lower LIKE ? OR category_key LIKE ?)').get(like, like)
-      : db.prepare('SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND category_key = ? AND title_lower LIKE ?').get(scopeKey, like);
+      ? db.prepare("SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND (title_lower LIKE ? ESCAPE '\\' OR category_key LIKE ? ESCAPE '\\')").get(like, like)
+      : db.prepare("SELECT COUNT(*) AS cnt FROM items WHERE hidden = 0 AND category_key = ? AND title_lower LIKE ? ESCAPE '\\'").get(scopeKey, like);
     const rows = isAll
-      ? db.prepare('SELECT json FROM items WHERE hidden = 0 AND (title_lower LIKE ? OR category_key LIKE ?) ORDER BY sort_order ASC LIMIT ? OFFSET ?').all(like, like, limit, offset)
-      : db.prepare('SELECT json FROM items WHERE hidden = 0 AND category_key = ? AND title_lower LIKE ? ORDER BY sort_order ASC LIMIT ? OFFSET ?').all(scopeKey, like, limit, offset);
+      ? db.prepare("SELECT json FROM items WHERE hidden = 0 AND (title_lower LIKE ? ESCAPE '\\' OR category_key LIKE ? ESCAPE '\\') ORDER BY sort_order ASC, slug ASC LIMIT ? OFFSET ?").all(like, like, limit, offset)
+      : db.prepare("SELECT json FROM items WHERE hidden = 0 AND category_key = ? AND title_lower LIKE ? ESCAPE '\\' ORDER BY sort_order ASC, slug ASC LIMIT ? OFFSET ?").all(scopeKey, like, limit, offset);
     const totalMatches = Number(totalRow?.cnt || 0);
     const items = rows.map((r) => JSON.parse(r.json));
     return { version, query, category: cleanCat, page, limit, totalMatches, hasMore: offset + items.length < totalMatches, items };
@@ -372,7 +373,8 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const currentBytes = getDbSizeBytes();
       const incomingBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
-      if (currentBytes + incomingBytes > MAX_DB_BYTES) {
+      const projectedBytes = body.replaceAll ? incomingBytes : currentBytes + incomingBytes;
+      if (projectedBytes > MAX_DB_BYTES) {
         return sendJson(res, 507, {
           error: 'PC_STORAGE_LOCK_150GB',
           message: `Local PC storage lock (${MAX_DB_GB} GB) reached. Refusing write to protect disk.`,
@@ -472,7 +474,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[lumina-pc-node] Listening on http://127.0.0.1:${PORT} (${storageMode}) • data=${DATA_DIR}`);
+  console.log(`[lumina-pc-node] Listening on http://0.0.0.0:${PORT} (${storageMode}) • data=${DATA_DIR}`);
+  if (!NODE_KEY) {
+    console.warn('[lumina-pc-node] WARNING: PC_NODE_KEY is empty — all protected endpoints are locked (403) until PC_NODE_KEY is set.');
+  }
 });
 
 function shutdown(sig) {

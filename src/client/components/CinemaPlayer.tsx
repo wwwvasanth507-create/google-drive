@@ -942,9 +942,11 @@ export function CinemaPlayer({
             enforceTamilAndNoCaptions(e.currentTarget);
             scheduleHide();
           }}
-          onPause={() => {
+          onPause={(e) => {
             setIsPlaying(false);
             setShowControls(true);
+            const el = e.currentTarget;
+            if (el.duration > 0) onProgressUpdate(item.slug, el.currentTime, el.duration);
           }}
           onWaiting={() => setIsBuffering(true)}
           onPlaying={() => setIsBuffering(false)}
@@ -965,7 +967,13 @@ export function CinemaPlayer({
             setCurrentTime(el.currentTime);
             resumePositionRef.current = el.currentTime;
             if (el.duration && el.buffered.length > 0) {
-              const end = el.buffered.end(el.buffered.length - 1);
+              let end = el.currentTime;
+              for (let i = 0; i < el.buffered.length; i++) {
+                if (el.buffered.start(i) <= el.currentTime && el.buffered.end(i) >= el.currentTime) {
+                  end = el.buffered.end(i);
+                  break;
+                }
+              }
               setBufferedPercent(Math.min(100, (end / el.duration) * 100));
             }
             const now = Date.now();
@@ -974,35 +982,53 @@ export function CinemaPlayer({
               onProgressUpdate(item.slug, el.currentTime, el.duration);
             }
           }}
-          onEnded={() => {
+          onEnded={(e) => {
             setIsPlaying(false);
             setShowControls(true);
+            const el = e.currentTarget;
+            if (el.duration > 0) onProgressUpdate(item.slug, el.duration, el.duration);
             if (autoPlayNext && nextEpisode && onSelectEpisode) {
               setNextCountdown(5);
             }
           }}
           onError={() => {
             const el = videoRef.current;
+            const failedSlug = item.slug;
             const mediaErr = el?.error?.code;
             setIsBuffering(false);
             setIsPlaying(false);
 
             void (async () => {
               const isBlocked = await checkQuotaExceeded();
+              // Ignore stale async result if user already switched videos
+              if (videoRef.current !== el || item.slug !== failedSlug) return;
               if (isBlocked) return;
 
-              if (mediaErr === 2 && retryTimerRef.current === null && navigator.onLine) {
-                setRetryStatus('Reconnecting stream...');
+              const retryKey = `__luminaRetryCount_${failedSlug}`;
+              const win = window as unknown as Record<string, number>;
+              const prevRetries = Number(win[retryKey] || 0);
+              if (mediaErr === 2 && retryTimerRef.current === null && navigator.onLine && prevRetries < 4) {
+                win[retryKey] = prevRetries + 1;
+                const delayMs = Math.min(8000, 1500 * Math.pow(1.6, prevRetries));
+                setRetryStatus(`Reconnecting stream (${prevRetries + 1}/4)...`);
                 retryTimerRef.current = window.setTimeout(() => {
                   retryTimerRef.current = null;
-                  if (!videoRef.current) return;
+                  const vid = videoRef.current;
+                  if (!vid || vid !== el) return;
                   const saved = resumePositionRef.current;
-                  videoRef.current.load();
-                  if (saved > 0) videoRef.current.currentTime = saved;
-                  videoRef.current.play().catch(() => {});
-                }, 1600);
+                  if (saved > 0) {
+                    const restorePos = () => {
+                      vid.currentTime = saved;
+                      vid.play().catch(() => {});
+                    };
+                    vid.addEventListener('loadedmetadata', restorePos, { once: true });
+                  }
+                  vid.load();
+                  if (saved <= 0) vid.play().catch(() => {});
+                }, delayMs);
                 return;
               }
+              win[retryKey] = 0;
 
               setStreamError(
                 mediaErr === 4 || mediaErr === 3
@@ -1315,6 +1341,23 @@ export function CinemaPlayer({
             onClick={handleTrackClick}
             onMouseMove={handleTrackHover}
             onMouseLeave={() => setHoverPreview(null)}
+            onKeyDown={(e) => {
+              const vid = videoRef.current;
+              if (!vid || !duration) return;
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                vid.currentTime = Math.min(duration, vid.currentTime + 10);
+              } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                vid.currentTime = Math.max(0, vid.currentTime - 10);
+              } else if (e.key === 'Home') {
+                e.preventDefault();
+                vid.currentTime = 0;
+              } else if (e.key === 'End') {
+                e.preventDefault();
+                vid.currentTime = duration;
+              }
+            }}
             role="slider"
             aria-label="Seek timeline"
             aria-valuemin={0}

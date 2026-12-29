@@ -142,12 +142,67 @@ function constantTimeEquals(a: string, b: string): boolean {
   const enc = new TextEncoder();
   const ab = enc.encode(a);
   const bb = enc.encode(b);
-  if (ab.length !== bb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < ab.length; i++) {
-    diff |= ab[i] ^ bb[i];
+  const maxLen = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (ab[i] || 0) ^ (bb[i] || 0);
   }
   return diff === 0;
+}
+
+const loginFailures = new Map<string, { count: number; resetAt: number }>();
+
+function checkLoginRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const entry = loginFailures.get(ip);
+  if (!entry || now >= entry.resetAt) return { allowed: true, retryAfterSec: 0 };
+  if (entry.count >= 8) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function recordLoginFailure(ip: string): void {
+  const now = Date.now();
+  if (loginFailures.size > 500) {
+    const oldest = loginFailures.keys().next().value;
+    if (oldest !== undefined) loginFailures.delete(oldest);
+  }
+  const entry = loginFailures.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    loginFailures.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+  } else {
+    entry.count += 1;
+  }
+}
+
+function isSafeExternalHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+    if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        a >= 224
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function signSessionToken(passcode: string, secretSalt: string, expMs: number): Promise<string> {
@@ -281,8 +336,17 @@ function vaultShardBucket(slug: string): string {
   return ((hash >>> 0) & 0xff).toString(16).padStart(2, '0');
 }
 
+function normalizeSlugSafe(slug: string): string {
+  return String(slug || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+}
+
 function vaultShardPath(slug: string): string {
-  return `src/worker/vault-shards/${vaultShardBucket(slug)}/${slug}.json`;
+  const safe = normalizeSlugSafe(slug);
+  if (!safe) throw new Error(`Invalid media slug for vault shard: ${slug}`);
+  return `src/worker/vault-shards/${vaultShardBucket(safe)}/${safe}.json`;
 }
 
 function searchBucketKey(title: string): string {
@@ -486,28 +550,34 @@ async function commitAtomicFiles(
     }
   }
 
-  const blobs = await Promise.all(
-    effectiveFiles.map(async (file) => {
-      if (file.delete) {
+  const blobs: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
+  const BLOB_CHUNK_SIZE = 10;
+  for (let i = 0; i < effectiveFiles.length; i += BLOB_CHUNK_SIZE) {
+    const chunk = effectiveFiles.slice(i, i + BLOB_CHUNK_SIZE);
+    const created = await Promise.all(
+      chunk.map(async (file) => {
+        if (file.delete) {
+          return {
+            path: file.path,
+            mode: '100644',
+            type: 'blob',
+            sha: null as string | null,
+          };
+        }
+        const blob = await ghFetchJson<{ sha: string }>(`${base}/git/blobs`, token, {
+          method: 'POST',
+          body: JSON.stringify({ content: file.content, encoding: file.encoding }),
+        });
         return {
           path: file.path,
           mode: '100644',
           type: 'blob',
-          sha: null as string | null,
+          sha: blob.sha as string | null,
         };
-      }
-      const blob = await ghFetchJson<{ sha: string }>(`${base}/git/blobs`, token, {
-        method: 'POST',
-        body: JSON.stringify({ content: file.content, encoding: file.encoding }),
-      });
-      return {
-        path: file.path,
-        mode: '100644',
-        type: 'blob',
-        sha: blob.sha as string | null,
-      };
-    })
-  );
+      })
+    );
+    blobs.push(...created);
+  }
 
   const treeData = await ghFetchJson<{ sha: string }>(`${base}/git/trees`, token, {
     method: 'POST',
@@ -591,7 +661,7 @@ function extractDriveId(raw: string): string | null {
   const s = String(raw || '').trim();
   const m = s.match(/(?:\/file\/d\/|\/d\/|[?&]id=)([a-zA-Z0-9_-]{15,120})/);
   if (m?.[1]) return m[1];
-  if (/^[a-zA-Z0-9_-]{20,120}$/.test(s) && !s.includes('http')) return s;
+  if (/^[a-zA-Z0-9_-]{20,120}$/.test(s) && !s.includes('http') && !s.includes('.')) return s;
   return null;
 }
 
@@ -599,6 +669,9 @@ function detectSourceKind(raw: string): 'youtube' | 'drive' | 'r2' | 'r2-key' {
   const s = String(raw || '').trim();
   if (extractYouTubeId(s) && (s.includes('youtu') || /^[a-zA-Z0-9_-]{11}$/.test(s))) {
     return 'youtube';
+  }
+  if (/\.(mp4|mkv|webm|mov|m3u8)$/i.test(s) && !/^https?:\/\//i.test(s)) {
+    return 'r2-key';
   }
   if (extractDriveId(s)) return 'drive';
   if (/^https?:\/\//i.test(s)) return 'r2';
@@ -745,6 +818,9 @@ async function probeDriveMeta(sourceId: string) {
 }
 
 async function probeR2Meta(r2Url: string) {
+  if (!isSafeExternalHttpUrl(r2Url)) {
+    return { mimeType: 'video/mp4', ext: 'mp4', sizeLabel: 'Invalid URL', quality: '1080p R2' };
+  }
   try {
     const res = await fetch(r2Url, { method: 'HEAD', signal: AbortSignal.timeout(7000) });
     const ct = (res.headers.get('content-type') || 'video/mp4').toLowerCase();
@@ -950,6 +1026,12 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
         : `/posters/${suggestedPosterFile}`;
       const resolvedSeriesBanner = customBanner || resolvedSeriesPoster;
 
+      const metaFormatNote =
+        'formatNote' in meta && typeof meta.formatNote === 'string' ? meta.formatNote : undefined;
+      const resolvedFormatNote = customFormatNote || metaFormatNote;
+      const metaExt = 'ext' in meta && typeof meta.ext === 'string' ? meta.ext : 'mp4';
+      const metaMime = 'mimeType' in meta && typeof meta.mimeType === 'string' ? meta.mimeType : 'video/mp4';
+
       items.push({
         slug,
         title: `${seriesTitle} S${season} Ep ${epPad}`,
@@ -961,9 +1043,7 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
         durationLabel: customDuration || ('durationLabel' in meta && meta.durationLabel ? meta.durationLabel : '24m'),
         quality: customQuality || meta.quality || 'HD Stream',
         sizeLabel: customSize || meta.sizeLabel || 'HD Stream',
-        ...(customFormatNote || ('formatNote' in meta && meta.formatNote)
-          ? { formatNote: customFormatNote || ('formatNote' in meta ? meta.formatNote : undefined) }
-          : {}),
+        ...(resolvedFormatNote ? { formatNote: resolvedFormatNote } : {}),
         ...(markFeatured ? { featured: true } : {}),
         ...(customHeroBadge ? { heroBadge: customHeroBadge } : {}),
         ...(markHidden ? { hidden: true } : {}),
@@ -988,10 +1068,10 @@ async function buildExtractedPayload(body: Record<string, unknown>, prevVersion?
         kind === 'youtube'
           ? { r2Key: `${slug}.mp4`, r2Url: '', youtubeId: extractYouTubeId(link)!, sourceId: '', mimeType: 'video/mp4', ext: 'mp4' }
           : kind === 'drive'
-          ? { r2Key: `${slug}.${meta.ext}`, r2Url: '', sourceId: extractDriveId(link)!, mimeType: meta.mimeType, ext: meta.ext }
+          ? { r2Key: `${slug}.${metaExt}`, r2Url: '', sourceId: extractDriveId(link)!, mimeType: metaMime, ext: metaExt }
           : kind === 'r2'
-          ? { r2Key: `${slug}.${meta.ext}`, r2Url: link, sourceId: '', mimeType: meta.mimeType, ext: meta.ext }
-          : { r2Key: link, r2Url: '', sourceId: '', mimeType: meta.mimeType, ext: meta.ext };
+          ? { r2Key: `${slug}.${metaExt}`, r2Url: link, sourceId: '', mimeType: metaMime, ext: metaExt }
+          : { r2Key: link, r2Url: '', sourceId: '', mimeType: metaMime, ext: metaExt };
     }
   }
 
@@ -1200,11 +1280,22 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
           500
         );
       }
+      const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const rl = checkLoginRateLimit(clientIp);
+      if (!rl.allowed) {
+        return json(
+          { error: `Too many failed attempts. Try again in ${rl.retryAfterSec}s.` },
+          429,
+          { 'Retry-After': String(rl.retryAfterSec) }
+        );
+      }
       const body = (await request.json().catch(() => ({}))) as { passcode?: string };
       const attempt = String(body.passcode || '').trim();
       if (!attempt || !constantTimeEquals(attempt, cfg.passcode)) {
+        recordLoginFailure(clientIp);
         return json({ error: 'Invalid admin passcode.' }, 401);
       }
+      loginFailures.delete(clientIp);
       const expMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
       const token = await signSessionToken(cfg.passcode, cfg.token, expMs);
       const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
@@ -1220,11 +1311,12 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
     }
 
     if (request.method === 'POST' && path === '/api/auth/logout') {
+      const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
       return json(
         { ok: true },
         200,
         {
-          'Set-Cookie': `${SESSION_COOKIE}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`,
+          'Set-Cookie': `${SESSION_COOKIE}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secureFlag}`,
         }
       );
     }
@@ -1250,6 +1342,9 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
     if (request.method === 'POST' && path === '/api/quota-check') {
       const body = (await request.json().catch(() => ({}))) as { targetUrl?: string };
       const target = String(body.targetUrl || cfg.siteUrl || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
+      if (!isSafeExternalHttpUrl(target)) {
+        return json({ ok: false, error: 'Blocked unsafe targetUrl' }, 400);
+      }
       try {
         const r = await fetch(`${target}/api/quota?fresh=1`, { signal: AbortSignal.timeout(6000) });
         const data = await r.json().catch(() => ({}));
@@ -1301,6 +1396,9 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         return json({ kind, youtubeId: '', sourceId: driveId, r2Url: '', ...meta });
       }
       if (kind === 'r2') {
+        if (!isSafeExternalHttpUrl(link)) {
+          return json({ error: 'Blocked unsafe URL.' }, 400);
+        }
         const meta = await probeR2Meta(link);
         return json({ kind, youtubeId: '', sourceId: '', r2Url: link, ...meta });
       }
@@ -1322,6 +1420,9 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const body = (await request.json().catch(() => ({}))) as { slug?: string; targetUrl?: string };
       if (body.targetUrl) {
         const target = String(body.targetUrl).trim().replace(/\/+$/, '');
+        if (!isSafeExternalHttpUrl(target)) {
+          return json({ ok: false, error: 'Blocked unsafe targetUrl' }, 400);
+        }
         try {
           const r = await fetch(`${target}/api/health`, { signal: AbortSignal.timeout(6000) });
           const txt = await r.text();
@@ -1343,6 +1444,15 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       if (v?.r2Url) {
         const meta = await probeR2Meta(v.r2Url);
         return json({ ok: true, source: 'r2Url', target: v.r2Url, ...meta });
+      }
+      if (v?.tgChannel && ((Array.isArray(v.tgParts) && v.tgParts.length > 0) || Number(v.tgMsgId) > 0)) {
+        return json({
+          ok: true,
+          source: 'telegram',
+          tgChannel: v.tgChannel,
+          parts: Array.isArray(v.tgParts) ? v.tgParts.length : 1,
+          note: 'Streamed via Telegram MTProto bridge.',
+        });
       }
       if (v?.youtubeId) {
         const meta = await fetchYouTubeMeta(v.youtubeId);
@@ -1390,6 +1500,12 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       const db = await readRepoDatabase(env);
       const extraFiles: GitFileWrite[] = [];
 
+      for (const it of body.items) {
+        const safeSlug = normalizeSlugSafe(it.slug);
+        if (!safeSlug) return json({ error: `Invalid slug: ${it.slug}` }, 400);
+        it.slug = safeSlug;
+      }
+
       if (body.posterUpload?.base64 && body.posterUpload.filename) {
         validateBase64Size(body.posterUpload.base64, 4);
         const cleanName = sanitizeFilename(body.posterUpload.filename);
@@ -1406,21 +1522,32 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       } else if (
         body.posterStorage === 'repo' &&
         body.previewThumbUrl &&
-        /^https?:\/\//i.test(body.previewThumbUrl) &&
+        isSafeExternalHttpUrl(body.previewThumbUrl) &&
         body.suggestedPosterFile
       ) {
         const cleanName = sanitizeFilename(body.suggestedPosterFile);
+        const targetPoster = `/posters/${cleanName}`;
         let uploadedOk = false;
         try {
           const imgRes = await fetch(body.previewThumbUrl, { signal: AbortSignal.timeout(10000) });
-          if (imgRes.ok) {
-            const b64 = bytesToBase64(new Uint8Array(await imgRes.arrayBuffer()));
-            extraFiles.push({
-              path: `public/posters/${cleanName}`,
-              content: b64,
-              encoding: 'base64',
-            });
-            uploadedOk = true;
+          const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
+          if (imgRes.ok && ct.startsWith('image/')) {
+            const bytes = new Uint8Array(await imgRes.arrayBuffer());
+            if (bytes.byteLength > 0 && bytes.byteLength <= 4 * 1024 * 1024) {
+              const b64 = bytesToBase64(bytes);
+              extraFiles.push({
+                path: `public/posters/${cleanName}`,
+                content: b64,
+                encoding: 'base64',
+              });
+              for (const it of body.items) {
+                it.poster = targetPoster;
+                it.banner = targetPoster;
+              }
+              uploadedOk = true;
+            }
+          } else {
+            await imgRes.body?.cancel().catch(() => {});
           }
         } catch {
           // Fallback to URL below if upstream blocked fetch
@@ -1438,7 +1565,10 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         if (idx >= 0) db.catalog.items[idx] = item;
         else db.catalog.items.push(item);
       }
-      Object.assign(db.vault, body.vaultEntries || {});
+      for (const [k, v] of Object.entries(body.vaultEntries || {})) {
+        const safeKey = normalizeSlugSafe(k);
+        if (safeKey && v) db.vault[safeKey] = v;
+      }
 
       if (body.addToHero) {
         const currentHero = new Set(db.catalog.heroSlugs || []);
@@ -1474,9 +1604,9 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         posterUpload?: { filename: string; base64: string };
       };
       const originalSlug = String(body.originalSlug || '').trim();
-      const newSlug = String(body.item?.slug || '').trim();
+      const newSlug = normalizeSlugSafe(body.item?.slug || '');
       if (!originalSlug || !newSlug) {
-        return json({ error: 'Missing originalSlug or item slug.' }, 400);
+        return json({ error: 'Missing or invalid originalSlug or item slug.' }, 400);
       }
 
       const db = await readRepoDatabase(env);
@@ -1893,6 +2023,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
               size: Math.floor(Number(p.size) || 0),
             }))
             .filter((p) => p.msgId > 0 && p.size > 0)
+            .slice(0, 200)
         : [];
       const hasMulti = tgParts.length > 0;
       if (!title || !tgChannel || (!hasMulti && tgMsgId <= 0)) {
@@ -1901,9 +2032,12 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
 
       const db = await readRepoDatabase(env);
       const firstId = hasMulti ? tgParts[0].msgId : tgMsgId;
-      let slug = slugify(title) || `tg-${firstId}`;
-      if (db.catalog.items.some((i) => i.slug === slug)) {
-        slug = `${slug}-${firstId}`;
+      const baseSlug = slugify(title) || `tg-${firstId}`;
+      let slug = baseSlug;
+      let suffix = 2;
+      while (db.catalog.items.some((i) => i.slug === slug)) {
+        slug = suffix === 2 ? `${baseSlug}-${firstId}` : `${baseSlug}-${firstId}-${suffix}`;
+        suffix++;
       }
       const mimeType = String(body.mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
       const ext = mimeType.includes('mkv') || mimeType.includes('matroska') ? 'mkv' : 'mp4';

@@ -142,11 +142,21 @@ class PreferencesStore(private val context: Context) {
         return root.toString(2)
     }
 
-    fun saveInternalAutoBackup(offlineSlugs: List<String> = emptyList()) {
+    fun saveInternalAutoBackup(offlineSlugs: List<String>? = null) {
         try {
             autoBackupFile.parentFile?.mkdirs()
-            val payload = buildBackupJson(offlineSlugs)
-            autoBackupFile.writeText(payload)
+            val resolvedOffline = offlineSlugs ?: runCatching {
+                if (!autoBackupFile.exists()) return@runCatching emptyList()
+                val arr = JSONObject(autoBackupFile.readText()).optJSONArray("offlineIndex") ?: return@runCatching emptyList()
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            }.getOrDefault(emptyList())
+            val payload = buildBackupJson(resolvedOffline)
+            val tmp = File(autoBackupFile.parentFile, "${autoBackupFile.name}.tmp")
+            tmp.writeText(payload)
+            if (!tmp.renameTo(autoBackupFile)) {
+                autoBackupFile.writeText(payload)
+                tmp.delete()
+            }
             val now = System.currentTimeMillis()
             _lastBackupTime.value = now
             sp.edit().putLong(KEY_LAST_BACKUP_AT, now).apply()

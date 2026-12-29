@@ -141,9 +141,10 @@ function buildShardFiles(catalog, vault) {
   });
 
   for (const [slug, src] of Object.entries(vault || {})) {
-    if (!slug || !src) continue;
+    const safeSlug = String(slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!safeSlug || !src) continue;
     files.push({
-      path: `vault-shards/${vaultShardBucket(slug)}/${slug}.json`,
+      path: `vault-shards/${vaultShardBucket(safeSlug)}/${safeSlug}.json`,
       content: JSON.stringify(src),
     });
   }
@@ -163,7 +164,7 @@ function loadSyncState() {
 function saveSyncState(state) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = `${STATE_FILE}.tmp`;
+    const tmp = `${STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state), 'utf8');
     fs.renameSync(tmp, STATE_FILE);
   } catch {
@@ -171,7 +172,7 @@ function saveSyncState(state) {
   }
 }
 
-async function syncToR2(catalog, vault, prevState) {
+async function syncToR2(catalog, vault, prevState, sig) {
   if (!R2_SYNC_URL || !ADMIN_SYNC_KEY) return prevState;
   const files = buildShardFiles(catalog, vault);
   const nextPaths = files.map((f) => f.path);
@@ -181,7 +182,7 @@ async function syncToR2(catalog, vault, prevState) {
     .map((p) => ({ path: p, delete: true }));
 
   const allOps = [...files, ...deletedFiles];
-  const chunkSize = 100;
+  const chunkSize = 40;
   let written = 0;
   let deleted = 0;
   for (let i = 0; i < allOps.length; i += chunkSize) {
@@ -193,6 +194,7 @@ async function syncToR2(catalog, vault, prevState) {
         'X-Lumina-Admin-Key': ADMIN_SYNC_KEY,
       },
       body: JSON.stringify({ files: batch }),
+      signal: AbortSignal.timeout(20000),
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
@@ -203,20 +205,32 @@ async function syncToR2(catalog, vault, prevState) {
     deleted += Number(data.deleted || 0);
   }
   console.log(`[sync] R2 Metadata OK: ${written} written, ${deleted} deleted (1 GiB cap enforced).`);
-  return { ...prevState, lastR2Version: catalog.version || '', r2Paths: nextPaths };
+  return { ...prevState, lastR2Version: sig, r2Paths: nextPaths };
 }
 
 async function syncOnce() {
   const ts = Date.now();
   const prevState = loadSyncState();
   const [metaRes, catalogRes, vaultRes] = await Promise.all([
-    fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
-    fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${ts}`, { cache: 'no-store' }),
-    fetch(`${REPO_RAW_BASE}/src/worker/vault.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
+    fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${ts}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => null),
+    fetch(`${REPO_RAW_BASE}/public/data/catalog.json?t=${ts}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    }),
+    fetch(`${REPO_RAW_BASE}/src/worker/vault.json?t=${ts}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    }),
   ]);
 
   if (!catalogRes.ok) {
     throw new Error(`Cloud catalog fetch failed: HTTP ${catalogRes.status}`);
+  }
+  if (!vaultRes.ok) {
+    throw new Error(`Cloud vault fetch failed: HTTP ${vaultRes.status} — aborting sync to prevent vault wipe.`);
   }
   const catalog = await catalogRes.json();
   const curVersion = String(catalog.version || '');
@@ -230,11 +244,15 @@ async function syncOnce() {
           heroSlugs: catalog.heroSlugs,
           siteConfig: catalog.siteConfig,
         };
-  const vault = vaultRes && vaultRes.ok ? await vaultRes.json() : {};
+  const vault = await vaultRes.json();
+  if (!vault || typeof vault !== 'object' || Array.isArray(vault)) {
+    throw new Error('Invalid vault JSON payload — aborting sync.');
+  }
   const itemCount = Array.isArray(catalog.items) ? catalog.items.length : 0;
   const sig = `${curVersion}:${itemCount}:${Object.keys(vault).length}`;
+  const r2Enabled = Boolean(R2_SYNC_URL && ADMIN_SYNC_KEY);
 
-  if (prevState.lastVersion === sig && prevState.lastR2Version === sig) {
+  if (prevState.lastVersion === sig && (!r2Enabled || prevState.lastR2Version === sig)) {
     console.log(`[sync] Up-to-date (${sig}) — no writes needed.`);
     return;
   }
@@ -254,6 +272,7 @@ async function syncOnce() {
       items: Array.isArray(catalog.items) ? catalog.items : [],
       vault,
     }),
+    signal: AbortSignal.timeout(20000),
   });
 
   if (!pushRes.ok) {
@@ -263,8 +282,8 @@ async function syncOnce() {
   const result = await pushRes.json();
   console.log(`[sync] PC OK (${result.mode}, replaceAll=true): ${result.upsertedItems} items, ${result.upsertedVault} vault, removed ${result.deletedItems || 0} stale items.`);
 
-  const afterR2 = await syncToR2(catalog, vault, { ...prevState, lastVersion: sig });
-  saveSyncState({ ...afterR2, lastVersion: sig, lastR2Version: sig });
+  const afterR2 = await syncToR2(catalog, vault, { ...prevState, lastVersion: sig }, sig);
+  saveSyncState({ ...afterR2, lastVersion: sig });
 }
 
 syncOnce().catch((err) => {

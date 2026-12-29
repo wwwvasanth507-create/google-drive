@@ -160,6 +160,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      downloadAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     saveThemeMode(theme);
   }, [theme]);
@@ -706,6 +713,20 @@ export function App() {
       if (target) {
         setTaste(recordPlaySignal(target));
         setHistory(pushWatchHistory(target));
+      } else {
+        void fetch(`/api/catalog/item?slug=${encodeURIComponent(slug)}`, {
+          headers: { 'X-Lumina-Client': 'web' },
+          cache: 'no-store',
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { item?: MediaItem } | null) => {
+            const loaded = data?.item;
+            if (!loaded) return;
+            setItems((prev) => (prev.some((i) => i.slug === loaded.slug) ? prev : [...prev, loaded]));
+            setTaste(recordPlaySignal(loaded));
+            setHistory(pushWatchHistory(loaded));
+          })
+          .catch(() => {});
       }
       setPlayedSlugs((prev) => {
         if (mode === 'next' && prev.includes(slug)) return [slug];
@@ -719,11 +740,9 @@ export function App() {
           setStackIndex(0);
         }
       } else if (mode === 'next') {
-        setPlaybackStack((prev) => {
-          const nextStack = [...prev.slice(0, Math.max(0, stackIndex + 1)), slug];
-          setStackIndex(nextStack.length - 1);
-          return nextStack;
-        });
+        const nextStack = [...playbackStack.slice(0, Math.max(0, stackIndex + 1)), slug];
+        setPlaybackStack(nextStack);
+        setStackIndex(nextStack.length - 1);
       } else {
         setPlaybackStack([slug]);
         setStackIndex(0);
@@ -1050,7 +1069,7 @@ export function App() {
   }
 
   const mustInstallApp =
-    !isDesktop && siteConfig.forceInstallApp !== false && !isInstalledApp;
+    !isDesktop && siteConfig.forceInstallApp === true && !isInstalledApp;
   if (mustInstallApp) {
     return (
       <InstallAppGate

@@ -10,6 +10,35 @@ interface AudioChain {
 }
 
 const chains = new WeakMap<HTMLVideoElement, AudioChain>();
+let sharedCtx: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (sharedCtx && sharedCtx.state !== 'closed') {
+    return sharedCtx;
+  }
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  sharedCtx = new AudioCtx();
+  return sharedCtx;
+}
+
+export function disconnectAudioEnhancer(video: HTMLVideoElement | null): void {
+  if (!video) return;
+  const chain = chains.get(video);
+  if (!chain) return;
+  try {
+    chain.lowShelf.disconnect();
+    chain.midPresence.disconnect();
+    chain.highShelf.disconnect();
+    chain.compressor.disconnect();
+    chain.gain.disconnect();
+  } catch {
+    // Ignore disconnect errors on torn-down nodes
+  }
+  chains.delete(video);
+}
 
 export function applyAudioPreset(video: HTMLVideoElement, preset: AudioPreset): void {
   try {
@@ -17,12 +46,9 @@ export function applyAudioPreset(video: HTMLVideoElement, preset: AudioPreset): 
 
     if (!chain) {
       if (preset === 'off') return;
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
+      const ctx = getSharedAudioContext();
+      if (!ctx) return;
 
-      const ctx = new AudioCtx();
       const source = ctx.createMediaElementSource(video);
 
       const lowShelf = ctx.createBiquadFilter();

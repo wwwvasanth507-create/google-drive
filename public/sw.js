@@ -1,6 +1,7 @@
-/* LUMINA Cinema PWA Service Worker — enables installability & fast app shell */
-const CACHE_NAME = 'lumina-shell-v2';
+/* LUMINA Cinema PWA Service Worker — enables installability & fast offline app shell */
+const CACHE_NAME = 'lumina-shell-v3';
 const PRECACHE_URLS = [
+  '/',
   '/manifest.webmanifest',
   '/favicon.png',
   '/logo.jpg',
@@ -12,7 +13,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+      .then((cache) => Promise.allSettled(PRECACHE_URLS.map((u) => cache.add(u))))
       .then(() => self.skipWaiting())
   );
 });
@@ -43,13 +44,27 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigation so Cloudflare deploys show up right away
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/') || new Response('Offline', { status: 503 }))
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/', clone)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cached = await caches.match('/');
+          return cached || new Response('Offline — please reconnect to load LUMINA.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        })
     );
     return;
   }
 
-  // Cache-first for immutable icons/logos
-  if (PRECACHE_URLS.includes(url.pathname)) {
+  // Cache-first for content-hashed JS/CSS bundles and immutable icons/logos
+  if (PRECACHE_URLS.includes(url.pathname) || url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

@@ -45,7 +45,13 @@ function isDirectBrowserJsonNavigation(request: Request): boolean {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    const lowerPath = url.pathname.toLowerCase();
+    let decodedPath = url.pathname;
+    try {
+      decodedPath = decodeURIComponent(url.pathname);
+    } catch {
+      return forbiddenResponse();
+    }
+    const lowerPath = decodedPath.toLowerCase();
 
     if (lowerPath === '/architecture' || lowerPath === '/status') {
       return Response.redirect(`${url.origin}/architecture.html`, 302);
@@ -136,6 +142,7 @@ export default {
             },
           });
         }
+        await res.body?.cancel().catch(() => {});
       } catch {
         // Fall through to bundled ASSETS copy
       }
@@ -162,6 +169,7 @@ export default {
           headers.set('Cache-Control', 'public, max-age=86400');
           return new Response(upstream.body, { status: 200, headers });
         }
+        await upstream.body?.cancel().catch(() => {});
       } catch {
         // Ignore and return original 404 asset response
       }
@@ -184,7 +192,13 @@ export default {
               headers: { 'User-Agent': 'lumina-cf-keepalive/1.0' },
               signal: AbortSignal.timeout(15000),
             });
-            ok = res.ok;
+            if (res.ok) {
+              const data = (await res.json().catch(() => ({}))) as { connected?: boolean };
+              ok = data.connected !== false;
+            } else {
+              await res.body?.cancel().catch(() => {});
+              ok = false;
+            }
           } catch {
             ok = false;
           }

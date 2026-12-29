@@ -201,13 +201,16 @@ async function getPage(
   return { payload, source: 'catalog-fallback' };
 }
 
-function matchesQuery(item: { title: string; category: string; subtitle?: string; tags?: string[]; seriesTitle?: string }, qLower: string): boolean {
+function matchesQuery(
+  item: { title?: string; category?: string; subtitle?: string; tags?: string[]; seriesTitle?: string },
+  qLower: string
+): boolean {
   if (!qLower) return true;
-  if (item.title.toLowerCase().includes(qLower)) return true;
-  if (item.category.toLowerCase().includes(qLower)) return true;
-  if (item.seriesTitle && item.seriesTitle.toLowerCase().includes(qLower)) return true;
-  if (item.subtitle && item.subtitle.toLowerCase().includes(qLower)) return true;
-  if (Array.isArray(item.tags) && item.tags.some((t) => t.toLowerCase().includes(qLower))) return true;
+  if (typeof item.title === 'string' && item.title.toLowerCase().includes(qLower)) return true;
+  if (typeof item.category === 'string' && item.category.toLowerCase().includes(qLower)) return true;
+  if (typeof item.seriesTitle === 'string' && item.seriesTitle.toLowerCase().includes(qLower)) return true;
+  if (typeof item.subtitle === 'string' && item.subtitle.toLowerCase().includes(qLower)) return true;
+  if (Array.isArray(item.tags) && item.tags.some((t) => typeof t === 'string' && t.toLowerCase().includes(qLower))) return true;
   return false;
 }
 
@@ -241,7 +244,7 @@ async function handleSearch(
   limitNum: number,
   bypassCache: boolean,
   bucket?: R2Bucket
-): Promise<CatalogSearchPayload | null> {
+): Promise<{ payload: CatalogSearchPayload; source: string } | null> {
   const qLower = query.trim().toLowerCase();
   const cleanCat = String(categoryParam || 'all').trim();
   const isAll = !cleanCat || cleanCat.toLowerCase() === 'all';
@@ -256,19 +259,23 @@ async function handleSearch(
     const pageRes = await getPage(cleanCat, page, bypassCache, bucket);
     if (!pageRes) return null;
     return {
-      version: pageRes.payload.version,
-      query,
-      category: cleanCat,
-      page: pageRes.payload.page,
-      limit: pageRes.payload.pageSize,
-      totalMatches: pageRes.payload.totalItems,
-      hasMore: pageRes.payload.hasMore,
-      items: pageRes.payload.items,
+      source: pageRes.source,
+      payload: {
+        version: pageRes.payload.version,
+        query,
+        category: cleanCat,
+        page: pageRes.payload.page,
+        limit: pageRes.payload.pageSize,
+        totalMatches: pageRes.payload.totalItems,
+        hasMore: pageRes.payload.hasMore,
+        items: pageRes.payload.items,
+      },
     };
   }
 
   let matchedItems: MediaItem[] = [];
   let usedBucket = false;
+  let source = 'search-shard';
 
   // Fast O(1) bucket read when search starts with a letter/digit
   const bKey = searchBucketKey(qLower);
@@ -287,6 +294,7 @@ async function handleSearch(
   if (!usedBucket || matchedItems.length === 0) {
     const fallbackDb = await loadFallbackCatalog(bypassCache);
     if (fallbackDb) {
+      source = 'catalog-fallback';
       const visible = (fallbackDb.items || []).filter((i) => i && i.slug && !i.hidden);
       matchedItems = visible.filter(
         (i) =>
@@ -300,14 +308,17 @@ async function handleSearch(
   const start = (page - 1) * limit;
   const slice = matchedItems.slice(start, start + limit);
   return {
-    version,
-    query,
-    category: cleanCat,
-    page,
-    limit,
-    totalMatches,
-    hasMore: start + slice.length < totalMatches,
-    items: slice,
+    source,
+    payload: {
+      version,
+      query,
+      category: cleanCat,
+      page,
+      limit,
+      totalMatches,
+      hasMore: start + slice.length < totalMatches,
+      items: slice,
+    },
   };
 }
 
@@ -335,7 +346,11 @@ async function fetchFromPcNode<T>(
       signal: AbortSignal.timeout(PC_NODE_TIMEOUT_MS),
     });
     if (!res.ok) {
-      pcCooldownUntil = Date.now() + 15_000;
+      // Do not take the PC node offline for normal 404 item misses
+      if (res.status >= 500 || res.status === 429) {
+        pcCooldownUntil = Date.now() + 15_000;
+      }
+      await res.body?.cancel().catch(() => {});
       return null;
     }
     return (await res.json()) as T;
@@ -380,7 +395,7 @@ export async function handleCatalogApiRequest(
 
   if (url.pathname === '/api/catalog/page') {
     const category = url.searchParams.get('category') || 'all';
-    const page = Number(url.searchParams.get('page') || 1);
+    const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
     const pcPage = await fetchFromPcNode<CatalogPagePayload>(
       env,
       `/page?category=${encodeURIComponent(category)}&page=${page}`
@@ -402,8 +417,8 @@ export async function handleCatalogApiRequest(
   if (url.pathname === '/api/catalog/search') {
     const q = url.searchParams.get('q') || '';
     const category = url.searchParams.get('category') || 'all';
-    const page = Number(url.searchParams.get('page') || 1);
-    const limit = Number(url.searchParams.get('limit') || 24);
+    const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
+    const limit = Math.min(50, Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || 24)));
     const pcSearch = await fetchFromPcNode<CatalogSearchPayload>(
       env,
       `/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}&page=${page}&limit=${limit}`
@@ -414,9 +429,12 @@ export async function handleCatalogApiRequest(
         'X-Catalog-Version': pcSearch.version || '1.0.0',
       });
     }
-    const payload = await handleSearch(q, category, page, limit, bypassCache, env?.MEDIA_BUCKET);
-    if (!payload) return jsonNotFound('Search unavailable');
-    return jsonPrivate(payload, { 'X-Catalog-Version': payload.version });
+    const res = await handleSearch(q, category, page, limit, bypassCache, env?.MEDIA_BUCKET);
+    if (!res) return jsonNotFound('Search unavailable');
+    return jsonPrivate(res.payload, {
+      'X-Catalog-Source': res.source,
+      'X-Catalog-Version': res.payload.version,
+    });
   }
 
   if (url.pathname === '/api/catalog/item') {

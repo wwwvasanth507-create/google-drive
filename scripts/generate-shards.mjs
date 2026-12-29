@@ -136,10 +136,14 @@ writeJson('public/data/meta.json', {
 });
 written++;
 
+const activeSlugs = new Set((catalog.items || []).map((i) => i && i.slug).filter(Boolean));
+let vaultWritten = 0;
 for (const [slug, source] of Object.entries(vault || {})) {
-  if (!slug || !source) continue;
-  writeJson(`src/worker/vault-shards/${vaultShardBucket(slug)}/${slug}.json`, source);
+  const safeSlug = String(slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!safeSlug || !source || !activeSlugs.has(slug)) continue;
+  writeJson(`src/worker/vault-shards/${vaultShardBucket(safeSlug)}/${safeSlug}.json`, source);
   written++;
+  vaultWritten++;
 }
 
-console.log(`Generated ${written} shard files for ${visibleItems.length} items and ${Object.keys(vault || {}).length} vault entries.`);
+console.log(`Generated ${written} shard files for ${visibleItems.length} visible items and ${vaultWritten} active vault entries.`);

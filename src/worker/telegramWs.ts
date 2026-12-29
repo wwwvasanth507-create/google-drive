@@ -16,6 +16,8 @@ export interface TelegramEnv {
   TG_STORAGE_CHANNEL?: string;
   TG_BRIDGE_URL?: string;
   TG_BRIDGE_KEY?: string;
+  TG_WS_KEY?: string;
+  TG_ALLOWED_ORIGINS?: string;
 }
 
 const PROD_DC_HOSTS: Record<string, string> = {
@@ -32,11 +34,51 @@ const TEST_DC_HOSTS: Record<string, string> = {
   '3': 'aurora.web.telegram.org',
 };
 
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+  'https://vk.720725115113.workers.dev',
+  'https://lumina.www-vasanth2025.workers.dev',
+]);
+
+const ALLOWED_WS_PROTOCOLS = new Set(['binary']);
+
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Upgrade, Sec-WebSocket-Protocol',
+  'Access-Control-Allow-Headers': 'Content-Type, Upgrade, Sec-WebSocket-Protocol, X-Lumina-TG-Key',
 };
+
+function constantTimeEq(a: string, b: string): boolean {
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+function isAllowedWsOrigin(request: Request, reqUrl: URL, env?: TelegramEnv): boolean {
+  const origin = request.headers.get('Origin');
+  if (!origin) return false;
+  if (origin === reqUrl.origin) return true;
+  if (DEFAULT_ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  const extra = (env?.TG_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return extra.includes(origin);
+}
+
+function isValidWsCloseCode(code: number): boolean {
+  return (code === 1000 || (code >= 3000 && code <= 4999));
+}
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -53,7 +95,8 @@ function jsonResponse(payload: unknown, status = 200): Response {
 async function proxyTelegramWebSocket(
   request: Request,
   host: string,
-  isTest: boolean
+  isTest: boolean,
+  env?: TelegramEnv
 ): Promise<Response> {
   if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
     return jsonResponse(
@@ -62,7 +105,26 @@ async function proxyTelegramWebSocket(
     );
   }
 
-  const requestedProto = request.headers.get('Sec-WebSocket-Protocol') || 'binary';
+  const reqUrl = new URL(request.url);
+  const wsKey = env?.TG_WS_KEY?.trim() || '';
+  if (wsKey) {
+    const provided = (
+      request.headers.get('X-Lumina-TG-Key') ||
+      reqUrl.searchParams.get('key') ||
+      ''
+    ).trim();
+    if (!provided || !constantTimeEq(provided, wsKey)) {
+      return jsonResponse({ error: 'Unauthorized WebSocket relay request.' }, 403);
+    }
+  } else if (!isAllowedWsOrigin(request, reqUrl, env)) {
+    return jsonResponse({ error: 'Origin not allowed for Telegram WebSocket relay.' }, 403);
+  }
+
+  const rawProtoHeader = request.headers.get('Sec-WebSocket-Protocol') || 'binary';
+  const requestedProto = rawProtoHeader
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .find((p) => ALLOWED_WS_PROTOCOLS.has(p)) || 'binary';
   const targetPath = isTest ? '/apiws_test' : '/apiws';
   const upstreamUrl = `https://${host}${targetPath}`;
 
@@ -80,6 +142,7 @@ async function proxyTelegramWebSocket(
 
   const upstreamWs = upstreamRes.webSocket;
   if (!upstreamWs) {
+    await upstreamRes.body?.cancel().catch(() => {});
     return jsonResponse(
       { error: 'Telegram DC did not accept WebSocket upgrade.', status: upstreamRes.status },
       502
@@ -94,10 +157,15 @@ async function proxyTelegramWebSocket(
   upstreamWs.accept();
 
   const safeClose = (ws: WebSocket, code = 1000, reason = '') => {
+    const safeCode = isValidWsCloseCode(code) ? code : 1000;
     try {
-      ws.close(code, reason);
+      ws.close(safeCode, String(reason || '').slice(0, 120));
     } catch {
-      // Ignore already-closed sockets
+      try {
+        ws.close();
+      } catch {
+        // Ignore already-closed sockets
+      }
     }
   };
 
@@ -105,7 +173,7 @@ async function proxyTelegramWebSocket(
     try {
       upstreamWs.send(event.data);
     } catch {
-      safeClose(upstreamWs, 1011, 'Upstream send failed');
+      safeClose(upstreamWs, 1000, 'Upstream send failed');
     }
   });
 
@@ -113,7 +181,7 @@ async function proxyTelegramWebSocket(
     try {
       serverWs.send(event.data);
     } catch {
-      safeClose(serverWs, 1011, 'Client send failed');
+      safeClose(serverWs, 1000, 'Client send failed');
     }
   });
 
@@ -126,16 +194,16 @@ async function proxyTelegramWebSocket(
   });
 
   serverWs.addEventListener('error', () => {
-    safeClose(upstreamWs, 1011, 'Client socket error');
+    safeClose(upstreamWs, 1000, 'Client socket error');
   });
 
   upstreamWs.addEventListener('error', () => {
-    safeClose(serverWs, 1011, 'Upstream socket error');
+    safeClose(serverWs, 1000, 'Upstream socket error');
   });
 
   const respHeaders = new Headers();
   if (requestedProto) {
-    respHeaders.set('Sec-WebSocket-Protocol', requestedProto.split(',')[0].trim());
+    respHeaders.set('Sec-WebSocket-Protocol', requestedProto);
   }
 
   return new Response(null, {
@@ -195,12 +263,12 @@ export async function handleTelegramRequest(
 
   const testMatch = path.match(/^\/api\/tg-ws\/test\/dc([1-3])$/);
   if (testMatch?.[1]) {
-    return proxyTelegramWebSocket(request, TEST_DC_HOSTS[testMatch[1]], true);
+    return proxyTelegramWebSocket(request, TEST_DC_HOSTS[testMatch[1]], true, env);
   }
 
   const prodMatch = path.match(/^\/api\/tg-ws\/dc([1-5])$/);
   if (prodMatch?.[1]) {
-    return proxyTelegramWebSocket(request, PROD_DC_HOSTS[prodMatch[1]], false);
+    return proxyTelegramWebSocket(request, PROD_DC_HOSTS[prodMatch[1]], false, env);
   }
 
   return jsonResponse({ error: 'Telegram endpoint not found' }, 404);

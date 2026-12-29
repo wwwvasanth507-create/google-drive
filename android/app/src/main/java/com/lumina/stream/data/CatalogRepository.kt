@@ -46,6 +46,7 @@ class CatalogRepository(
             val metaObj = JSONObject(metaBody)
             val totalPages = metaObj.optInt("totalPagesAll", 1).coerceAtLeast(1)
             val allItemsArr = JSONArray()
+            var pageFetchFailed = false
             for (p in 1..totalPages) {
                 val pageReq = Request.Builder()
                     .url("${network.baseUrl}/api/catalog/page?category=all&page=$p$freshQuery")
@@ -56,20 +57,23 @@ class CatalogRepository(
                 val pageBody = network.apiClient.newCall(pageReq).execute().use { res ->
                     if (!res.isSuccessful) return@use null
                     res.body?.string()
-                } ?: break
+                }
+                if (pageBody == null) {
+                    pageFetchFailed = true
+                    break
+                }
                 val pageObj = JSONObject(pageBody)
                 val arr = pageObj.optJSONArray("items") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     allItemsArr.put(arr.get(i))
                 }
             }
-            if (allItemsArr.length() > 0) {
+            if (!pageFetchFailed && allItemsArr.length() > 0) {
                 metaObj.put("items", allItemsArr)
                 val combined = metaObj.toString()
                 val db = parseCatalog(combined)
                 if (db.items.isNotEmpty()) {
-                    backupFile.parentFile?.mkdirs()
-                    backupFile.writeText(combined)
+                    writeAtomicText(backupFile, combined)
                     return@withContext Result.success(db)
                 }
             }
@@ -93,13 +97,22 @@ class CatalogRepository(
                 val body = res.body?.string() ?: return@withContext Result.failure(IllegalStateException("Empty catalog"))
                 val db = parseCatalog(body)
                 if (db.items.isNotEmpty()) {
-                    backupFile.parentFile?.mkdirs()
-                    backupFile.writeText(body)
+                    writeAtomicText(backupFile, body)
                 }
                 Result.success(db)
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private fun writeAtomicText(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content)
+            tmp.delete()
         }
     }
 

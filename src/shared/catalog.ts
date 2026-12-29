@@ -121,7 +121,7 @@ export function groupItemsIntoShows(items: MediaItem[]): CatalogShow[] {
       id,
       title: first.seriesTitle || first.title,
       subtitle: isSeries
-        ? `${Object.keys(seasons).length} Seasons • ${sorted.length} Episodes`
+        ? `${Object.keys(seasons).length} ${Object.keys(seasons).length === 1 ? 'Season' : 'Seasons'} • ${sorted.length} ${sorted.length === 1 ? 'Episode' : 'Episodes'}`
         : first.subtitle,
       category: first.category,
       poster: first.poster,

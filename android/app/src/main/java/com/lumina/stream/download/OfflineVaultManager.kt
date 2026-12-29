@@ -548,9 +548,11 @@ class OfflineVaultManager(
                         retryNoteRef.set("")
                         currentMimeRef.set(first.mimeType)
                         if (first.totalBytes > 0L) knownTotalRef.set(first.totalBytes)
-                        if (first.statusCode == 200 && offset > 0L) offset = 0L
+                        val resetToZero = first.statusCode == 200 && offset > 0L
+                        if (resetToZero) offset = 0L
 
                         RandomAccessFile(targetFile, "rw").use { raf ->
+                            if (resetToZero) raf.setLength(0L)
                             raf.seek(offset)
                             raf.write(first.bytes)
                         }

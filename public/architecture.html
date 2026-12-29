@@ -977,7 +977,7 @@ function applyVisualState() {
     document.getElementById('qReset').textContent = `Resets ${new Date(d.quota.resetAt).toLocaleDateString()}`;
   }
 
-  // Issues list
+  // Issues list (escape via DOM nodes to prevent XSS from maintenanceMessage or server strings)
   document.getElementById('issueCount').textContent = `${issues.length}`;
   const list = document.getElementById('issueList');
   list.innerHTML = '';
@@ -989,8 +989,11 @@ function applyVisualState() {
   } else {
     issues.slice(0, 6).forEach((it) => {
       const div = document.createElement('div');
-      div.className = `issue ${it.severity}`;
-      div.innerHTML = `<strong>${it.component}:</strong> ${it.text}`;
+      div.className = `issue ${['info', 'warn', 'error'].includes(it.severity) ? it.severity : 'info'}`;
+      const strong = document.createElement('strong');
+      strong.textContent = `${String(it.component || 'System')}: `;
+      div.appendChild(strong);
+      div.appendChild(document.createTextNode(String(it.text || '')));
       list.appendChild(div);
     });
   }
@@ -1001,6 +1004,15 @@ function applyVisualState() {
   document.getElementById('narrText').innerHTML = scn.text;
   renderInspector(selectedNode);
   renderCapacityStudio();
+}
+
+function escHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function fmtCountdownMs(ms) {
@@ -1073,10 +1085,10 @@ function renderCapacityStudio() {
   // Update KPI Cards
   document.getElementById('kpiMoviesLeft').textContent = remMovies.toLocaleString();
   document.getElementById('kpiMoviesLeftSub').textContent =
-    `${remGb.toFixed(1)} GB left (${blocksPerMovie}×4MB/movie • cap: ${fullCapMovies.toLocaleString()}/mo)`;
+    `${remGb.toFixed(1)} GiB left (${blocksPerMovie}×4 MiB/movie • cap: ${fullCapMovies.toLocaleString()}/mo)`;
   document.getElementById('kpiUsersLeft').textContent = remUsers.toLocaleString();
   document.getElementById('kpiUsersLeftSub').textContent =
-    `At ${moviesPerUser}× ${movieGb.toFixed(1)} GB/mo (cap: ${fullCapUsers.toLocaleString()} users/mo)`;
+    `At ${moviesPerUser}× ${movieGb.toFixed(1)} GiB/mo (cap: ${fullCapUsers.toLocaleString()} users/mo)`;
   document.getElementById('kpiColdViewers').textContent = d.pcNode?.online ? `${safeColdPc}–${rawColdPc}` : '0 (PC OFF)';
   document.getElementById('kpiColdViewersSub').textContent =
     `Est. at ${pcMbps} Mbps slider • RTT: ${d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms` : 'offline'}`;
@@ -1093,7 +1105,7 @@ function renderCapacityStudio() {
   if (d.quota?.blocked) {
     bn.className = 'pill err';
     bn.textContent = 'Bottleneck: Monthly Quota 100% HIT';
-  } else if (safeColdPc <= 2) {
+  } else if (safeColdPc <= 2 && d.tgPcBridge?.online) {
     bn.className = 'pill warn';
     bn.textContent = `Bottleneck: Home PC ${pcMbps} Mbps (${safeColdPc} cold viewers)`;
   } else if (qLimit <= 50000) {
@@ -1102,6 +1114,9 @@ function renderCapacityStudio() {
   } else if (qPct >= 80) {
     bn.className = 'pill warn';
     bn.textContent = `Bottleneck: Monthly Quota (${qPct.toFixed(1)}% used)`;
+  } else if (d.tgPcBridge?.online) {
+    bn.className = 'pill ok';
+    bn.textContent = `Active: Home PC TG Bridge (${safeColdPc}–${rawColdPc} cold viewers)`;
   } else {
     bn.className = 'pill ok';
     bn.textContent = `Bottleneck: Render 100 GB/mo failover (${renderFreshMovies} movies)`;
@@ -1119,10 +1134,10 @@ function renderCapacityStudio() {
   nvo.innerHTML = [
     ['New / Uncached (Telegram via PC)', `${avgMbps.toFixed(1)}–${spikeMbps.toFixed(1)} Mbps each`, `PC ${pcMbps} Mbps + FLOOD_WAIT`, `${safeColdPc}–${rawColdPc} users`],
     ['New / Uncached (PC OFF → Render)', `${avgMbps.toFixed(1)} Mbps from Render`, 'Render 100 GB/mo + 0.1 CPU', `~${renderFreshMovies} movies/mo`],
-    ['Old / Popular (Edge + 7 GB R2)', '0 Mbps PC • 0 GB Render', 'Only monthly req quota', '100+ users smooth'],
+    ['Old / Popular (Edge + 7 GiB R2)', '0 Mbps PC • 0 GB Render', 'Only monthly req quota', '100+ users smooth'],
     ['Google Drive / R2 Direct / YT', '0 Mbps PC • 0 GB Render', 'Provider rate limits / quota', '50–100+ users'],
     ['Offline Downloaded (APK Vault)', '0 Mbps • 0 reqs forever!', 'Phone storage only', 'Unlimited replays'],
-  ].map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td><span class="tag ok">${r[3]}</span></td></tr>`).join('');
+  ].map((r) => `<tr><td><strong>${escHtml(r[0])}</strong></td><td>${escHtml(r[1])}</td><td>${escHtml(r[2])}</td><td><span class="tag ok">${escHtml(r[3])}</span></td></tr>`).join('');
 
   // Telegram maintenance table
   const pcUsedB = Number(d.pcNode?.extra?.dbSizeBytes || 0);
@@ -1134,50 +1149,46 @@ function renderCapacityStudio() {
   const curItems = Number(d.pcNode?.extra?.totalItems || d.githubShards?.totalItems || 0);
   const tgBody = document.getElementById('tgCapBody');
   tgBody.innerHTML = [
-    ['Telegram Raw Files', `Unlimited* (${partsPerMovie}×1 GiB/movie)`, `${curItems} movies (~${(curItems * movieGb).toFixed(0)} GB)`, '<span class="tag warn">Backup!</span>'],
-    ['Home PC SQLite (150 GB)', '~100,000,000+ entries', `${fmtBytes(pcUsedB)} (${curItems} items)`, statusTag((pcUsedB / pcMaxB) * 100)],
-    ['R2 Meta (1 GB cap)', '~800,000 – 1,000,000 entries', `${fmtBytes(r2MetaB)} (${d.r2Meta?.shardCount || 0} shards)`, statusTag((r2MetaB / r2MetaCap) * 100)],
+    ['Telegram Raw Files', `Unlimited* (${partsPerMovie}×1 GiB/movie)`, `${curItems} catalog items (est. up to ${(curItems * movieGb).toFixed(0)} GiB if all TG)`, '<span class="tag warn">Backup!</span>'],
+    ['Home PC SQLite (150 GiB)', 'Millions of rows (WAL)', `${fmtBytes(pcUsedB)} (${curItems} items)`, statusTag((pcUsedB / pcMaxB) * 100)],
+    ['R2 Meta (1 GiB cap)', 'Shard store (DO ledger)', `${fmtBytes(r2MetaB)} (${d.r2Meta?.shardCount || 0} shards)`, statusTag((r2MetaB / r2MetaCap) * 100)],
     ['GitHub + Studio (Current)', '~10,000 – 50,000 safe', `${curItems} items (shards)`, curItems > 40000 ? '<span class="tag warn">MIGRATE</span>' : '<span class="tag ok">SAFE</span>'],
-    ['R2 Hot LRU (7 GB cap)', `~${moviesFitInR2} full ${movieGb.toFixed(1)} GB movies`, `${fmtBytes(r2CacheB)} (${d.r2Cache?.entryCount || 0} chunks)`, statusTag((r2CacheB / r2CacheCap) * 100)],
-  ].map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+    ['R2 Hot LRU (7 GiB cap)', `~${moviesFitInR2} full ${movieGb.toFixed(1)} GiB movies`, `${fmtBytes(r2CacheB)} (${d.r2Cache?.entryCount || 0} chunks)`, statusTag((r2CacheB / r2CacheCap) * 100)],
+  ].map((r) => `<tr><td><strong>${escHtml(r[0])}</strong></td><td>${escHtml(r[1])}</td><td>${escHtml(r[2])}</td><td>${r[3]}</td></tr>`).join('');
 
   // Complete Free-Tier Limits Audit Table
-  const cronExpr = d.cron?.expr || '*/10 * * * *';
-  const cronPerMo = cronExpr.startsWith('*/1 ') ? 43200
-    : cronExpr.startsWith('*/5 ') ? 8640
-    : cronExpr.startsWith('*/10 ') ? 4320
-    : cronExpr.startsWith('*/15 ') ? 2880
-    : 4320;
-  const cronPct = Math.min(100, (cronPerMo / 3_000_000) * 100);
+  const cronExpr = String(d.cron?.expr || '*/10 * * * *');
+  const cronStepMatch = cronExpr.match(/^\*\/(\d+)\s+\*\s+\*\s+\*\s+\*$/);
+  const cronPerMo = cronStepMatch ? Math.floor((60 / Math.max(1, Number(cronStepMatch[1]))) * 24 * 30) : 4320;
   const r2MetaPct = (r2MetaB / r2MetaCap) * 100;
   const r2CachePct = (r2CacheB / r2CacheCap) * 100;
   const r2TotalPct = ((r2MetaB + r2CacheB) / (10 * 1024 * 1024 * 1024)) * 100;
   const pcPct = (pcUsedB / pcMaxB) * 100;
 
   const auditRows = [
-    ['Studio Monthly Video Cap', qLimit.toLocaleString() + ' reqs/mo', qUsed.toLocaleString(), qRem.toLocaleString() + ` (~${remGb.toFixed(1)} GB)`, qPct.toFixed(2) + '%', `Live from Studio siteConfig + DO`, statusTag(qPct)],
+    ['Studio Monthly Video Cap', qLimit.toLocaleString() + ' reqs/mo', qUsed.toLocaleString(), qRem.toLocaleString() + ` (~${remGb.toFixed(1)} GiB)`, qPct.toFixed(2) + '%', `Live from Studio siteConfig + DO`, statusTag(qPct)],
     ['CF Workers Free (vk)', '100,000 req/day (~3M/mo)', `${qUsed.toLocaleString()} video GETs`, 'See CF Dashboard for UI reqs', 'Live GETs', '10 ms CPU/req • Edge Cache free', statusTag((qUsed / 3_000_000) * 100)],
-    ['R2 Total Storage (10 GB Free)', '10.00 GB (8 GB hard cap)', fmtBytes(r2MetaB + r2CacheB), fmtBytes(Math.max(0, 10 * 1024 ** 3 - r2MetaB - r2CacheB)), r2TotalPct.toFixed(2) + '%', '2.00 GB safety buffer untouched!', statusTag(r2TotalPct)],
-    ['R2 Meta Shards Cap', '1.00 GB cap', `${fmtBytes(r2MetaB)} (${d.r2Meta?.shardCount || 0} shards)`, fmtBytes(Math.max(0, r2MetaCap - r2MetaB)), r2MetaPct.toFixed(3) + '%', 'Blocks at HTTP 507 safely', statusTag(r2MetaPct)],
-    ['R2 Hot LRU Video Cache', '7.00 GB cap', `${fmtBytes(r2CacheB)} (${d.r2Cache?.entryCount || 0} chunks)`, fmtBytes(Math.max(0, r2CacheCap - r2CacheB)), r2CachePct.toFixed(1) + '%', `Hits: ${d.r2Cache?.hitCount || 0} • Miss: ${d.r2Cache?.missCount || 0} • Ev: ${d.r2Cache?.evictedCount || 0}`, statusTag(r2CachePct)],
+    ['R2 Total Storage (10 GB Free)', '10.00 GiB (8 GiB hard cap)', fmtBytes(r2MetaB + r2CacheB), fmtBytes(Math.max(0, 10 * 1024 ** 3 - r2MetaB - r2CacheB)), r2TotalPct.toFixed(2) + '%', '2.00 GiB safety buffer untouched!', statusTag(r2TotalPct)],
+    ['R2 Meta Shards Cap', '1.00 GiB cap', `${fmtBytes(r2MetaB)} (${d.r2Meta?.shardCount || 0} shards)`, fmtBytes(Math.max(0, r2MetaCap - r2MetaB)), r2MetaPct.toFixed(3) + '%', 'Blocks at HTTP 507 safely', statusTag(r2MetaPct)],
+    ['R2 Hot LRU Video Cache', '7.00 GiB cap', `${fmtBytes(r2CacheB)} (${d.r2Cache?.entryCount || 0} chunks)`, fmtBytes(Math.max(0, r2CacheCap - r2CacheB)), r2CachePct.toFixed(1) + '%', `Hits: ${d.r2Cache?.hitCount || 0} • Miss: ${d.r2Cache?.missCount || 0} • Ev: ${d.r2Cache?.evictedCount || 0}`, statusTag(r2CachePct)],
     ['R2 Free Ops (A / B)', '1M writes / 10M reads / mo', `${d.r2Cache?.missCount || 0} cache misses / ${d.r2Cache?.hitCount || 0} hits`, 'See CF Dashboard for exact ops', 'Tracked', 'Zero R2 LIST ops (DO ledger)', '<span class="tag info">LIVE</span>'],
-    ['Durable Object (No D1!)', '100K req/day • 5 GB SQLite', `${(d.r2Cache?.entryCount || 0) + (d.r2Meta?.shardCount || 0) + 2} live keys`, 'See CF Dashboard for exact bytes', d.quota?.storage || 'DO', 'Quota + LRU + Meta + Cron', '<span class="tag ok">ACTIVE</span>'],
-    ['CF Cron Keep-Alive', 'Included in Workers Free', `${d.cron?.expr || 'No run yet'} (${d.cron?.runCount || 0} runs)`, d.cron?.lastRunAt ? `Last: ${new Date(d.cron.lastRunAt).toLocaleTimeString()}` : 'Waiting', d.cron?.lastOk === false ? 'ERR' : 'OK', cronExpr.startsWith('*/1 ') ? 'Use */10 to cut 90% calls!' : 'Live from controller.cron', cronExpr.startsWith('*/1 ') ? '<span class="tag warn">TUNING</span>' : '<span class="tag ok">LIVE</span>'],
-    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GB hard lock`, d.pcNode?.online ? fmtBytes(pcUsedB) : 'Offline', d.pcNode?.online ? fmtBytes(Math.max(0, pcMaxB - pcUsedB)) : '—', d.pcNode?.online ? pcPct.toFixed(3) + '%' : '—', 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
+    ['Durable Object (No D1!)', '100K req/day • 5 GB SQLite', `${(d.r2Cache?.entryCount || 0) + (d.r2Meta?.shardCount || 0) + 2} live keys`, 'See CF Dashboard for exact bytes', String(d.quota?.storage || 'DO'), 'Quota + LRU + Meta + Cron', '<span class="tag ok">ACTIVE</span>'],
+    ['CF Cron Keep-Alive', 'Included in Workers Free', `${cronExpr} (${d.cron?.runCount || 0} runs)`, d.cron?.lastRunAt ? `Last: ${new Date(d.cron.lastRunAt).toLocaleTimeString()}` : 'Waiting', d.cron?.lastOk === false ? 'ERR' : 'OK', cronExpr.startsWith('*/1 ') ? 'Use */10 to cut 90% calls!' : 'Live from controller.cron', cronExpr.startsWith('*/1 ') ? '<span class="tag warn">TUNING</span>' : '<span class="tag ok">LIVE</span>'],
+    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GiB hard lock`, d.pcNode?.online ? fmtBytes(pcUsedB) : 'Offline', d.pcNode?.online ? fmtBytes(Math.max(0, pcMaxB - pcUsedB)) : '—', d.pcNode?.online ? pcPct.toFixed(3) + '%' : '—', 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
     ['Home PC Link (RTT live)', `${pcMbps} Mbps (your slider)`, d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms RTT` : 'Offline', `${safeColdPc}–${rawColdPc} est. cold`, 'Slider', 'ISP Mbps is manual input; RTT is live', d.pcNode?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
     ['Render Free Backup', '100 GB/mo • 750 hrs/mo', d.tgBridge?.online ? `${d.tgBridge.latencyMs} ms (${d.tgPcBridge?.online ? 'Standby' : 'Active'})` : 'Offline', 'Check Render Dashboard', '—', 'Render API does not expose GB left', d.tgBridge?.online ? '<span class="tag ok">READY</span>' : '<span class="tag warn">DOWN</span>'],
     ['PC TG Bridge (:8790)', 'Home broadband', d.tgPcBridge?.online ? `${d.tgPcBridge.latencyMs} ms (Primary)` : 'Offline', d.tgPcBridge?.extra?.connected ? 'MTProto Connected' : '—', 'Live', 'Saves Render 100 GB/mo when ON', d.tgPcBridge?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
-    ['GitHub Metadata Shards', '100 MB/file • ~1–5 GB repo', `${curItems} items (${d.githubShards?.pages || 0} pgs)`, d.githubShards?.version || '—', 'Live', `Source: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">DOWN</span>'],
+    ['GitHub Metadata Shards', '100 MB/file • ~1–5 GB repo', `${curItems} items (${d.githubShards?.pages || 0} pgs)`, String(d.githubShards?.version || '—'), 'Live', `Source: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">DOWN</span>'],
     ['Maintenance Mode', 'Studio live toggle', d.maintenance?.enabled ? 'ON (HTTP 503 streams)' : 'OFF (Open)', '—', 'Live', d.maintenance?.enabled ? 'Blocking /api/v/* & /api/download/*' : 'All streams open', d.maintenance?.enabled ? '<span class="tag warn">ON</span>' : '<span class="tag ok">OFF</span>'],
   ];
   document.getElementById('limitsAuditBody').innerHTML = auditRows
-    .map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td class="tiny">${r[5]}</td><td>${r[6]}</td></tr>`)
+    .map((r) => `<tr><td><strong>${escHtml(r[0])}</strong></td><td>${escHtml(r[1])}</td><td>${escHtml(r[2])}</td><td>${escHtml(r[3])}</td><td>${escHtml(r[4])}</td><td class="tiny">${escHtml(r[5])}</td><td>${r[6]}</td></tr>`)
     .join('');
 
   // Dynamic Tips
   const double8mb = Math.floor(qLimit / Math.max(1, Math.ceil(movieMb / 8)));
   document.getElementById('tipBlockBoost').textContent =
-    `At ${movieGb.toFixed(1)} GB/movie, current 4 MB blocks allow ${fullCapMovies.toLocaleString()} full movies in ${qLimit.toLocaleString()} reqs. Switching BLOCK_SIZE to 8 MB gives ~${double8mb.toLocaleString()} full movies (2× more!) in the exact same quota.`;
+    `At ${movieGb.toFixed(1)} GiB/movie, current 4 MiB blocks allow ${fullCapMovies.toLocaleString()} full movies in ${qLimit.toLocaleString()} reqs. Switching BLOCK_SIZE to 8 MiB gives ~${double8mb.toLocaleString()} full movies (2× more!) in the exact same quota.`;
   document.getElementById('tipCron').textContent = cronExpr.startsWith('*/1 ')
     ? `Your Cron is currently "${cronExpr}" (~43,200 background calls/month). Switching to "*/10 * * * *" cuts Cron usage by 90% (~4,320/mo) while still keeping Render awake 24/7!`
     : `Your Cron "${cronExpr}" uses only ~${cronPerMo.toLocaleString()} calls/month (very efficient!). Keep wrangler.jsonc in sync so Git deploys preserve it.`;
@@ -1200,7 +1211,7 @@ function renderInspector(nodeId) {
     rows.push(
       ['Status', d?.pcNode?.online ? 'ONLINE' : 'OFFLINE (Failover)'],
       ['Latency', d?.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms` : '—'],
-      ['Storage Used', `${fmtBytes(ex.dbSizeBytes)} / ${ex.maxDbGb || 150} GB`],
+      ['Storage Used', `${fmtBytes(ex.dbSizeBytes)} / ${ex.maxDbGb || 150} GiB`],
       ['Items', String(ex.totalItems ?? '—')],
       ['Uptime', ex.uptimeSec != null ? fmtUptime(ex.uptimeSec) : '—']
     );
@@ -1209,8 +1220,8 @@ function renderInspector(nodeId) {
   } else if (nodeId === 'r2') {
     rows.push(
       ['Binding', d?.r2Cache?.bound ? 'ACTIVE (lumina)' : 'STANDBY'],
-      ['Meta (1 GB cap)', `${fmtBytes(d?.r2Meta?.usedBytes)} (${d?.r2Meta?.shardCount || 0} shards)`],
-      ['Video LRU (7 GB)', `${fmtBytes(d?.r2Cache?.usedBytes)} (${d?.r2Cache?.entryCount || 0} chunks)`],
+      ['Meta (1 GiB cap)', `${fmtBytes(d?.r2Meta?.usedBytes)} (${d?.r2Meta?.shardCount || 0} shards)`],
+      ['Video LRU (7 GiB)', `${fmtBytes(d?.r2Cache?.usedBytes)} (${d?.r2Cache?.entryCount || 0} chunks)`],
       ['Hits / Miss / Ev', `${d?.r2Cache?.hitCount || 0} / ${d?.r2Cache?.missCount || 0} / ${d?.r2Cache?.evictedCount || 0}`]
     );
   } else if (nodeId === 'pctg') {
@@ -1232,7 +1243,7 @@ function renderInspector(nodeId) {
     rows.push(['Status', 'READY'], ['Mode', scenario.toUpperCase()]);
   }
   const m = document.getElementById('insMetrics');
-  m.innerHTML = rows.map(([k, v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join('');
+  m.innerHTML = rows.map(([k, v]) => `<div class="kv"><span>${escHtml(k)}</span><span>${escHtml(v)}</span></div>`).join('');
 }
 
 async function refreshLive() {
@@ -1451,7 +1462,12 @@ setInterval(() => {
 
 renderCapacityStudio();
 refreshLive();
-setInterval(refreshLive, 5000);
+setInterval(() => {
+  if (!document.hidden) refreshLive();
+}, 5000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshLive();
+});
 requestAnimationFrame(tick);
 </script>
 </body>

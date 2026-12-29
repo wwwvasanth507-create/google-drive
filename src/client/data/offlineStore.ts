@@ -33,8 +33,11 @@ export interface QuotaBlockedError extends Error {
   quota?: R2QuotaStatus;
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -45,9 +48,21 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(CHUNK_STORE);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open offline storage'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => { cachedDbPromise = null; };
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error || new Error('Failed to open offline storage'));
+    };
   });
+  return cachedDbPromise;
 }
 
 function txDone(tx: IDBTransaction): Promise<void> {
@@ -87,7 +102,12 @@ export async function getOfflineMeta(slug: string): Promise<OfflineVideoMeta | n
 export async function deleteOfflineVideo(slug: string): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
   const db = await openDb();
-  const meta = await getOfflineMeta(slug);
+  const meta = await new Promise<OfflineVideoMeta | null>((resolve, reject) => {
+    const tx = db.transaction(META_STORE, 'readonly');
+    const req = tx.objectStore(META_STORE).get(slug);
+    req.onsuccess = () => resolve((req.result as OfflineVideoMeta) || null);
+    req.onerror = () => reject(req.error);
+  });
   const tx = db.transaction([META_STORE, CHUNK_STORE], 'readwrite');
   tx.objectStore(META_STORE).delete(slug);
   const chunkStore = tx.objectStore(CHUNK_STORE);

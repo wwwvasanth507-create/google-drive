@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bookmark, BookmarkCheck, Film, Info, Play } from 'lucide-react';
 import type { CatalogShow } from '../../shared/catalog';
 import { getProgressPercent, type WatchProgressEntry } from '../data/preferences';
@@ -27,6 +27,9 @@ export function PosterCard({
   onToggleBookmark,
 }: PosterCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [show.poster]);
   const progressPct = getProgressPercent(progressEntry);
   const topBadge =
     badgeLabel ||

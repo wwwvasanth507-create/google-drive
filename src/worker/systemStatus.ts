@@ -23,6 +23,9 @@ interface ProbeResult {
   extra?: Record<string, unknown>;
 }
 
+const STATUS_CACHE_TTL_MS = 5_000;
+let statusCache: { expiresAt: number; body: string } | null = null;
+
 async function pingJson(url: string, timeoutMs: number): Promise<{ ok: boolean; latencyMs: number; json?: Record<string, unknown>; err?: string }> {
   const t0 = Date.now();
   try {
@@ -32,7 +35,10 @@ async function pingJson(url: string, timeoutMs: number): Promise<{ ok: boolean; 
       signal: AbortSignal.timeout(timeoutMs),
     });
     const latencyMs = Date.now() - t0;
-    if (!res.ok) return { ok: false, latencyMs, err: `HTTP ${res.status}` };
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, latencyMs, err: `HTTP ${res.status}` };
+    }
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return { ok: true, latencyMs, json };
   } catch (e) {
@@ -48,10 +54,22 @@ export async function handleSystemStatusRequest(
   if (url.pathname !== '/api/system/status') return null;
   if (request.method !== 'GET') return null;
 
+  const now = Date.now();
+  if (statusCache && now < statusCache.expiresAt && !url.searchParams.has('fresh')) {
+    return new Response(statusCache.body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive',
+        'X-Status-Cache': 'hit',
+      },
+    });
+  }
+
   const pcBase = env.PC_NODE_URL?.trim().replace(/\/+$/, '') || '';
   const tgBase = env.TG_BRIDGE_URL?.trim().replace(/\/+$/, '') || '';
   const tgPcBase = env.TG_BRIDGE_PC_URL?.trim().replace(/\/+$/, '') || '';
-  const now = Date.now();
 
   const [lru, metaUsage, cronStatus, r2MetaHead, pcPing, tgPing, tgPcPing, metaPing] = await Promise.all([
     getR2LruStatus(env.R2_QUOTA),
@@ -154,7 +172,7 @@ export async function handleSystemStatusRequest(
   if (!env.MEDIA_BUCKET) {
     issues.push({
       severity: 'info',
-      component: 'R2 8 GB LRU Cache',
+      component: 'R2 7 GiB LRU Cache',
       text: 'MEDIA_BUCKET binding not attached in wrangler.jsonc yet — running Edge Cache only until R2 bucket is bound.',
     });
   }
@@ -162,7 +180,7 @@ export async function handleSystemStatusRequest(
     issues.push({
       severity: 'warn',
       component: 'Telegram Bridge',
-      text: 'Render bridge is sleeping or slow. Cloudflare 10-min Cron trigger will wake it automatically.',
+      text: `Render bridge is sleeping or slow. Cloudflare Cron (${cronStatus.expr || '*/10 * * * *'}) will wake it automatically.`,
     });
   } else if (tgBridge.configured && tgBridge.online && tgBridge.extra?.connected === false) {
     issues.push({
@@ -217,56 +235,56 @@ export async function handleSystemStatusRequest(
       : undefined,
   };
 
-  return new Response(
-    JSON.stringify({
-      ok: true,
-      checkedAt: new Date().toISOString(),
-      worker: { online: true, name: 'vk', region: 'Cloudflare Edge', hasD1: false },
-      activeCatalogPath: pcNode.online ? 'pc-node' : r2MetaHead ? 'r2-meta-shard' : githubSource,
-      activeTgBridge: tgPcBridge.online ? 'home-pc' : tgBridge.online ? 'render' : 'none',
-      quota,
-      maintenance: {
-        enabled: maintenanceMode,
-        message: maintenanceMessage,
-      },
-      cron: cronStatus,
-      r2Meta: {
-        bound: Boolean(env.MEDIA_BUCKET),
-        synced: Boolean(r2MetaHead),
-        usedBytes: metaUsage.usedBytes,
-        capBytes: R2_META_MAX_BYTES,
-        shardCount: metaUsage.shardCount,
-      },
-      r2Cache: {
-        bound: Boolean(env.MEDIA_BUCKET),
-        usedBytes: lru.usedBytes,
-        capBytes: R2_CACHE_MAX_BYTES,
-        safetyBufferBytes: 2 * 1024 * 1024 * 1024,
-        entryCount: lru.entryCount,
-        evictedCount: lru.evictedCount,
-        hitCount: lru.hitCount,
-        missCount: lru.missCount,
-      },
-      pcNode,
-      tgBridge,
-      tgPcBridge,
-      githubShards: {
-        online: githubInfo.ok,
-        latencyMs: githubInfo.latencyMs,
-        source: githubSource,
-        version: String(githubInfo.json?.version || ''),
-        totalItems: ghItems,
-        pages: Number(githubInfo.json?.totalPagesAll || Math.max(1, Math.ceil(ghItems / 50))),
-      },
-      issues,
-    }),
-    {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Robots-Tag': 'noindex, nofollow, noarchive',
-      },
-    }
-  );
+  const body = JSON.stringify({
+    ok: true,
+    checkedAt: new Date().toISOString(),
+    worker: { online: true, name: 'vk', region: 'Cloudflare Edge', hasD1: false },
+    activeCatalogPath: pcNode.online ? 'pc-node' : r2MetaHead ? 'r2-meta-shard' : githubSource,
+    activeTgBridge: tgPcBridge.online ? 'home-pc' : tgBridge.online ? 'render' : 'none',
+    quota,
+    maintenance: {
+      enabled: maintenanceMode,
+      message: maintenanceMessage,
+    },
+    cron: cronStatus,
+    r2Meta: {
+      bound: Boolean(env.MEDIA_BUCKET),
+      synced: Boolean(r2MetaHead),
+      usedBytes: metaUsage.usedBytes,
+      capBytes: R2_META_MAX_BYTES,
+      shardCount: metaUsage.shardCount,
+    },
+    r2Cache: {
+      bound: Boolean(env.MEDIA_BUCKET),
+      usedBytes: lru.usedBytes,
+      capBytes: R2_CACHE_MAX_BYTES,
+      safetyBufferBytes: 2 * 1024 * 1024 * 1024,
+      entryCount: lru.entryCount,
+      evictedCount: lru.evictedCount,
+      hitCount: lru.hitCount,
+      missCount: lru.missCount,
+    },
+    pcNode,
+    tgBridge,
+    tgPcBridge,
+    githubShards: {
+      online: githubInfo.ok,
+      latencyMs: githubInfo.latencyMs,
+      source: githubSource,
+      version: String(githubInfo.json?.version || ''),
+      totalItems: ghItems,
+      pages: Number(githubInfo.json?.totalPagesAll || Math.max(1, Math.ceil(ghItems / 50))),
+    },
+    issues,
+  });
+  statusCache = { expiresAt: Date.now() + STATUS_CACHE_TTL_MS, body };
+
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive',
+    },
+  });
 }

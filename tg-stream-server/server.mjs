@@ -21,34 +21,73 @@ const client = new TelegramClient(
 );
 
 const docCache = new Map();
+const MAX_DOC_CACHE = 500;
 const DOC_TTL_MS = 10 * 60 * 1000;
 let ready = false;
 let dialogsLoaded = false;
+let connectInFlight = null;
+
+function setDocCached(key, info) {
+  if (docCache.size >= MAX_DOC_CACHE && !docCache.has(key)) {
+    const oldest = docCache.keys().next().value;
+    if (oldest !== undefined) docCache.delete(oldest);
+  }
+  docCache.set(key, { expiresAt: Date.now() + DOC_TTL_MS, info });
+}
 
 async function ensureConnected(refreshDialogs = false) {
-  if (!ready || !client.connected) {
-    await client.connect();
-    ready = true;
-    dialogsLoaded = false;
+  if (connectInFlight) {
+    await connectInFlight;
+    if (!refreshDialogs) return;
   }
-  if (!dialogsLoaded || refreshDialogs) {
-    try {
-      await client.getDialogs({ limit: 150 });
-      dialogsLoaded = true;
-    } catch (err) {
-      console.warn('getDialogs warm-up warning:', err?.message || err);
+  connectInFlight = (async () => {
+    if (!ready || !client.connected) {
+      await client.connect();
+      ready = true;
+      dialogsLoaded = false;
     }
+    if (!dialogsLoaded || refreshDialogs) {
+      try {
+        await client.getDialogs({ limit: 150 });
+        dialogsLoaded = true;
+      } catch (err) {
+        console.warn('getDialogs warm-up warning:', err?.message || err);
+      }
+    }
+  })();
+  try {
+    await connectInFlight;
+  } finally {
+    connectInFlight = null;
   }
 }
 
 function timingSafeEqualStr(a, b) {
-  const bufA = Buffer.from(a || '', 'utf8');
-  const bufB = Buffer.from(b || '', 'utf8');
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function waitForDrainOrClose(res) {
+  return new Promise((resolve) => {
+    const cleanup = () => {
+      res.off('drain', onDone);
+      res.off('close', onDone);
+      res.off('error', onDone);
+    };
+    const onDone = () => {
+      cleanup();
+      resolve();
+    };
+    res.once('drain', onDone);
+    res.once('close', onDone);
+    res.once('error', onDone);
+  });
+}
+
 function parseRange(rangeHeader, totalSize) {
+  if (!Number.isFinite(totalSize) || totalSize <= 0) return null;
   if (!rangeHeader) return { start: 0, end: totalSize - 1, isPartial: false };
   const match = String(rangeHeader).match(/bytes=(\d+)-(\d*)/i);
   if (!match) return { start: 0, end: totalSize - 1, isPartial: false };
@@ -63,7 +102,10 @@ function parseRange(rangeHeader, totalSize) {
 async function resolveVideoMessage(channelId, msgId) {
   const cacheKey = `${channelId}:${msgId}`;
   const cached = docCache.get(cacheKey);
-  if (cached && Date.now() < cached.expiresAt) return cached.info;
+  if (cached) {
+    if (Date.now() < cached.expiresAt) return cached.info;
+    docCache.delete(cacheKey);
+  }
 
   const toPeer = (raw) => {
     const s = String(raw || '').trim();
@@ -88,7 +130,7 @@ async function resolveVideoMessage(channelId, msgId) {
   const size = Number(doc.size?.value ?? doc.size ?? 0);
   const mimeType = String(doc.mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
   const info = { msg, doc, size, mimeType };
-  docCache.set(cacheKey, { expiresAt: Date.now() + DOC_TTL_MS, info });
+  setDocCached(cacheKey, info);
   return info;
 }
 
@@ -150,7 +192,8 @@ async function streamOneSegment({
         cursor += buf.length;
         remaining -= buf.length;
         if (!res.write(buf)) {
-          await new Promise((resolve) => res.once('drain', resolve));
+          await waitForDrainOrClose(res);
+          if (isAborted() || res.destroyed) break;
         }
       }
 
@@ -203,26 +246,30 @@ const server = http.createServer(async (req, res) => {
           service: 'lumina-tg-stream-bridge',
           connected: ready,
           dialogsLoaded,
+          authConfigured: Boolean(BRIDGE_KEY),
         })
       );
       return;
     }
 
-    const multiMatch = url.pathname.match(/^\/stream-multi\/([a-zA-Z0-9_-]+)$/);
-    const streamMatch = url.pathname.match(/^\/stream\/([a-zA-Z0-9_-]+)\/(\d+)$/);
+    const multiMatch = url.pathname.match(/^\/stream-multi\/([a-zA-Z0-9_@.-]+)$/);
+    const streamMatch = url.pathname.match(/^\/stream\/([a-zA-Z0-9_@.-]+)\/(\d+)$/);
     if (!multiMatch && !streamMatch) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not found' }));
       return;
     }
 
-    if (BRIDGE_KEY) {
-      const provided = String(req.headers['x-lumina-bridge-key'] || '');
-      if (!timingSafeEqualStr(provided, BRIDGE_KEY)) {
-        res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Forbidden' }));
-        return;
-      }
+    if (!BRIDGE_KEY) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'BRIDGE_KEY secret is not configured' }));
+      return;
+    }
+    const provided = String(req.headers['x-lumina-bridge-key'] || '');
+    if (!timingSafeEqualStr(provided, BRIDGE_KEY)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden' }));
+      return;
     }
 
     // Virtual single-file streaming across multiple 1 GiB lossless Telegram parts

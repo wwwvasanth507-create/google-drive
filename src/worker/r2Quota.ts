@@ -263,16 +263,19 @@ export class R2QuotaCounter {
         };
         const items = Array.isArray(body.items) ? body.items : [];
         let projectedBytes = usage.usedBytes;
+        const projectedSizes = new Map<string, number>();
 
         for (const it of items) {
           const k = String(it?.key || '').trim();
           if (!k) continue;
-          const prevSize = usage.sizes[k] || 0;
+          const prevSize = projectedSizes.has(k) ? projectedSizes.get(k)! : (usage.sizes[k] || 0);
           if (it.remove) {
             projectedBytes = Math.max(0, projectedBytes - prevSize);
+            projectedSizes.set(k, 0);
           } else {
             const nextSize = Math.max(0, Math.floor(Number(it.bytes) || 0));
             projectedBytes = Math.max(0, projectedBytes - prevSize + nextSize);
+            projectedSizes.set(k, nextSize);
           }
         }
 
@@ -362,7 +365,7 @@ export class R2QuotaCounter {
       const limit = Math.max(1, Math.floor(Number(body.limit) || DEFAULT_MONTHLY_R2_LIMIT));
 
       if (delta > 0 && record.used < limit) {
-        record.used += delta;
+        record.used = Math.min(limit, record.used + delta);
         this.cached = record;
         await this.state.storage.put('quota', record);
       }
@@ -402,8 +405,8 @@ export class R2QuotaCounter {
 /* Isolate-level smart batching keeps Durable Object requests low while staying exact near the cap */
 const DO_ID_NAME = 'global-monthly-r2-quota-v1';
 const STATUS_CACHE_TTL_MS = 2_000;
-const BATCH_FLUSH_THRESHOLD = 1;
-const BATCH_FLUSH_INTERVAL_MS = 1_000;
+const BATCH_FLUSH_THRESHOLD = 10;
+const BATCH_FLUSH_INTERVAL_MS = 2_000;
 const STRICT_ZONE_REMAINING = 50_000;
 
 let isolateMonth = '';
@@ -434,7 +437,7 @@ export async function getR2QuotaStatus(
   cfg: QuotaRuntimeConfig,
   forceRefresh = false
 ): Promise<R2QuotaStatus> {
-  syncIsolateMonth();
+  const activeMonth = syncIsolateMonth();
   const now = Date.now();
 
   if (!namespace) {
@@ -442,9 +445,9 @@ export async function getR2QuotaStatus(
   }
 
   if (forceRefresh || now >= isolateCacheExpiresAt || isolateKnownUsed + isolatePendingHits >= cfg.limit) {
+    const pending = isolatePendingHits;
     try {
       const stub = getQuotaStub(namespace);
-      const pending = isolatePendingHits;
       if (pending > 0) {
         isolatePendingHits = 0;
         const res = await stub.fetch('https://r2-quota.internal/hit', {
@@ -453,19 +456,28 @@ export async function getR2QuotaStatus(
           body: JSON.stringify({ delta: pending, limit: cfg.limit }),
         });
         if (res.ok) {
-          const data = (await res.json()) as { used: number };
-          isolateKnownUsed = Number(data.used) || 0;
+          const data = (await res.json()) as { used: number; month?: string };
+          if (!data.month || data.month === activeMonth) {
+            isolateKnownUsed = Math.max(isolateKnownUsed, Number(data.used) || 0);
+          }
           isolateLastFlushAt = now;
+        } else {
+          isolatePendingHits += pending;
         }
       } else {
         const res = await stub.fetch('https://r2-quota.internal/status');
         if (res.ok) {
-          const data = (await res.json()) as { used: number };
-          isolateKnownUsed = Number(data.used) || 0;
+          const data = (await res.json()) as { used: number; month?: string };
+          if (!data.month || data.month === activeMonth) {
+            isolateKnownUsed = Math.max(isolateKnownUsed, Number(data.used) || 0);
+          }
         }
       }
       isolateCacheExpiresAt = now + STATUS_CACHE_TTL_MS;
     } catch {
+      if (pending > 0) {
+        isolatePendingHits += pending;
+      }
       // Fall back gracefully to last known isolate count
     }
   }
@@ -482,7 +494,7 @@ export async function recordR2Request(
     return buildStatus(isolateKnownUsed + isolatePendingHits, cfg, namespace ? 'durable-object' : 'memory-fallback');
   }
 
-  syncIsolateMonth();
+  const activeMonth = syncIsolateMonth();
   const now = Date.now();
 
   if (!namespace) {
@@ -514,8 +526,10 @@ export async function recordR2Request(
       body: JSON.stringify({ delta, limit: cfg.limit }),
     });
     if (res.ok) {
-      const data = (await res.json()) as { used: number };
-      isolateKnownUsed = Number(data.used) || 0;
+      const data = (await res.json()) as { used: number; month?: string };
+      if (!data.month || data.month === activeMonth) {
+        isolateKnownUsed = Math.max(isolateKnownUsed, Number(data.used) || 0);
+      }
       isolateLastFlushAt = now;
       isolateCacheExpiresAt = now + (remaining <= STRICT_ZONE_REMAINING ? 2_000 : STATUS_CACHE_TTL_MS);
     } else {
@@ -649,7 +663,7 @@ export async function trackR2MetaShardWrites(
     }
     return { ok: true, status: data };
   } catch {
-    return { ok: true };
+    return { ok: false, error: 'R2_META_TRACKING_UNAVAILABLE' };
   }
 }
 

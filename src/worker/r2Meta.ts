@@ -10,24 +10,29 @@ export interface R2MetaEnv {
 }
 
 const ALLOWED_SHARD_PATH =
-  /^(?:meta\.json|pages\/[a-z0-9_-]+\/page-\d{4}\.json|search\/[a-z0-9_]\.json|vault-shards\/[0-9a-f]{2}\/[a-z0-9_-]+\.json)$/i;
+  /^(?:meta\.json|pages\/[a-z0-9_-]+\/page-\d{4}\.json|search\/[a-z0-9_]\.json|vault-shards\/[0-9a-f]{2}\/[a-z0-9_-]+\.json)$/;
+const MAX_SYNC_BATCH = 40;
+const MAX_SHARD_BYTES = 2 * 1024 * 1024;
 
 function timingSafeEqualStr(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   }
   return diff === 0;
 }
 
 function isAuthorizedAdmin(request: Request, env: R2MetaEnv): boolean {
-  const expected = env.ADMIN_SYNC_KEY?.trim() || env.PC_NODE_KEY?.trim() || '';
+  const adminSecret = env.ADMIN_SYNC_KEY?.trim() || '';
+  const pcSecret = env.PC_NODE_KEY?.trim() || '';
+  const expected = adminSecret || pcSecret;
   if (!expected) return false;
-  const xKey = request.headers.get('X-Lumina-Admin-Key') || request.headers.get('X-Lumina-PC-Key') || '';
+  const xAdmin = request.headers.get('X-Lumina-Admin-Key') || '';
+  const xPc = adminSecret ? '' : request.headers.get('X-Lumina-PC-Key') || '';
   const auth = request.headers.get('Authorization') || '';
   const bearer = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
-  const provided = xKey.trim() || bearer;
+  const provided = xAdmin.trim() || xPc.trim() || bearer;
   if (!provided) return false;
   return timingSafeEqualStr(provided, expected);
 }
@@ -37,7 +42,8 @@ export function normalizeR2MetaKey(relPath: string): string | null {
     .trim()
     .replace(/^\/+/, '')
     .replace(/^public\/data\//, '')
-    .replace(/^src\/worker\//, '');
+    .replace(/^src\/worker\//, '')
+    .toLowerCase();
   if (!clean || clean.includes('..') || !ALLOWED_SHARD_PATH.test(clean)) {
     return null;
   }
@@ -105,34 +111,48 @@ export async function handleR2MetaAdminRequest(
     if (files.length === 0) {
       return jsonRes({ ok: true, written: 0, deleted: 0 });
     }
-    if (files.length > 200) {
-      return jsonRes({ error: 'Send at most 200 shard files per batch.' }, 400);
+    if (files.length > MAX_SYNC_BATCH) {
+      return jsonRes({ error: `Send at most ${MAX_SYNC_BATCH} shard files per batch.` }, 400);
     }
 
     const encoder = new TextEncoder();
     const ops: Array<{ key: string; bytes: number; body?: Uint8Array; remove?: boolean }> = [];
+    const invalidPaths: string[] = [];
     for (const f of files) {
       const key = normalizeR2MetaKey(f.path);
-      if (!key) continue;
+      if (!key) {
+        invalidPaths.push(String(f?.path || ''));
+        continue;
+      }
       if (f.delete) {
         ops.push({ key, bytes: 0, remove: true });
       } else {
-        const bytes = encoder.encode(String(f.content || '{}'));
+        const raw = typeof f.content === 'string' ? f.content : JSON.stringify(f.content ?? {});
+        const bytes = encoder.encode(raw);
+        if (bytes.byteLength > MAX_SHARD_BYTES) {
+          return jsonRes({ error: `Shard exceeds ${MAX_SHARD_BYTES} bytes: ${f.path}` }, 413);
+        }
+        try {
+          JSON.parse(raw);
+        } catch {
+          return jsonRes({ error: `Invalid JSON content for shard: ${f.path}` }, 400);
+        }
         ops.push({ key, bytes: bytes.byteLength, body: bytes });
       }
     }
+    if (invalidPaths.length > 0) {
+      return jsonRes({ error: 'Invalid shard path(s)', invalidPaths }, 400);
+    }
 
-    const tracked = await trackR2MetaShardWrites(
-      env.R2_QUOTA,
-      ops.map((o) => ({ key: o.key, bytes: o.bytes, remove: o.remove }))
-    );
-    if (!tracked.ok) {
+    const currentUsage = await getR2MetaUsageStatus(env.R2_QUOTA);
+    const incomingBytes = ops.reduce((sum, o) => sum + o.bytes, 0);
+    if (currentUsage.usedBytes + incomingBytes > R2_META_MAX_BYTES) {
       return jsonRes(
         {
           error: 'R2_META_CAP_EXCEEDED',
           message: 'R2 1 GiB metadata hard cap reached. Older metadata preserved safely.',
           capBytes: R2_META_MAX_BYTES,
-          usedBytes: tracked.status?.usedBytes || 0,
+          usedBytes: currentUsage.usedBytes,
         },
         507
       );
@@ -140,25 +160,30 @@ export async function handleR2MetaAdminRequest(
 
     let written = 0;
     let deleted = 0;
+    const appliedOps: Array<{ key: string; bytes: number; remove?: boolean }> = [];
     for (const op of ops) {
       if (op.remove) {
         await env.MEDIA_BUCKET.delete(op.key);
         deleted++;
+        appliedOps.push({ key: op.key, bytes: 0, remove: true });
       } else if (op.body) {
         await env.MEDIA_BUCKET.put(op.key, op.body, {
           httpMetadata: { contentType: 'application/json; charset=utf-8' },
         });
         written++;
+        appliedOps.push({ key: op.key, bytes: op.bytes });
       }
     }
 
+    const tracked = await trackR2MetaShardWrites(env.R2_QUOTA, appliedOps);
     return jsonRes({
       ok: true,
       written,
       deleted,
-      usedBytes: tracked.status?.usedBytes || 0,
+      tracked: tracked.ok,
+      usedBytes: tracked.status?.usedBytes || currentUsage.usedBytes,
       capBytes: R2_META_MAX_BYTES,
-      shardCount: tracked.status?.shardCount || 0,
+      shardCount: tracked.status?.shardCount || currentUsage.shardCount,
     });
   }
 

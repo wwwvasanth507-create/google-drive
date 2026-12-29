@@ -158,9 +158,10 @@ class LuminaNetwork(
             }
         }
 
-    suspend fun fetchQuotaStatus(fresh: Boolean = false): R2QuotaStatus? =
+    suspend fun fetchQuotaStatus(fresh: Boolean = false, streamBaseUrl: String = ""): R2QuotaStatus? =
         withContext(Dispatchers.IO) {
-            val url = if (fresh) "$baseUrl/api/quota?fresh=1" else "$baseUrl/api/quota"
+            val targetBase = streamBaseUrl.trim().trimEnd('/').ifBlank { baseUrl }
+            val url = if (fresh) "$targetBase/api/quota?fresh=1" else "$targetBase/api/quota"
             val req = Request.Builder()
                 .url(url)
                 .header("Cache-Control", "no-cache")
@@ -176,10 +177,11 @@ class LuminaNetwork(
             }
         }
 
-    suspend fun checkHealth(): WorkerHealth = withContext(Dispatchers.IO) {
+    suspend fun checkHealth(streamBaseUrl: String = ""): WorkerHealth = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
+        val targetBase = streamBaseUrl.trim().trimEnd('/').ifBlank { baseUrl }
         val req = Request.Builder()
-            .url("$baseUrl/api/health")
+            .url("$targetBase/api/health")
             .header("Cache-Control", "no-cache")
             .get()
             .build()

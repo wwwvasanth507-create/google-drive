@@ -167,6 +167,13 @@ fun LuminaVideoPlayer(
     val isOffline = offlineFile != null && offlineFile.exists()
     val currentItem by rememberUpdatedState(item)
     val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnEnded by rememberUpdatedState(onEnded)
+    var latestResumeMs by remember(item.slug) { mutableLongStateOf(startPositionMs) }
+
+    LaunchedEffect(item.slug) {
+        retryCount = 0
+        latestResumeMs = startPositionMs
+    }
 
     val exoPlayer = remember(bufferProfile) {
         val loadControl = DefaultLoadControl.Builder()
@@ -284,7 +291,7 @@ fun LuminaVideoPlayer(
         val obs = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    onProgress(item.slug, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                    latestOnProgress(currentItem.slug, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
                     exoPlayer.pause()
                 }
                 else -> Unit
@@ -312,8 +319,9 @@ fun LuminaVideoPlayer(
         val mediaItem = ExoMediaItem.fromUri(uri)
         exoPlayer.setMediaItem(mediaItem)
         exoPlayer.prepare()
-        if (startPositionMs > 5_000L) {
-            exoPlayer.seekTo(startPositionMs)
+        val seekTarget = if (retryCount > 0 && latestResumeMs > 0L) latestResumeMs else startPositionMs
+        if (seekTarget > 5_000L) {
+            exoPlayer.seekTo(seekTarget)
         }
         exoPlayer.playbackParameters = PlaybackParameters(SPEED_STEPS[speedIdx])
         exoPlayer.playWhenReady = true
@@ -342,8 +350,8 @@ fun LuminaVideoPlayer(
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     errorMsg = null
                 } else if (state == Player.STATE_ENDED) {
-                    onProgress(item.slug, exoPlayer.duration, exoPlayer.duration)
-                    onEnded()
+                    latestOnProgress(currentItem.slug, exoPlayer.duration, exoPlayer.duration)
+                    latestOnEnded()
                 }
             }
 
@@ -402,6 +410,8 @@ fun LuminaVideoPlayer(
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 isPlaying = false
+                val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                if (curPos > 0L) latestResumeMs = curPos
                 if (!isOffline && error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
                     (error.message?.contains("429") == true)
                 ) {
@@ -433,13 +443,15 @@ fun LuminaVideoPlayer(
         var lastSavedAt = 0L
         while (true) {
             if (!isSeeking) {
-                currentMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                currentMs = pos
+                if (pos > 0L) latestResumeMs = pos
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
             }
             val now = System.currentTimeMillis()
             if (exoPlayer.isPlaying && durationMs > 0L && now - lastSavedAt >= 2500L) {
                 lastSavedAt = now
-                onProgress(item.slug, currentMs, durationMs)
+                latestOnProgress(currentItem.slug, currentMs, durationMs)
             }
             delay(400L)
         }

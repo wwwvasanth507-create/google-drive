@@ -43,6 +43,13 @@ class OfflineDownloadService : Service() {
         super.onDestroy()
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        LuminaApp.instance.vault.pauseAll()
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_PROGRESS
         when (action) {
@@ -96,7 +103,8 @@ class OfflineDownloadService : Service() {
             action = ACTION_PAUSE
             putExtra(EXTRA_SLUG, slug)
         }
-        val pausePi = PendingIntent.getService(this, 1, pauseIntent, piFlags)
+        val pauseReqCode = if (slug.isNotBlank()) slug.hashCode() else 1
+        val pausePi = PendingIntent.getService(this, pauseReqCode, pauseIntent, piFlags)
 
         return NotificationCompat.Builder(this, LuminaApp.DOWNLOAD_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)

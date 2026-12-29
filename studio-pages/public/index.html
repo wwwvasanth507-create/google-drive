@@ -2020,15 +2020,18 @@ function buildItemAndVaultFromModal() {
   if (seasonVal) item.season = Number(seasonVal); else delete item.season;
   if (epVal) item.episode = Number(epVal); else delete item.episode;
 
+  const tgChVal = document.getElementById('edVaultTgChannel').value.trim();
+  const tgMsgVal = Number(document.getElementById('edVaultTgMsgId').value) || 0;
   const existingVault = state.vault[document.getElementById('edSlug').value.trim()] || state.vault[editingOriginalSlug] || {};
+  const keepTgParts = Boolean(tgChVal && Array.isArray(existingVault.tgParts) && existingVault.tgParts.length > 0);
   const vaultEntry = {
     r2Key: document.getElementById('edVaultR2Key').value.trim() || `${newSlug}.${document.getElementById('edVaultExt').value.trim() || 'mp4'}`,
     r2Url: document.getElementById('edVaultR2Url').value.trim(),
     youtubeId: document.getElementById('edVaultYt').value.trim(),
     sourceId: document.getElementById('edVaultDrive').value.trim(),
-    tgChannel: document.getElementById('edVaultTgChannel').value.trim(),
-    tgMsgId: Number(document.getElementById('edVaultTgMsgId').value) || 0,
-    ...(Array.isArray(existingVault.tgParts) && existingVault.tgParts.length > 0 ? { tgParts: existingVault.tgParts } : {}),
+    tgChannel: tgChVal,
+    tgMsgId: tgMsgVal,
+    ...(keepTgParts ? { tgParts: existingVault.tgParts } : {}),
     mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
     ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
   };
@@ -2036,6 +2039,7 @@ function buildItemAndVaultFromModal() {
   if (!vaultEntry.tgChannel || (!vaultEntry.tgMsgId && !vaultEntry.tgParts)) {
     delete vaultEntry.tgChannel;
     delete vaultEntry.tgMsgId;
+    delete vaultEntry.tgParts;
   }
   if (vaultEntry.tgParts && !vaultEntry.tgMsgId) {
     delete vaultEntry.tgMsgId;
@@ -2075,6 +2079,8 @@ function applyModalJsonToForm() {
       document.getElementById('edVaultDrive').value = v.sourceId || '';
       document.getElementById('edVaultR2Url').value = v.r2Url || '';
       document.getElementById('edVaultR2Key').value = v.r2Key || '';
+      document.getElementById('edVaultTgChannel').value = v.tgChannel || '';
+      document.getElementById('edVaultTgMsgId').value = v.tgMsgId || '';
       document.getElementById('edVaultMime').value = v.mimeType || 'video/mp4';
       document.getElementById('edVaultExt').value = v.ext || 'mp4';
     }

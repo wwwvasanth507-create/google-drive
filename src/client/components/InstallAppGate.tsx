@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Check,
@@ -52,6 +52,8 @@ export function InstallAppGate({ brandName, logoUrl, onInstalled }: InstallAppGa
 
   const env = detectMobileEnv();
 
+  const copyTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     const onReady = () => setHasPrompt(Boolean(window.__luminaInstallPrompt));
     const onDone = () => {
@@ -60,19 +62,18 @@ export function InstallAppGate({ brandName, logoUrl, onInstalled }: InstallAppGa
       setStatusNote('App installed! Launching installed app...');
       onInstalled?.();
     };
+    const mql = window.matchMedia?.('(display-mode: standalone)');
+    const onDisplayChange = () => {
+      if (isRunningAsInstalledApp()) onInstalled?.();
+    };
     window.addEventListener('lumina:install-ready', onReady);
     window.addEventListener('lumina:app-installed', onDone);
-    const poll = window.setInterval(() => {
-      if (isRunningAsInstalledApp()) {
-        onInstalled?.();
-      } else if (window.__luminaInstallPrompt) {
-        setHasPrompt(true);
-      }
-    }, 1000);
+    mql?.addEventListener?.('change', onDisplayChange);
     return () => {
       window.removeEventListener('lumina:install-ready', onReady);
       window.removeEventListener('lumina:app-installed', onDone);
-      window.clearInterval(poll);
+      mql?.removeEventListener?.('change', onDisplayChange);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, [onInstalled]);
 
@@ -107,7 +108,8 @@ export function InstallAppGate({ brandName, logoUrl, onInstalled }: InstallAppGa
     try {
       await navigator.clipboard.writeText(window.location.href);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
       setStatusNote(window.location.href);
     }

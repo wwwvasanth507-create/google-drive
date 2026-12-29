@@ -412,7 +412,10 @@ async function applyToRepo(payload) {
       const res = await fetch(payload.previewThumbUrl, { signal: AbortSignal.timeout(10000) });
       if (res.ok) {
         const buf = Buffer.from(await res.arrayBuffer());
-        fs.writeFileSync(path.join(POSTERS_DIR, payload.suggestedPosterFile), buf);
+        const safePosterFile = path.basename(String(payload.suggestedPosterFile)).replace(/[^a-zA-Z0-9._-]/g, '-');
+        if (safePosterFile && safePosterFile !== '.' && safePosterFile !== '..') {
+          fs.writeFileSync(path.join(POSTERS_DIR, safePosterFile), buf);
+        }
       }
     } catch {
       // Ignore if thumbnail URL is blocked

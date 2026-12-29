@@ -97,7 +97,11 @@ export function vaultShardBucket(slug: string): string {
 }
 
 export function vaultShardPath(slug: string): string {
-  return `src/worker/vault-shards/${vaultShardBucket(slug)}/${slug}.json`;
+  const safeSlug = normalizeSlugSafe(slug);
+  if (!safeSlug) {
+    throw new Error('Invalid vault shard slug');
+  }
+  return `src/worker/vault-shards/${vaultShardBucket(safeSlug)}/${safeSlug}.json`;
 }
 
 export function formatPageNumber(page: number): string {
