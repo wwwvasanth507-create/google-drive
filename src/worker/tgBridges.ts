@@ -312,8 +312,15 @@ function scoreBridge(bridge: TgBridgeConfig, stats: TgBridgeRuntimeStats): numbe
  * Returns all configured bridges ordered fastest-first (lowest estimated block delivery time),
  * automatically skipping nodes currently in cooldown unless all nodes are cooling down.
  */
-export function rankTgBridges(env?: TgBridgeEnvLike): TgBridgeConfig[] {
-  const bridges = resolveConfiguredTgBridges(env);
+export function rankTgBridges(
+  env?: TgBridgeEnvLike,
+  disabledUrls?: Set<string>
+): TgBridgeConfig[] {
+  const configured = resolveConfiguredTgBridges(env);
+  const bridges =
+    disabledUrls && disabledUrls.size > 0
+      ? configured.filter((b) => !disabledUrls.has(b.url))
+      : configured;
   if (bridges.length <= 1) return bridges;
 
   const now = Date.now();

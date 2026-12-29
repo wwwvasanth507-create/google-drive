@@ -354,6 +354,41 @@ export class R2QuotaCounter {
       });
     }
 
+    // Persistent manual ON/OFF toggles for individual Render TG bridges (zero GitHub commits!)
+    if (url.pathname.startsWith('/tg-bridges/')) {
+      const stored = (await this.state.storage.get<string[]>('disabled_tg_bridges_v1')) || [];
+      const set = new Set(Array.isArray(stored) ? stored.map((s) => String(s).trim().replace(/\/+$/, '')).filter(Boolean) : []);
+      if (request.method === 'POST' && url.pathname === '/tg-bridges/toggle') {
+        const body = (await request.json().catch(() => ({}))) as { url?: string; disabled?: boolean };
+        const cleanUrl = String(body.url || '').trim().replace(/\/+$/, '');
+        if (!cleanUrl || (!cleanUrl.startsWith('https://') && !cleanUrl.startsWith('http://'))) {
+          return new Response(JSON.stringify({ ok: false, error: 'Invalid bridge URL' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          });
+        }
+        if (body.disabled) {
+          if (set.size >= 128 && !set.has(cleanUrl)) {
+            return new Response(JSON.stringify({ ok: false, error: 'Disabled list limit reached' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            });
+          }
+          set.add(cleanUrl);
+        } else {
+          set.delete(cleanUrl);
+        }
+        const disabledUrls = Array.from(set);
+        await this.state.storage.put('disabled_tg_bridges_v1', disabledUrls);
+        return new Response(JSON.stringify({ ok: true, disabledUrls }), {
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        });
+      }
+      return new Response(JSON.stringify({ disabledUrls: Array.from(set) }), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    }
+
     const record = await this.loadCurrent(month);
 
     if (request.method === 'POST' && url.pathname === '/hit') {
@@ -703,4 +738,67 @@ export async function getCronStatus(
     // Ignore
   }
   return fallback;
+}
+
+let disabledBridgesCache: { expiresAt: number; urls: Set<string> } | null = null;
+const DISABLED_BRIDGES_CACHE_MS = 5_000;
+
+export async function getDisabledTgBridges(
+  namespace: DurableObjectNamespace | undefined,
+  bypassCache = false
+): Promise<Set<string>> {
+  const now = Date.now();
+  if (!bypassCache && disabledBridgesCache && now < disabledBridgesCache.expiresAt) {
+    return disabledBridgesCache.urls;
+  }
+  if (!namespace) return new Set<string>();
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/tg-bridges/disabled');
+    if (res.ok) {
+      const data = (await res.json()) as { disabledUrls?: string[] };
+      const urls = new Set(
+        Array.isArray(data.disabledUrls)
+          ? data.disabledUrls.map((u) => String(u).trim().replace(/\/+$/, '')).filter(Boolean)
+          : []
+      );
+      disabledBridgesCache = { expiresAt: now + DISABLED_BRIDGES_CACHE_MS, urls };
+      return urls;
+    }
+  } catch {
+    // Keep last known disabled set on transient DO hiccup
+    if (disabledBridgesCache) return disabledBridgesCache.urls;
+  }
+  return new Set<string>();
+}
+
+export async function setTgBridgeDisabled(
+  namespace: DurableObjectNamespace | undefined,
+  url: string,
+  disabled: boolean
+): Promise<{ ok: boolean; disabledUrls: string[]; error?: string }> {
+  if (!namespace) {
+    return { ok: false, disabledUrls: [], error: 'Durable Object R2_QUOTA binding unavailable' };
+  }
+  try {
+    const stub = getQuotaStub(namespace);
+    const res = await stub.fetch('https://r2-quota.internal/tg-bridges/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, disabled }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      disabledUrls?: string[];
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return { ok: false, disabledUrls: data.disabledUrls || [], error: data.error || `HTTP ${res.status}` };
+    }
+    const list = Array.isArray(data.disabledUrls) ? data.disabledUrls : [];
+    disabledBridgesCache = { expiresAt: Date.now() + DISABLED_BRIDGES_CACHE_MS, urls: new Set(list) };
+    return { ok: true, disabledUrls: list };
+  } catch {
+    return { ok: false, disabledUrls: [], error: 'Durable Object toggle failed' };
+  }
 }

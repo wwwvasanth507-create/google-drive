@@ -112,17 +112,37 @@
     .node-group:hover .node-box { stroke: var(--cyan); fill: #151c2d; }
     .node-group.selected .node-box { stroke: #fff; stroke-width: 2.2; }
     .node-group.st-ok .node-box { stroke: rgba(16,185,129,0.72); }
+    .node-group.st-standby .node-box { stroke: rgba(34,211,238,0.62); }
     .node-group.st-warn .node-box { stroke: rgba(245,158,11,0.85); }
     .node-group.st-err .node-box { stroke: rgba(244,63,94,0.92); fill: #231018; }
     .node-group.st-off .node-box { stroke: rgba(148,163,184,0.3); opacity: 0.78; }
+    .node-group.st-disabled .node-box { stroke: rgba(148,163,184,0.45); stroke-dasharray: 5 4; fill: #0d1018; opacity: 0.68; }
     .node-title { fill: #f8fafc; font-size: 13px; font-weight: 700; }
     .node-sub { fill: #94a3b8; font-size: 10.5px; }
     .node-stat { font-size: 10px; font-weight: 700; }
     .st-ok .node-stat { fill: var(--green); }
+    .st-standby .node-stat { fill: var(--cyan); }
     .st-warn .node-stat { fill: var(--amber); }
     .st-err .node-stat { fill: var(--red); }
-    .st-off .node-stat { fill: var(--muted); }
+    .st-off .node-stat, .st-disabled .node-stat { fill: var(--muted); }
     .edge-label { fill: #94a3b8; font-size: 10px; font-weight: 600; }
+    .fleet-header { fill: #94a3b8; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; }
+    .bridge-toggle-btn {
+      width: 100%; border: none; border-radius: 10px; padding: 9px 12px; font-size: 12px; font-weight: 800;
+      cursor: pointer; transition: opacity 0.15s, transform 0.1s; margin-top: 4px;
+    }
+    .bridge-toggle-btn:hover { opacity: 0.9; }
+    .bridge-toggle-btn:active { transform: scale(0.98); }
+    .bridge-toggle-btn.off { background: rgba(244,63,94,0.18); color: #fda4af; border: 1px solid rgba(244,63,94,0.5); }
+    .bridge-toggle-btn.on { background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.55); }
+    .tbl-toggle-btn {
+      border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 800; cursor: pointer; margin-left: 6px;
+      border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: #e2e8f0;
+    }
+    .tbl-toggle-btn.off { border-color: rgba(244,63,94,0.45); color: #fda4af; background: rgba(244,63,94,0.12); }
+    .tbl-toggle-btn.on { border-color: rgba(16,185,129,0.5); color: #6ee7b7; background: rgba(16,185,129,0.12); }
+    .tbl-toggle-btn:hover { opacity: 0.85; }
+    .render-node-dot { transition: fill 0.25s; }
 
     /* Inspector Side Panel */
     .inspector {
@@ -423,8 +443,8 @@
 
         <g class="node-group st-ok" id="n-tg" data-node="tg" transform="translate(555,462)">
           <rect class="node-box" width="220" height="62" />
-          <text class="node-title" x="12" y="22">Render TG Bridge (Backup)</text>
-          <text class="node-sub" x="12" y="38">Auto-Failover • 100 GB/mo</text>
+          <text class="node-title" x="12" y="22">Render TG Pool Hub</text>
+          <text class="node-sub" x="12" y="38">Speed Auto-Switch • Click node</text>
           <text class="node-stat" x="12" y="53" id="s-tg">● PROBING...</text>
         </g>
 
@@ -434,6 +454,10 @@
           <text class="node-sub" x="14" y="45">TG • Drive • R2 • YT</text>
           <text class="node-stat" x="14" y="65">● MIXED STORAGE</text>
         </g>
+
+        <!-- Dynamic Individual Render Nodes Fleet (each Render shown separately with live status & click ON/OFF) -->
+        <g id="renderEdgesLayer"></g>
+        <g id="renderNodesLayer"></g>
 
         <!-- Shield badge for Quota Limit demo -->
         <g id="quotaShield" transform="translate(262,188)" style="display:none;">
@@ -448,6 +472,7 @@
         <div class="ins-title" id="insTitle">CF Worker (vk)</div>
         <span class="pill ok" id="insPill">ONLINE</span>
       </div>
+      <div id="insActions"></div>
       <div class="ins-block">
         <div class="ins-label">Epdi Work Aaguthu (How it works)</div>
         <div id="insDesc">24/7 edge gateway routing catalog pages, 4 MB video streaming, O(1) vault lookups, quota guard, and automatic failover.</div>
@@ -460,7 +485,7 @@
         <div class="ins-label">Enna Problem Varalam & Fix</div>
         <div id="insRisk">Free tier: 100,000 req/day, 10 ms CPU/req. Edge cache + R2 LRU reduce upstream load dramatically.</div>
       </div>
-      <div class="tiny">💡 Click any box in the diagram to inspect its real status & bottlenecks!</div>
+      <div class="tiny">💡 Click any box (or any individual Render card below) to inspect status & turn ON/OFF!</div>
     </aside>
   </div>
 
@@ -853,18 +878,25 @@ function applyVisualState() {
       setNodeStatus('pctg', 'st-off', '○ DB-ONLY PC');
     }
     const poolList = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
-    const poolOnline = poolList.filter((b) => b.online && b.connected).length;
-    if (d?.tgBridge?.online) {
+    const poolOnline = poolList.filter((b) => !b.disabled && b.online && b.connected).length;
+    const poolOffline = poolList.filter((b) => !b.disabled && !b.online).length;
+    const poolDisabled = poolList.filter((b) => b.disabled).length;
+    if (poolList.length > 0 && poolDisabled === poolList.length) {
+      setNodeStatus('tg', 'st-disabled', `⊘ ALL ${poolList.length} OFF (MANUAL)`);
+      setEdge('e-r2-tg', 'dim');
+    } else if (d?.tgBridge?.online) {
       const fName = d.tgBridge.extra?.fastestName || d.activeTgBridge || 'render';
       const fMbps = d.tgBridge.extra?.fastestMbps;
-      setNodeStatus('tg', d.tgBridge.extra?.connected === false ? 'st-err' : 'st-ok',
-        `● ${poolOnline}/${poolList.length || 1} UP • ${fName} (${d.tgBridge.latencyMs}ms${fMbps ? ` • ${fMbps}Mb/s` : ''})`);
+      const extraNote = `${poolOffline > 0 ? ` • ${poolOffline} DOWN` : ''}${poolDisabled > 0 ? ` • ${poolDisabled} OFF` : ''}`;
+      setNodeStatus('tg', d.tgBridge.extra?.connected === false ? 'st-err' : (poolOffline > 0 ? 'st-warn' : 'st-ok'),
+        `● ${poolOnline}/${poolList.length} UP • ${fName}${fMbps ? ` ${fMbps}Mb/s` : ''}${extraNote}`);
     } else if (d?.tgBridge?.configured) {
-      setNodeStatus('tg', 'st-warn', '▲ SLEEP / SLOW');
-      setEdge('e-r2-tg', 'active-amber');
+      setNodeStatus('tg', 'st-err', `✕ ${poolList.length - poolDisabled} OFFLINE${poolDisabled > 0 ? ` • ${poolDisabled} OFF` : ''}`);
+      setEdge('e-r2-tg', 'active-red');
     } else {
       setNodeStatus('tg', 'st-off', '○ UNCONFIGURED');
     }
+    if (typeof renderBridgeFleet === 'function') renderBridgeFleet(d);
     const maintOn = Boolean(d?.maintenance?.enabled);
     const maintBanner = document.getElementById('maintBanner');
     const maintMsg = document.getElementById('maintMsg');
@@ -1180,23 +1212,48 @@ function renderCapacityStudio() {
     ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GiB hard lock`, d.pcNode?.online ? fmtBytes(pcUsedB) : 'Offline', d.pcNode?.online ? fmtBytes(Math.max(0, pcMaxB - pcUsedB)) : '—', d.pcNode?.online ? pcPct.toFixed(3) + '%' : '—', d.pcNode?.online ? `WAL • ${d.pcNode.extra?.vaultCount ?? 0} vault • ${d.pcNode.extra?.posterCount ?? 0} posters • ${d.pcNode.extra?.changelogCount ?? 0} rev` : 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
     ['Studio Write Target', 'Zero GitHub commits', d.storageArchitecture?.studioWriteTarget === 'pc-db' ? 'Home PC SQLite DB' : 'Legacy GitHub', `Config: ${d.storageArchitecture?.liveConfigSource || 'default'}`, d.storageArchitecture?.r2FailoverSynced ? 'R2 OK' : 'No R2', d.pcNode?.extra?.lastCommitMessage ? `Last: ${d.pcNode.extra.lastCommitMessage}` : 'PC DB → R2 failover mirror', d.pcNode?.online ? '<span class="tag ok">PC-DB</span>' : '<span class="tag warn">PC OFF</span>'],
     ['Home PC Link (RTT live)', `${pcMbps} Mbps (your slider)`, d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms RTT` : 'Offline', `${safeColdPc}–${rawColdPc} est. cold`, 'Slider', 'ISP Mbps is manual input; RTT is live', d.pcNode?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
-    ['Render Pool (Speed Auto)', `${(d.tgBridges || []).filter((b) => b.kind === 'render').length || 0} nodes connected`, d.tgBridge?.online ? `Fastest: ${d.tgBridge.extra?.fastestName || d.activeTgBridge} (${d.tgBridge.latencyMs} ms)` : 'Offline', d.tgBridge?.extra?.fastestMbps ? `${d.tgBridge.extra.fastestMbps} Mbps measured` : 'Measuring...', 'Live', 'EWMA latency + Mbps + load balance', d.tgBridge?.online ? '<span class="tag ok">AUTO</span>' : '<span class="tag warn">DOWN</span>'],
-    ...(Array.isArray(d.tgBridges) ? d.tgBridges.map((b) => [
-      `↳ ${b.name} (${b.kind})`,
-      b.online ? 'Healthy' : 'Offline',
-      b.latencyMs != null ? `${b.latencyMs} ms RTT` : '—',
-      b.ewmaMbps != null ? `${b.ewmaMbps} Mbps` : 'No sample yet',
-      b.cooldownSec > 0 ? `Cooldown ${b.cooldownSec}s` : String(b.role || 'standby').toUpperCase(),
-      `MTProto: ${b.connected ? 'connected' : 'disconnected'} • active: ${b.inFlight || 0}`,
-      b.role === 'fastest' ? '<span class="tag ok">FASTEST</span>' : b.role === 'standby' ? '<span class="tag info">STANDBY</span>' : b.role === 'cooldown' ? '<span class="tag warn">COOLDOWN</span>' : '<span class="tag err">OFF</span>'
-    ]) : []),
+    ['Render Pool (Speed Auto)', `${(d.tgBridges || []).filter((b) => b.kind === 'render').length || 0} nodes connected`, d.tgBridge?.online ? `Fastest: ${d.tgBridge.extra?.fastestName || d.activeTgBridge} (${d.tgBridge.latencyMs} ms)` : (d.tgBridges?.length && d.tgBridges.every((b) => b.disabled) ? 'All Manually OFF' : 'Offline'), d.tgBridge?.extra?.fastestMbps ? `${d.tgBridge.extra.fastestMbps} Mbps measured` : 'Measuring...', 'Live', 'EWMA latency + Mbps + load balance', d.tgBridge?.online ? '<span class="tag ok">AUTO</span>' : (d.tgBridges?.length && d.tgBridges.every((b) => b.disabled) ? '<span class="tag info">OFF</span>' : '<span class="tag err">DOWN</span>')],
+    ...(Array.isArray(d.tgBridges) ? d.tgBridges.map((b) => {
+      const btnCls = b.disabled ? 'on' : 'off';
+      const btnLbl = b.disabled ? 'Turn ON' : 'Turn OFF';
+      const toggleBtn = `<button type="button" class="tbl-toggle-btn ${btnCls}" data-bridge-id="${escHtml(b.id)}" data-bridge-name="${escHtml(b.name)}" data-want-disabled="${b.disabled ? '0' : '1'}">${btnLbl}</button>`;
+      const tagHtml = b.disabled
+        ? '<span class="tag info">OFF (MANUAL)</span>'
+        : b.role === 'fastest'
+        ? '<span class="tag ok">FASTEST</span>'
+        : b.role === 'standby'
+        ? '<span class="tag info">STANDBY</span>'
+        : b.role === 'cooldown'
+        ? '<span class="tag warn">COOLDOWN</span>'
+        : '<span class="tag err">OFFLINE</span>';
+      return [
+        `↳ ${b.name} (${b.kind})`,
+        b.disabled ? 'Manually OFF' : (b.online ? 'Healthy' : `Offline (${b.lastError || 'down'})`),
+        b.latencyMs != null ? `${b.latencyMs} ms RTT` : '—',
+        b.ewmaMbps != null ? `${b.ewmaMbps} Mbps` : 'No sample yet',
+        b.cooldownSec > 0 ? `Cooldown ${b.cooldownSec}s` : String(b.role || 'standby').toUpperCase(),
+        `${b.host || ''} • MTProto: ${b.disabled ? 'paused' : (b.connected ? 'connected' : 'disconnected')} • active: ${b.inFlight || 0}`,
+        `${tagHtml}${toggleBtn}`,
+      ];
+    }) : []),
     ['PC TG Bridge (Optional)', 'Disabled by default', d.tgPcBridge?.online ? `${d.tgPcBridge.latencyMs} ms` : (d.tgPcBridge?.configured ? 'Offline' : 'DB-Only PC'), d.tgPcBridge?.extra?.connected ? 'MTProto Connected' : '—', 'Pool', 'Home PC is Database-only by default', d.tgPcBridge?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag info">OFF</span>'],
     ['GitHub Repo (Code Only)', 'App code only (no Studio writes)', `${d.githubShards?.totalItems || 0} legacy seed items`, String(d.githubShards?.version || '—'), 'Fallback', `Legacy fallback: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag info">CODE</span>' : '<span class="tag ok">CODE-ONLY</span>'],
     ['Maintenance Mode', 'Studio live toggle', d.maintenance?.enabled ? 'ON (HTTP 503 streams)' : 'OFF (Open)', '—', 'Live', d.maintenance?.enabled ? 'Blocking /api/v/* & /api/download/*' : 'All streams open', d.maintenance?.enabled ? '<span class="tag warn">ON</span>' : '<span class="tag ok">OFF</span>'],
   ];
-  document.getElementById('limitsAuditBody').innerHTML = auditRows
-    .map((r) => `<tr><td><strong>${escHtml(r[0])}</strong></td><td>${escHtml(r[1])}</td><td>${escHtml(r[2])}</td><td>${escHtml(r[3])}</td><td>${escHtml(r[4])}</td><td class="tiny">${escHtml(r[5])}</td><td>${r[6]}</td></tr>`)
+  const auditBody = document.getElementById('limitsAuditBody');
+  auditBody.innerHTML = auditRows
+    .map((r) => `<tr><td><strong>${escHtml(r[0])}</strong></td><td>${escHtml(r[1])}</td><td>${escHtml(r[2])}</td><td>${escHtml(r[3])}</td><td>${escHtml(r[4])}</td><td class="tiny">${escHtml(r[5])}</td><td style="white-space:nowrap;">${r[6]}</td></tr>`)
     .join('');
+  auditBody.querySelectorAll('.tbl-toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleRenderBridge(
+        btn.getAttribute('data-bridge-id') || '',
+        btn.getAttribute('data-bridge-name') || '',
+        btn.getAttribute('data-want-disabled') === '1'
+      );
+    });
+  });
 
   // Dynamic Tips
   const double8mb = Math.floor(qLimit / Math.max(1, Math.ceil(movieMb / 8)));
@@ -1207,15 +1264,249 @@ function renderCapacityStudio() {
     : `Your Cron "${cronExpr}" uses only ~${cronPerMo.toLocaleString()} calls/month (very efficient!). Keep wrangler.jsonc in sync so Git deploys preserve it.`;
 }
 
+function getStoredAdminKey(forcePrompt) {
+  let key = '';
+  try { key = sessionStorage.getItem('lumina_arch_admin_key') || ''; } catch {}
+  if (!key || forcePrompt) {
+    const entered = window.prompt('Enter Worker Admin Key (ADMIN_SYNC_KEY or PC_NODE_KEY) to turn Render node ON/OFF:');
+    if (!entered || !entered.trim()) return '';
+    key = entered.trim();
+    try { sessionStorage.setItem('lumina_arch_admin_key', key); } catch {}
+  }
+  return key;
+}
+
+async function toggleRenderBridge(bridgeId, bridgeName, wantDisabled) {
+  const key = getStoredAdminKey(false);
+  if (!key) return;
+  try {
+    addLog(`${wantDisabled ? 'Turning OFF' : 'Turning ON'} ${bridgeName}...`, 'cyan');
+    const res = await fetch('/api/admin/tg-bridge/toggle', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Lumina-Admin-Key': key,
+      },
+      body: JSON.stringify({ id: bridgeId, name: bridgeName, disabled: wantDisabled }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403) {
+      try { sessionStorage.removeItem('lumina_arch_admin_key'); } catch {}
+      addLog(`Toggle denied (invalid Admin Key) for ${bridgeName}`, 'red');
+      window.alert('Invalid Admin Key. Please try again with ADMIN_SYNC_KEY or PC_NODE_KEY.');
+      return;
+    }
+    if (!res.ok || !data.ok) {
+      addLog(`Toggle failed for ${bridgeName}: ${data.error || res.status}`, 'red');
+      window.alert(`Failed: ${data.error || `HTTP ${res.status}`}`);
+      return;
+    }
+    addLog(`${bridgeName} turned ${wantDisabled ? 'OFF (manual — sleeping & skipped by router)' : 'ON (active in speed pool)'}`, wantDisabled ? 'amber' : 'green');
+    await refreshLive(true);
+    renderInspector(`bridge:${bridgeId}`);
+  } catch (err) {
+    addLog(`Toggle error for ${bridgeName}: ${err?.message || err}`, 'red');
+    window.alert('Network error while toggling Render node.');
+  }
+}
+
+function renderBridgeFleet(d) {
+  const svg = document.getElementById('diagram');
+  const edgesLayer = document.getElementById('renderEdgesLayer');
+  const nodesLayer = document.getElementById('renderNodesLayer');
+  if (!svg || !edgesLayer || !nodesLayer) return;
+
+  const list = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const makeEl = (tag, attrs) => {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+    return el;
+  };
+
+  edgesLayer.innerHTML = '';
+  nodesLayer.innerHTML = '';
+
+  const cols = Math.min(4, Math.max(1, list.length));
+  const rows = Math.max(1, Math.ceil(Math.max(1, list.length) / 4));
+  const cardW = cols === 1 ? 260 : cols === 2 ? 260 : cols === 3 ? 250 : 224;
+  const cardH = 72;
+  const gapX = 20;
+  const gapY = 18;
+  const startY = 566;
+  const totalHeight = startY + rows * (cardH + gapY) + 18;
+  svg.setAttribute('viewBox', `0 0 1000 ${totalHeight}`);
+
+  const hdr = makeEl('text', { x: 24, y: 552, class: 'fleet-header' });
+  const upCount = list.filter((b) => !b.disabled && b.online && b.connected).length;
+  const downCount = list.filter((b) => !b.disabled && !b.online).length;
+  const offCount = list.filter((b) => b.disabled).length;
+  hdr.textContent = list.length > 0
+    ? `INDIVIDUAL RENDER TELEGRAM MACHINES (${list.length} TOTAL • ${upCount} ONLINE • ${downCount} OFFLINE • ${offCount} OFF) — CLICK ANY NODE TO INSPECT / TOGGLE ON-OFF`
+    : 'INDIVIDUAL RENDER TELEGRAM MACHINES (0 CONFIGURED)';
+  nodesLayer.appendChild(hdr);
+
+  if (list.length === 0) {
+    const g = makeEl('g', { transform: `translate(330, ${startY})` });
+    g.appendChild(makeEl('rect', { width: 340, height: 64, rx: 12, ry: 12, fill: '#0d1018', stroke: 'rgba(148,163,184,0.35)', 'stroke-dasharray': '6 4', 'stroke-width': 1.5 }));
+    const t = makeEl('text', { x: 170, y: 28, 'text-anchor': 'middle', class: 'node-title' });
+    t.textContent = 'No Render Bridges Configured';
+    const sub = makeEl('text', { x: 170, y: 47, 'text-anchor': 'middle', class: 'node-sub' });
+    sub.textContent = 'Add TG_BRIDGE_URL_1, _2... on Worker vk';
+    g.appendChild(t);
+    g.appendChild(sub);
+    nodesLayer.appendChild(g);
+    return;
+  }
+
+  const hubX = 665;
+  const hubY = 524;
+
+  list.forEach((b, idx) => {
+    const r = Math.floor(idx / 4);
+    const c = idx % 4;
+    const rowItems = Math.min(4, list.length - r * 4);
+    const rowWidth = rowItems * cardW + (rowItems - 1) * gapX;
+    const rowStartX = Math.round((1000 - rowWidth) / 2);
+    const x = rowStartX + c * (cardW + gapX);
+    const y = startY + r * (cardH + gapY);
+
+    const role = String(b.role || 'offline');
+    const stClass =
+      role === 'fastest' ? 'st-ok'
+      : role === 'standby' ? 'st-standby'
+      : role === 'cooldown' ? 'st-warn'
+      : role === 'disabled' ? 'st-disabled'
+      : 'st-err';
+
+    const edgeColor =
+      role === 'fastest' ? 'rgba(16,185,129,0.72)'
+      : role === 'standby' ? 'rgba(34,211,238,0.52)'
+      : role === 'cooldown' ? 'rgba(245,158,11,0.75)'
+      : role === 'disabled' ? 'rgba(148,163,184,0.28)'
+      : 'rgba(244,63,94,0.82)';
+
+    const targetX = x + cardW / 2;
+    const midY = r === 0 ? hubY + 22 : y - 10;
+    const path = makeEl('path', {
+      d: `M ${hubX} ${hubY} C ${hubX} ${midY}, ${targetX} ${midY}, ${targetX} ${y}`,
+      fill: 'none',
+      stroke: edgeColor,
+      'stroke-width': role === 'fastest' ? '2.6' : '1.9',
+    });
+    if (role === 'offline' || role === 'disconnected' || role === 'cooldown' || role === 'disabled') {
+      path.setAttribute('stroke-dasharray', role === 'disabled' ? '4 5' : '7 5');
+      if (role !== 'disabled') {
+        path.style.animation = 'dash 0.8s linear infinite';
+      }
+    }
+    edgesLayer.appendChild(path);
+
+    const nodeKey = `bridge:${b.id}`;
+    const g = makeEl('g', {
+      class: `node-group ${stClass}${selectedNode === nodeKey ? ' selected' : ''}`,
+      'data-node': nodeKey,
+      transform: `translate(${x}, ${y})`,
+    });
+    g.appendChild(makeEl('rect', { class: 'node-box', width: cardW, height: cardH }));
+
+    const dotColor =
+      role === 'fastest' ? '#10b981'
+      : role === 'standby' ? '#22d3ee'
+      : role === 'cooldown' ? '#f59e0b'
+      : role === 'disabled' ? '#64748b'
+      : '#f43f5e';
+    g.appendChild(makeEl('circle', { class: 'render-node-dot', cx: cardW - 16, cy: 18, r: 5, fill: dotColor }));
+
+    const title = makeEl('text', { class: 'node-title', x: 12, y: 23 });
+    title.textContent = String(b.name || b.id).slice(0, 22);
+    g.appendChild(title);
+
+    const host = makeEl('text', { class: 'node-sub', x: 12, y: 40 });
+    const rawHost = String(b.host || '');
+    host.textContent = rawHost.length > 30 ? `${rawHost.slice(0, 27)}…` : (rawHost || b.kind);
+    g.appendChild(host);
+
+    const stat = makeEl('text', { class: 'node-stat', x: 12, y: 58 });
+    if (role === 'disabled') {
+      stat.textContent = '⊘ OFF (MANUAL) — Click to ON';
+    } else if (role === 'offline') {
+      stat.textContent = `✕ OFFLINE • ${String(b.lastError || 'down').slice(0, 18)}`;
+    } else if (role === 'disconnected') {
+      stat.textContent = '✕ MTPROTO DISCONNECTED';
+    } else if (role === 'cooldown') {
+      stat.textContent = `▲ COOLDOWN ${b.cooldownSec || 0}s • ${b.latencyMs ?? '—'}ms`;
+    } else {
+      const mbpsTxt = b.ewmaMbps != null ? ` • ${b.ewmaMbps}Mb/s` : '';
+      stat.textContent = `● ${role === 'fastest' ? 'FASTEST' : 'STANDBY'} • ${b.latencyMs ?? '—'}ms${mbpsTxt}`;
+    }
+    g.appendChild(stat);
+
+    g.addEventListener('click', () => renderInspector(nodeKey));
+    nodesLayer.appendChild(g);
+  });
+}
+
 function renderInspector(nodeId) {
   selectedNode = nodeId;
   document.querySelectorAll('.node-group').forEach((g) => g.classList.toggle('selected', g.dataset.node === nodeId));
+  const d = liveData;
+  const actionsEl = document.getElementById('insActions');
+  const pillEl = document.getElementById('insPill');
+  actionsEl.innerHTML = '';
+
+  if (String(nodeId).startsWith('bridge:')) {
+    const bid = String(nodeId).slice('bridge:'.length);
+    const b = (Array.isArray(d?.tgBridges) ? d.tgBridges : []).find((x) => x.id === bid);
+    if (!b) {
+      return renderInspector('tg');
+    }
+    const role = String(b.role || 'offline');
+    document.getElementById('insTitle').textContent = b.name || bid;
+    document.getElementById('insDesc').textContent = b.disabled
+      ? 'Indha Render node ah neenga manually OFF pannirukkeenga. Router idhuku traffic anuppaadhu & Cron ping pannaadhu (Render sleep aagalam).'
+      : b.online && b.connected
+      ? 'Live Telegram MTProto stream bridge. Speed-based router automatic-ah fastest healthy Render ku traffic anuppum.'
+      : 'Indha Render machine ippo OFFLINE / unreachable / disconnected. Cloudflare Worker automatic-ah matha healthy Render machine ku failover pannidum!';
+    document.getElementById('insRisk').textContent = b.disabled
+      ? 'Turn ON click pannina udane indha Render node speed pool la join aagum.'
+      : b.online
+      ? 'Render free tier: 100 GB/month per account/workspace. Separate unique TG_SESSION mandatory!'
+      : `Last Error: ${b.lastError || 'offline'}. Check Render dashboard logs, wake sleep state, and verify TG_SESSION is unique.`;
+    pillEl.className = `pill ${role === 'fastest' || role === 'standby' ? 'ok' : role === 'cooldown' ? 'warn' : role === 'disabled' ? '' : 'err'}`;
+    pillEl.textContent = role === 'disabled' ? 'OFF (MANUAL)' : role.toUpperCase();
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `bridge-toggle-btn ${b.disabled ? 'on' : 'off'}`;
+    btn.textContent = b.disabled ? `▶ Turn ON ${b.name}` : `⊘ Turn OFF ${b.name}`;
+    btn.addEventListener('click', () => toggleRenderBridge(b.id, b.name, !b.disabled));
+    actionsEl.appendChild(btn);
+
+    const rows = [
+      ['Role', role === 'disabled' ? 'OFF (MANUAL)' : role.toUpperCase()],
+      ['Host', b.host || '—'],
+      ['HTTP Status', b.disabled ? 'Paused (Manual OFF)' : (b.online ? 'ONLINE' : 'OFFLINE')],
+      ['MTProto TG', b.disabled ? 'Paused' : (b.connected ? 'CONNECTED' : 'DISCONNECTED')],
+      ['Ping RTT', b.latencyMs != null ? `${b.latencyMs} ms` : '—'],
+      ['EWMA Latency', b.ewmaLatencyMs != null ? `${b.ewmaLatencyMs} ms` : '—'],
+      ['Net Speed', b.ewmaMbps != null ? `${b.ewmaMbps} Mbps` : 'No sample yet'],
+      ['Active Streams', String(b.inFlight || 0)],
+      ['Cooldown', b.cooldownSec > 0 ? `${b.cooldownSec}s` : 'None'],
+      ['OK / Fail', `${b.successCount || 0} / ${b.failCount || 0}`],
+    ];
+    if (b.lastError && !b.disabled) rows.push(['Last Error', b.lastError]);
+    document.getElementById('insMetrics').innerHTML = rows.map(([k, v]) => `<div class="kv"><span>${escHtml(k)}</span><span>${escHtml(v)}</span></div>`).join('');
+    return;
+  }
+
   const info = NODE_INFO[nodeId] || NODE_INFO.cf;
   document.getElementById('insTitle').textContent = info.title;
   document.getElementById('insDesc').textContent = info.desc;
   document.getElementById('insRisk').textContent = info.risk;
+  pillEl.className = 'pill ok';
+  pillEl.textContent = 'ONLINE';
 
-  const d = liveData;
   const rows = [];
   if (nodeId === 'cf') {
     rows.push(
@@ -1254,7 +1545,9 @@ function renderInspector(nodeId) {
     );
   } else if (nodeId === 'tg') {
     const list = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
-    rows.push(['Pool Size', `${list.length} bridge(s)`], ['Fastest Active', String(d?.activeTgBridge || 'none')]);
+    const onCnt = list.filter((x) => !x.disabled && x.online && x.connected).length;
+    const offCnt = list.filter((x) => x.disabled).length;
+    rows.push(['Pool Size', `${list.length} (${onCnt} UP • ${offCnt} OFF)`], ['Fastest Active', String(d?.activeTgBridge || 'none')]);
     list.forEach((b) => {
       rows.push([b.name, `${String(b.role).toUpperCase()} • ${b.latencyMs ?? '—'}ms${b.ewmaMbps ? ` • ${b.ewmaMbps}Mbps` : ''}`]);
     });
@@ -1271,9 +1564,9 @@ function renderInspector(nodeId) {
   m.innerHTML = rows.map(([k, v]) => `<div class="kv"><span>${escHtml(k)}</span><span>${escHtml(v)}</span></div>`).join('');
 }
 
-async function refreshLive() {
+async function refreshLive(forceFresh) {
   try {
-    const res = await fetch('/api/system/status', { cache: 'no-store' });
+    const res = await fetch(forceFresh ? '/api/system/status?fresh=1' : '/api/system/status', { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const next = await res.json();
     const nowT = Date.now();

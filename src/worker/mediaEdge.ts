@@ -1,6 +1,7 @@
 import vaultData from './vault.json';
 import {
   DEFAULT_MONTHLY_R2_LIMIT,
+  getDisabledTgBridges,
   getR2QuotaStatus,
   recordR2LruMiss,
   recordR2Request,
@@ -699,9 +700,10 @@ async function fetchUpstreamBlock(
     // Dynamic N-Bridge Speed-Based Router:
     // Automatically picks the fastest healthy Render bridge using EWMA latency + real MB/s throughput
     // + active concurrency load balancing. Instantly fails over across ALL configured bridges on error!
-    const candidates = rankTgBridges(env);
+    const disabledUrls = await getDisabledTgBridges(env?.R2_QUOTA);
+    const candidates = rankTgBridges(env, disabledUrls);
     if (candidates.length === 0) {
-      throw new Error('TG_BRIDGE_NOT_CONFIGURED');
+      throw new Error(disabledUrls.size > 0 ? 'ALL_TG_BRIDGES_DISABLED' : 'TG_BRIDGE_NOT_CONFIGURED');
     }
 
     let lastErr: unknown = null;

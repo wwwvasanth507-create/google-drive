@@ -3,7 +3,7 @@ import { handleTelegramRequest, type TelegramEnv } from './telegramWs';
 import { handleCatalogApiRequest, type CatalogEnv } from './catalogApi';
 import { handleSystemStatusRequest } from './systemStatus';
 import { handleR2MetaAdminRequest, type R2MetaEnv } from './r2Meta';
-import { recordCronRun } from './r2Quota';
+import { getDisabledTgBridges, recordCronRun } from './r2Quota';
 import { recordBridgeHealthProbe, resolveConfiguredTgBridges } from './tgBridges';
 export { R2QuotaCounter } from './r2Quota';
 
@@ -202,9 +202,11 @@ export default {
     ctx.waitUntil(
       (async () => {
         let ok = true;
-        if (bridges.length > 0) {
+        const disabledUrls = await getDisabledTgBridges(env.R2_QUOTA, true);
+        const enabledBridges = bridges.filter((b) => !disabledUrls.has(b.url));
+        if (enabledBridges.length > 0) {
           const results = await Promise.all(
-            bridges.map(async (b) => {
+            enabledBridges.map(async (b) => {
               const t0 = Date.now();
               try {
                 const res = await fetch(`${b.url}/health`, {

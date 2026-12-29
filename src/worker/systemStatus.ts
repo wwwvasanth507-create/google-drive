@@ -3,9 +3,11 @@ import {
   R2_CACHE_MAX_BYTES,
   R2_META_MAX_BYTES,
   getCronStatus,
+  getDisabledTgBridges,
   getR2LruStatus,
   getR2MetaUsageStatus,
   getR2QuotaStatus,
+  setTgBridgeDisabled,
 } from './r2Quota';
 import { readR2MetaJson } from './r2Meta';
 import type { MediaEnv } from './mediaEdge';
@@ -19,7 +21,24 @@ import {
 
 const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
 
-export interface SystemStatusEnv extends MediaEnv, CatalogEnv {}
+export interface SystemStatusEnv extends MediaEnv, CatalogEnv {
+  ADMIN_SYNC_KEY?: string;
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function safeHostOf(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).host;
+  } catch {
+    return rawUrl;
+  }
+}
 
 interface ProbeResult {
   configured: boolean;
@@ -61,11 +80,80 @@ export async function handleSystemStatusRequest(
   env: SystemStatusEnv
 ): Promise<Response | null> {
   const url = new URL(request.url);
+
+  // Admin-gated live ON/OFF toggle for individual Render TG bridges (persisted in DO, zero GitHub commits!)
+  if (url.pathname === '/api/admin/tg-bridge/toggle') {
+    if (request.method !== 'POST') {
+      return new Response(JSON.stringify({ ok: false, error: 'Method not allowed' }), {
+        status: 405,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    const adminKey = String(env.ADMIN_SYNC_KEY || '').trim();
+    const pcKey = String(env.PC_NODE_KEY || '').trim();
+    const provided = String(request.headers.get('X-Lumina-Admin-Key') || '').trim();
+    const authorized =
+      Boolean(provided) &&
+      ((Boolean(adminKey) && constantTimeEquals(provided, adminKey)) ||
+        (Boolean(pcKey) && constantTimeEquals(provided, pcKey)));
+    if (!adminKey && !pcKey) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Set ADMIN_SYNC_KEY or PC_NODE_KEY on Worker vk first.' }),
+        { status: 500, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (!authorized) {
+      return new Response(JSON.stringify({ ok: false, error: 'Invalid admin key.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      id?: string;
+      name?: string;
+      disabled?: boolean;
+    };
+    const allBridges = resolveConfiguredTgBridges(env);
+    const target = allBridges.find(
+      (b) => (body.id && b.id === body.id) || (body.name && b.name === body.name)
+    );
+    if (!target) {
+      return new Response(JSON.stringify({ ok: false, error: 'Render bridge not found.' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    const wantDisabled = Boolean(body.disabled);
+    const res = await setTgBridgeDisabled(env.R2_QUOTA, target.url, wantDisabled);
+    if (!res.ok) {
+      return new Response(JSON.stringify({ ok: false, error: res.error || 'Toggle failed' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    // Clear cache immediately so /architecture.html reflects ON/OFF right away
+    statusCache = null;
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        id: target.id,
+        name: target.name,
+        disabled: wantDisabled,
+        disabledCount: res.disabledUrls.length,
+      }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      }
+    );
+  }
+
   if (url.pathname !== '/api/system/status') return null;
   if (request.method !== 'GET') return null;
 
   const now = Date.now();
-  if (statusCache && now < statusCache.expiresAt && !url.searchParams.has('fresh')) {
+  const bypassCache = url.searchParams.has('fresh');
+  if (statusCache && now < statusCache.expiresAt && !bypassCache) {
     return new Response(statusCache.body, {
       status: 200,
       headers: {
@@ -83,6 +171,7 @@ export async function handleSystemStatusRequest(
   const allBridges = resolveConfiguredTgBridges(env);
   const renderBridges = allBridges.filter((b) => b.kind === 'render');
   const pcBridgeCfg = allBridges.find((b) => b.kind === 'pc') || null;
+  const disabledUrls = await getDisabledTgBridges(env.R2_QUOTA, bypassCache);
 
   const [lru, metaUsage, cronStatus, r2MetaHead, pcPing, pcMetaPing, bridgePings, metaPing] = await Promise.all([
     getR2LruStatus(env.R2_QUOTA),
@@ -97,10 +186,17 @@ export async function handleSystemStatusRequest(
       : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
     Promise.all(
       allBridges.map(async (b) => {
+        if (disabledUrls.has(b.url)) {
+          return {
+            bridge: b,
+            disabled: true,
+            res: { ok: false, latencyMs: 0, err: 'disabled-manually', json: undefined },
+          };
+        }
         const res = await pingJson(`${b.url}/health`, b.kind === 'pc' ? 1500 : 2500);
         const connected = res.json ? res.json.connected !== false : res.ok;
         recordBridgeHealthProbe(b, res.ok && connected, res.latencyMs, res.status, res.err);
-        return { bridge: b, res };
+        return { bridge: b, disabled: false, res };
       })
     ),
     pingJson(`${REPO_RAW_BASE}/public/data/meta.json?t=${Math.floor(now / 30000)}`, 2500),
@@ -162,7 +258,7 @@ export async function handleSystemStatusRequest(
       : undefined,
   };
 
-  const rankedUrls = rankTgBridges(env).map((b) => b.url);
+  const rankedUrls = rankTgBridges(env, disabledUrls).map((b) => b.url);
   const pingByUrl = new Map(bridgePings.map((p) => [p.bridge.url, p.res]));
   const onlineRanked = rankedUrls.filter((u) => {
     const r = pingByUrl.get(u);
@@ -171,12 +267,15 @@ export async function handleSystemStatusRequest(
   const fastestOnlineUrl = onlineRanked[0] || '';
 
   const tgBridges = allBridges.map((b) => {
+    const isDisabled = disabledUrls.has(b.url);
     const r = pingByUrl.get(b.url);
     const stats = getBridgeStats(b.url);
-    const connected = Boolean(r?.json?.connected);
-    const online = Boolean(r?.ok);
-    const cooldownSec = stats.cooldownUntil > now ? Math.ceil((stats.cooldownUntil - now) / 1000) : 0;
-    const role = !online
+    const connected = !isDisabled && Boolean(r?.json?.connected);
+    const online = !isDisabled && Boolean(r?.ok);
+    const cooldownSec = !isDisabled && stats.cooldownUntil > now ? Math.ceil((stats.cooldownUntil - now) / 1000) : 0;
+    const role = isDisabled
+      ? 'disabled'
+      : !online
       ? 'offline'
       : !connected
       ? 'disconnected'
@@ -188,17 +287,20 @@ export async function handleSystemStatusRequest(
     return {
       id: b.id,
       name: b.name,
+      host: safeHostOf(b.url),
       kind: b.kind,
+      disabled: isDisabled,
       online,
       connected,
-      dialogsLoaded: Boolean(r?.json?.dialogsLoaded),
-      latencyMs: r ? r.latencyMs : null,
+      dialogsLoaded: !isDisabled && Boolean(r?.json?.dialogsLoaded),
+      latencyMs: !isDisabled && r ? r.latencyMs : null,
       ewmaLatencyMs: stats.ewmaLatencyMs !== null ? Math.round(stats.ewmaLatencyMs) : null,
       ewmaMbps: stats.ewmaMbps !== null ? Math.round(stats.ewmaMbps * 10) / 10 : null,
-      inFlight: stats.inFlight,
+      inFlight: isDisabled ? 0 : stats.inFlight,
       cooldownSec,
       successCount: stats.successCount,
       failCount: stats.failCount,
+      lastError: isDisabled ? 'Turned OFF manually' : online && connected ? '' : String(r?.err || stats.lastError || 'offline'),
       role,
     };
   });
@@ -206,26 +308,29 @@ export async function handleSystemStatusRequest(
   const fastestRender =
     tgBridges.find((b) => b.kind === 'render' && b.role === 'fastest') ||
     tgBridges.find((b) => b.kind === 'render' && b.online) ||
+    tgBridges.find((b) => b.kind === 'render' && !b.disabled) ||
     tgBridges.find((b) => b.kind === 'render') ||
     null;
 
+  const disabledCount = tgBridges.filter((b) => b.disabled).length;
   const tgBridge: ProbeResult = {
     configured: renderBridges.length > 0,
-    online: tgBridges.some((b) => b.kind === 'render' && b.online),
-    latencyMs: fastestRender ? fastestRender.latencyMs : null,
+    online: tgBridges.some((b) => b.kind === 'render' && b.online && !b.disabled),
+    latencyMs: fastestRender && !fastestRender.disabled ? fastestRender.latencyMs : null,
     detail:
       renderBridges.length === 0
-        ? 'No Render TG bridge configured (set TG_BRIDGES_JSON / TG_BRIDGE_URLS / TG_BRIDGE_URL)'
-        : `${onlineRanked.length}/${allBridges.length} bridges healthy • speed-based auto-switch active`,
+        ? 'No Render TG bridge configured (set TG_BRIDGES_JSON / TG_BRIDGE_URLS / TG_BRIDGE_URL_1)'
+        : `${onlineRanked.length}/${allBridges.length} healthy${disabledCount > 0 ? ` • ${disabledCount} manually OFF` : ''} • speed-based auto-switch active`,
     extra: fastestRender
       ? {
           connected: fastestRender.connected,
           dialogsLoaded: fastestRender.dialogsLoaded,
           poolSize: renderBridges.length,
-          fastestName: fastestRender.name,
-          fastestMbps: fastestRender.ewmaMbps,
+          disabledCount,
+          fastestName: fastestRender.disabled ? '' : fastestRender.name,
+          fastestMbps: fastestRender.disabled ? null : fastestRender.ewmaMbps,
         }
-      : { poolSize: renderBridges.length },
+      : { poolSize: renderBridges.length, disabledCount },
   };
 
   const pcTgStatus = pcBridgeCfg ? tgBridges.find((b) => b.id === pcBridgeCfg.id) : null;
@@ -274,25 +379,39 @@ export async function handleSystemStatusRequest(
       text: 'MEDIA_BUCKET binding not attached in wrangler.jsonc yet — running Edge Cache only until R2 bucket is bound.',
     });
   }
-  const disconnectedBridges = tgBridges.filter((b) => b.online && !b.connected);
-  const offlineBridges = tgBridges.filter((b) => !b.online);
+  const disabledBridges = tgBridges.filter((b) => b.disabled);
+  const disconnectedBridges = tgBridges.filter((b) => !b.disabled && b.online && !b.connected);
+  const offlineBridges = tgBridges.filter((b) => !b.disabled && !b.online);
   if (allBridges.length === 0) {
     issues.push({
       severity: 'warn',
       component: 'Telegram Pool',
-      text: 'No Telegram bridges configured. Set TG_BRIDGES_JSON, TG_BRIDGE_URLS, or TG_BRIDGE_URL on vk Worker.',
+      text: 'No Telegram bridges configured. Set TG_BRIDGES_JSON, TG_BRIDGE_URLS, or TG_BRIDGE_URL_1 on vk Worker.',
+    });
+  } else if (disabledBridges.length === allBridges.length) {
+    issues.push({
+      severity: 'warn',
+      component: 'Telegram Pool',
+      text: `All ${allBridges.length} Render bridge(s) are manually turned OFF. Click any Render node to turn ON.`,
     });
   } else if (onlineRanked.length === 0) {
     issues.push({
       severity: 'error',
       component: 'Telegram Pool',
-      text: `All ${allBridges.length} Telegram bridge(s) are sleeping or disconnected. Cron (${cronStatus.expr || '*/10 * * * *'}) will keep pinging them.`,
+      text: `All enabled Telegram bridge(s) are OFFLINE or disconnected (${offlineBridges.map((b) => b.name).join(', ')}). Cron (${cronStatus.expr || '*/10 * * * *'}) will keep pinging them.`,
     });
   } else if (offlineBridges.length > 0) {
     issues.push({
       severity: 'warn',
       component: 'Telegram Pool',
-      text: `${offlineBridges.length}/${allBridges.length} bridge(s) offline (${offlineBridges.map((b) => b.name).join(', ')}). Fastest healthy node is serving automatically.`,
+      text: `${offlineBridges.length} enabled Render bridge(s) OFFLINE: ${offlineBridges.map((b) => `${b.name} (${b.lastError || 'offline'})`).join(', ')}. Fastest healthy node is serving automatically.`,
+    });
+  }
+  if (disabledBridges.length > 0 && disabledBridges.length < allBridges.length) {
+    issues.push({
+      severity: 'info',
+      component: 'Telegram Pool',
+      text: `${disabledBridges.length} bridge(s) manually turned OFF: ${disabledBridges.map((b) => b.name).join(', ')}.`,
     });
   }
   if (disconnectedBridges.length > 0) {
