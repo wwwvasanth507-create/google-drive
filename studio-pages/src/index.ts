@@ -1,4 +1,10 @@
 export interface StudioEnv {
+  PC_NODE_URL?: string;
+  PC_NODE_KEY?: string;
+  R2_SYNC_URL?: string;
+  ADMIN_SYNC_KEY?: string;
+  SESSION_SECRET?: string;
+  ALLOW_GITHUB_STORAGE?: string;
   GITHUB_TOKEN?: string;
   STUDIO_PASSCODE?: string;
   GITHUB_OWNER?: string;
@@ -106,14 +112,30 @@ const BROWSER_UA =
 const YT_ANDROID_UA = 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip';
 
 function getRepoConfig(env: StudioEnv) {
+  const siteUrl = (env.SITE_URL || DEFAULT_SITE_URL).trim().replace(/\/+$/, '');
+  const pcNodeUrl = (env.PC_NODE_URL || '').trim().replace(/\/+$/, '');
+  const pcNodeKey = (env.PC_NODE_KEY || '').trim();
+  const r2SyncUrl = (env.R2_SYNC_URL || siteUrl).trim().replace(/\/+$/, '');
+  const adminSyncKey = (env.ADMIN_SYNC_KEY || pcNodeKey).trim();
+  const token = (env.GITHUB_TOKEN || '').trim();
+  const passcode = (env.STUDIO_PASSCODE || '').trim();
+  const allowGithub = env.ALLOW_GITHUB_STORAGE === '1';
+  const sessionSalt = (env.SESSION_SECRET || pcNodeKey || token).trim();
   return {
     owner: (env.GITHUB_OWNER || DEFAULT_OWNER).trim(),
     repo: (env.GITHUB_REPO || DEFAULT_REPO).trim(),
     branch: (env.GITHUB_BRANCH || DEFAULT_BRANCH).trim(),
-    token: (env.GITHUB_TOKEN || '').trim(),
-    passcode: (env.STUDIO_PASSCODE || '').trim(),
-    siteUrl: (env.SITE_URL || DEFAULT_SITE_URL).trim().replace(/\/+$/, ''),
+    token,
+    passcode,
+    siteUrl,
     studioUrl: DEFAULT_STUDIO_URL,
+    pcNodeUrl,
+    pcNodeKey,
+    r2SyncUrl,
+    adminSyncKey,
+    allowGithub,
+    storageMode: pcNodeUrl || !allowGithub ? ('pc-db' as const) : ('github' as const),
+    sessionSalt,
   };
 }
 
@@ -248,7 +270,7 @@ function getCookie(request: Request, name: string): string | null {
 
 async function isAuthorized(request: Request, env: StudioEnv): Promise<boolean> {
   const cfg = getRepoConfig(env);
-  if (!cfg.passcode || !cfg.token) return false;
+  if (!cfg.passcode || !cfg.sessionSalt) return false;
 
   const auth = request.headers.get('Authorization') || '';
   if (auth.startsWith('Bearer ')) {
@@ -258,7 +280,7 @@ async function isAuthorized(request: Request, env: StudioEnv): Promise<boolean> 
 
   const cookieVal = getCookie(request, SESSION_COOKIE);
   if (!cookieVal) return false;
-  return verifySessionToken(cookieVal, cfg.passcode, cfg.token);
+  return verifySessionToken(cookieVal, cfg.passcode, cfg.sessionSalt);
 }
 
 function githubHeaders(token: string, accept = 'application/vnd.github+json'): HeadersInit {
@@ -469,6 +491,50 @@ function buildStudioShardsMap(
   return files;
 }
 
+interface PendingPcPayload {
+  catalog: CatalogDatabase;
+  vault: VaultDatabase;
+  prevShards?: Map<string, string>;
+  nextShards: Map<string, string>;
+}
+
+const pendingPcWrites = new WeakMap<object, PendingPcPayload>();
+
+async function mirrorShardsToR2(
+  r2SyncUrl: string,
+  adminSyncKey: string,
+  prevShards: Map<string, string> | undefined,
+  nextShards: Map<string, string>
+): Promise<void> {
+  if (!r2SyncUrl || !adminSyncKey) return;
+  const ops: Array<{ path: string; content?: string; delete?: boolean }> = [];
+  for (const [p, content] of nextShards.entries()) {
+    if (!prevShards || prevShards.get(p) !== content) {
+      ops.push({ path: p, content });
+    }
+  }
+  if (prevShards) {
+    for (const prevPath of prevShards.keys()) {
+      if (!nextShards.has(prevPath)) {
+        ops.push({ path: prevPath, delete: true });
+      }
+    }
+  }
+  const chunkSize = 40;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const batch = ops.slice(i, i + chunkSize);
+    await fetch(`${r2SyncUrl}/api/admin/r2-meta/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Lumina-Admin-Key': adminSyncKey,
+      },
+      body: JSON.stringify({ files: batch }),
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => {});
+  }
+}
+
 async function readRepoDatabase(env: StudioEnv): Promise<{
   catalog: CatalogDatabase;
   vault: VaultDatabase;
@@ -476,7 +542,56 @@ async function readRepoDatabase(env: StudioEnv): Promise<{
   commitMessage: string;
   commitDate: string;
 }> {
-  const { owner, repo, branch, token } = getRepoConfig(env);
+  const cfg = getRepoConfig(env);
+
+  // Default: Home PC Database (ZERO GitHub commits, GitHub stays code-only!)
+  if (cfg.storageMode === 'pc-db') {
+    if (!cfg.pcNodeUrl || !cfg.pcNodeKey) {
+      throw new Error(
+        'Home PC Database is not configured yet. Set PC_NODE_URL and PC_NODE_KEY on lumina-studio (GitHub commits are disabled).'
+      );
+    }
+    let res: Response;
+    try {
+      res = await fetch(`${cfg.pcNodeUrl}/export`, {
+        method: 'GET',
+        headers: {
+          'X-Lumina-PC-Key': cfg.pcNodeKey,
+          'Cache-Control': 'no-cache',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      throw new Error(
+        'Home PC Database is offline or unreachable. Turn on your PC + cloudflared tunnel to save changes (GitHub commits are disabled).'
+      );
+    }
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '');
+      throw new Error(`Home PC Database error (${res.status}): ${errTxt.slice(0, 180)}`);
+    }
+    const payload = (await res.json()) as {
+      catalog?: CatalogDatabase;
+      vault?: VaultDatabase;
+      headSha?: string;
+      commitMessage?: string;
+      commitDate?: string;
+    };
+    const catalog = payload.catalog || { version: '1.0.0', items: [] };
+    const vault = payload.vault || {};
+    if (!Array.isArray(catalog.items)) catalog.items = [];
+    shardSnapshots.set(catalog, buildStudioShardsMap(catalog, vault));
+    return {
+      catalog,
+      vault,
+      headSha: payload.headSha || `pc-${catalog.version || '1.0.0'}`,
+      commitMessage: payload.commitMessage || 'Home PC SQLite DB',
+      commitDate: payload.commitDate || new Date().toISOString(),
+    };
+  }
+
+  // Legacy opt-in GitHub mode (only when ALLOW_GITHUB_STORAGE=1 AND PC_NODE_URL is unset)
+  const { owner, repo, branch, token } = cfg;
   if (!token) throw new Error('GITHUB_TOKEN is not configured');
 
   const [catalogRaw, vaultRaw, commitInfo] = await Promise.all([
@@ -514,7 +629,76 @@ async function commitAtomicFiles(
   files: GitFileWrite[],
   message: string
 ): Promise<{ sha: string }> {
-  const { owner, repo, branch, token } = getRepoConfig(env);
+  const cfg = getRepoConfig(env);
+
+  // Default: Save directly to Home PC SQLite DB + best-effort R2 shard mirror (NO GitHub commits!)
+  if (cfg.storageMode === 'pc-db') {
+    if (!cfg.pcNodeUrl || !cfg.pcNodeKey) {
+      throw new Error(
+        'Home PC Database is not configured. Set PC_NODE_URL and PC_NODE_KEY on lumina-studio.'
+      );
+    }
+
+    // 1. Upload any poster images directly to Home PC disk (lumina-data/posters/)
+    const posterFiles = files.filter((f) => !f.delete && f.encoding === 'base64' && f.path.startsWith('public/posters/'));
+    for (const pf of posterFiles) {
+      const filename = pf.path.slice('public/posters/'.length);
+      const upRes = await fetch(`${cfg.pcNodeUrl}/posters/${encodeURIComponent(filename)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Lumina-PC-Key': cfg.pcNodeKey,
+        },
+        body: JSON.stringify({ base64: pf.content }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!upRes.ok) {
+        const errTxt = await upRes.text().catch(() => '');
+        throw new Error(`Failed saving poster to PC (${upRes.status}): ${errTxt.slice(0, 140)}`);
+      }
+    }
+
+    // 2. Push catalog, vault, meta, and changelog entry atomically into Home PC SQLite DB
+    const pending = pendingPcWrites.get(files);
+    if (!pending) {
+      throw new Error('Missing PC database payload snapshot for commit.');
+    }
+    const { catalog, vault, prevShards, nextShards } = pending;
+    const pushRes = await fetch(`${cfg.pcNodeUrl}/sync/push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Lumina-PC-Key': cfg.pcNodeKey,
+      },
+      body: JSON.stringify({
+        replaceAll: true,
+        allowEmpty: true,
+        message,
+        meta: {
+          version: catalog.version,
+          streamBaseUrl: catalog.streamBaseUrl,
+          heroTitle: catalog.heroTitle,
+          heroSlugs: catalog.heroSlugs,
+          siteConfig: catalog.siteConfig,
+        },
+        items: catalog.items || [],
+        vault: vault || {},
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!pushRes.ok) {
+      const errTxt = await pushRes.text().catch(() => '');
+      throw new Error(`Home PC Database save failed (${pushRes.status}): ${errTxt.slice(0, 200)}`);
+    }
+    const result = (await pushRes.json().catch(() => ({}))) as { sha?: string };
+
+    // 3. Best-effort sync of changed shards to Cloudflare R2 (24/7 failover if PC loses power — NO GitHub!)
+    await mirrorShardsToR2(cfg.r2SyncUrl, cfg.adminSyncKey, prevShards, nextShards);
+
+    return { sha: result.sha || `pc-${catalog.version}` };
+  }
+
+  const { owner, repo, branch, token } = cfg;
   if (!token) throw new Error('GITHUB_TOKEN is not configured');
   const base = `https://api.github.com/repos/${owner}/${repo}`;
 
@@ -1119,6 +1303,7 @@ function buildCatalogAndVaultWrites(
   }
 
   writes.push(...extraFiles);
+  pendingPcWrites.set(writes, { catalog, vault, prevShards, nextShards });
   return writes;
 }
 
@@ -1257,7 +1442,12 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
 
     if (request.method === 'GET' && path === '/api/health') {
       const missing: string[] = [];
-      if (!cfg.token) missing.push('GITHUB_TOKEN');
+      if (cfg.storageMode === 'pc-db') {
+        if (!cfg.pcNodeUrl) missing.push('PC_NODE_URL');
+        if (!cfg.pcNodeKey) missing.push('PC_NODE_KEY');
+      } else {
+        if (!cfg.token) missing.push('GITHUB_TOKEN');
+      }
       if (!cfg.passcode) missing.push('STUDIO_PASSCODE');
       const authed = await isAuthorized(request, env);
       return json({
@@ -1265,6 +1455,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         configured: missing.length === 0,
         missing,
         authenticated: authed,
+        storageMode: cfg.storageMode,
         owner: cfg.owner,
         repo: cfg.repo,
         branch: cfg.branch,
@@ -1274,11 +1465,12 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
     }
 
     if (request.method === 'POST' && path === '/api/auth/login') {
-      if (!cfg.token || !cfg.passcode) {
-        return json(
-          { error: 'Cloudflare env vars GITHUB_TOKEN and STUDIO_PASSCODE must be set first.' },
-          500
-        );
+      if (!cfg.sessionSalt || !cfg.passcode) {
+        const hint =
+          cfg.storageMode === 'pc-db'
+            ? 'Cloudflare env vars PC_NODE_KEY (or SESSION_SECRET) and STUDIO_PASSCODE must be set first.'
+            : 'Cloudflare env vars GITHUB_TOKEN and STUDIO_PASSCODE must be set first.';
+        return json({ error: hint }, 500);
       }
       const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
       const rl = checkLoginRateLimit(clientIp);
@@ -1297,7 +1489,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       }
       loginFailures.delete(clientIp);
       const expMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
-      const token = await signSessionToken(cfg.passcode, cfg.token, expMs);
+      const token = await signSessionToken(cfg.passcode, cfg.sessionSalt, expMs);
       const secureFlag = url.protocol === 'https:' ? '; Secure' : '';
       return json(
         { ok: true },
@@ -1333,6 +1525,7 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
         headSha: db.headSha,
         commitMessage: db.commitMessage,
         commitDate: db.commitDate,
+        storageMode: cfg.storageMode,
         siteUrl: (db.catalog.siteConfig?.siteUrl || cfg.siteUrl || DEFAULT_SITE_URL).replace(/\/+$/, ''),
         studioUrl: cfg.studioUrl,
         diagnostics: computeDiagnostics(db.catalog, db.vault),
@@ -1355,6 +1548,26 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
     }
 
     if (request.method === 'GET' && path === '/api/commits') {
+      if (cfg.storageMode === 'pc-db') {
+        if (!cfg.pcNodeUrl || !cfg.pcNodeKey) {
+          return json({ error: 'PC_NODE_URL and PC_NODE_KEY must be set.' }, 500);
+        }
+        try {
+          const histRes = await fetch(`${cfg.pcNodeUrl}/history`, {
+            method: 'GET',
+            headers: { 'X-Lumina-PC-Key': cfg.pcNodeKey, 'Cache-Control': 'no-cache' },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!histRes.ok) {
+            const errTxt = await histRes.text().catch(() => '');
+            return json({ error: `Home PC history failed (${histRes.status}): ${errTxt.slice(0, 140)}` }, 502);
+          }
+          const data = (await histRes.json().catch(() => ({ commits: [] }))) as { commits?: unknown[] };
+          return json({ commits: Array.isArray(data.commits) ? data.commits : [] });
+        } catch {
+          return json({ error: 'Home PC Database is offline or unreachable.' }, 502);
+        }
+      }
       if (!cfg.token) return json({ error: 'GITHUB_TOKEN missing' }, 500);
       const commits = await ghFetchJson<
         Array<{
@@ -2250,6 +2463,12 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       for (const [p, content] of allShards.entries()) {
         writes.push({ path: p, content, encoding: 'utf-8' });
       }
+      pendingPcWrites.set(writes, {
+        catalog: db.catalog,
+        vault: db.vault,
+        prevShards: undefined,
+        nextShards: allShards,
+      });
       const commit = await commitAtomicFiles(
         env,
         writes,

@@ -842,20 +842,23 @@ function applyVisualState() {
       d?.r2Cache?.bound ? `● ${fmtBytes(r2MetaUsed + r2Used)} / 8 GB` : '○ STANDBY (2 GB buf)');
     if (d?.tgPcBridge?.online) {
       setNodeStatus('pctg', d.tgPcBridge.extra?.connected === false ? 'st-warn' : 'st-ok',
-        `● ${d.tgPcBridge.latencyMs}ms • PRIMARY`);
+        `● ${d.tgPcBridge.latencyMs}ms (OPTIONAL)`);
       setEdge('e-r2-pctg', 'active-green');
       setEdge('e-pctg-origin', 'active-green');
-      setEdge('e-r2-tg', ''); // Render resting in hot standby!
     } else if (d?.tgPcBridge?.configured) {
-      setNodeStatus('pctg', 'st-err', '✕ OFFLINE → RENDER');
+      setNodeStatus('pctg', 'st-err', '✕ OFFLINE → POOL');
       setEdge('e-r2-pctg', 'active-red');
       setEdge('e-r2-tg', 'active-amber');
     } else {
-      setNodeStatus('pctg', 'st-off', '○ NOT LINKED');
+      setNodeStatus('pctg', 'st-off', '○ DB-ONLY PC');
     }
+    const poolList = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
+    const poolOnline = poolList.filter((b) => b.online && b.connected).length;
     if (d?.tgBridge?.online) {
+      const fName = d.tgBridge.extra?.fastestName || d.activeTgBridge || 'render';
+      const fMbps = d.tgBridge.extra?.fastestMbps;
       setNodeStatus('tg', d.tgBridge.extra?.connected === false ? 'st-err' : 'st-ok',
-        `● ${d.tgBridge.latencyMs}ms • ${d?.tgPcBridge?.online ? 'STANDBY' : 'ACTIVE'}`);
+        `● ${poolOnline}/${poolList.length || 1} UP • ${fName} (${d.tgBridge.latencyMs}ms${fMbps ? ` • ${fMbps}Mb/s` : ''})`);
     } else if (d?.tgBridge?.configured) {
       setNodeStatus('tg', 'st-warn', '▲ SLEEP / SLOW');
       setEdge('e-r2-tg', 'active-amber');
@@ -1174,11 +1177,21 @@ function renderCapacityStudio() {
     ['R2 Free Ops (A / B)', '1M writes / 10M reads / mo', `${d.r2Cache?.missCount || 0} cache misses / ${d.r2Cache?.hitCount || 0} hits`, 'See CF Dashboard for exact ops', 'Tracked', 'Zero R2 LIST ops (DO ledger)', '<span class="tag info">LIVE</span>'],
     ['Durable Object (No D1!)', '100K req/day • 5 GB SQLite', `${(d.r2Cache?.entryCount || 0) + (d.r2Meta?.shardCount || 0) + 2} live keys`, 'See CF Dashboard for exact bytes', String(d.quota?.storage || 'DO'), 'Quota + LRU + Meta + Cron', '<span class="tag ok">ACTIVE</span>'],
     ['CF Cron Keep-Alive', 'Included in Workers Free', `${cronExpr} (${d.cron?.runCount || 0} runs)`, d.cron?.lastRunAt ? `Last: ${new Date(d.cron.lastRunAt).toLocaleTimeString()}` : 'Waiting', d.cron?.lastOk === false ? 'ERR' : 'OK', cronExpr.startsWith('*/1 ') ? 'Use */10 to cut 90% calls!' : 'Live from controller.cron', cronExpr.startsWith('*/1 ') ? '<span class="tag warn">TUNING</span>' : '<span class="tag ok">LIVE</span>'],
-    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GiB hard lock`, d.pcNode?.online ? fmtBytes(pcUsedB) : 'Offline', d.pcNode?.online ? fmtBytes(Math.max(0, pcMaxB - pcUsedB)) : '—', d.pcNode?.online ? pcPct.toFixed(3) + '%' : '—', 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
+    ['Home PC Disk Lock', `${d.pcNode?.extra?.maxDbGb || 150} GiB hard lock`, d.pcNode?.online ? fmtBytes(pcUsedB) : 'Offline', d.pcNode?.online ? fmtBytes(Math.max(0, pcMaxB - pcUsedB)) : '—', d.pcNode?.online ? pcPct.toFixed(3) + '%' : '—', d.pcNode?.online ? `WAL • ${d.pcNode.extra?.vaultCount ?? 0} vault • ${d.pcNode.extra?.posterCount ?? 0} posters • ${d.pcNode.extra?.changelogCount ?? 0} rev` : 'WAL + FULL (power-cut safe!)', d.pcNode?.online ? statusTag(pcPct) : '<span class="tag err">OFFLINE</span>'],
+    ['Studio Write Target', 'Zero GitHub commits', d.storageArchitecture?.studioWriteTarget === 'pc-db' ? 'Home PC SQLite DB' : 'Legacy GitHub', `Config: ${d.storageArchitecture?.liveConfigSource || 'default'}`, d.storageArchitecture?.r2FailoverSynced ? 'R2 OK' : 'No R2', d.pcNode?.extra?.lastCommitMessage ? `Last: ${d.pcNode.extra.lastCommitMessage}` : 'PC DB → R2 failover mirror', d.pcNode?.online ? '<span class="tag ok">PC-DB</span>' : '<span class="tag warn">PC OFF</span>'],
     ['Home PC Link (RTT live)', `${pcMbps} Mbps (your slider)`, d.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms RTT` : 'Offline', `${safeColdPc}–${rawColdPc} est. cold`, 'Slider', 'ISP Mbps is manual input; RTT is live', d.pcNode?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
-    ['Render Free Backup', '100 GB/mo • 750 hrs/mo', d.tgBridge?.online ? `${d.tgBridge.latencyMs} ms (${d.tgPcBridge?.online ? 'Standby' : 'Active'})` : 'Offline', 'Check Render Dashboard', '—', 'Render API does not expose GB left', d.tgBridge?.online ? '<span class="tag ok">READY</span>' : '<span class="tag warn">DOWN</span>'],
-    ['PC TG Bridge (:8790)', 'Home broadband', d.tgPcBridge?.online ? `${d.tgPcBridge.latencyMs} ms (Primary)` : 'Offline', d.tgPcBridge?.extra?.connected ? 'MTProto Connected' : '—', 'Live', 'Saves Render 100 GB/mo when ON', d.tgPcBridge?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">OFFLINE</span>'],
-    ['GitHub Metadata Shards', '100 MB/file • ~1–5 GB repo', `${curItems} items (${d.githubShards?.pages || 0} pgs)`, String(d.githubShards?.version || '—'), 'Live', `Source: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag err">DOWN</span>'],
+    ['Render Pool (Speed Auto)', `${(d.tgBridges || []).filter((b) => b.kind === 'render').length || 0} nodes connected`, d.tgBridge?.online ? `Fastest: ${d.tgBridge.extra?.fastestName || d.activeTgBridge} (${d.tgBridge.latencyMs} ms)` : 'Offline', d.tgBridge?.extra?.fastestMbps ? `${d.tgBridge.extra.fastestMbps} Mbps measured` : 'Measuring...', 'Live', 'EWMA latency + Mbps + load balance', d.tgBridge?.online ? '<span class="tag ok">AUTO</span>' : '<span class="tag warn">DOWN</span>'],
+    ...(Array.isArray(d.tgBridges) ? d.tgBridges.map((b) => [
+      `↳ ${b.name} (${b.kind})`,
+      b.online ? 'Healthy' : 'Offline',
+      b.latencyMs != null ? `${b.latencyMs} ms RTT` : '—',
+      b.ewmaMbps != null ? `${b.ewmaMbps} Mbps` : 'No sample yet',
+      b.cooldownSec > 0 ? `Cooldown ${b.cooldownSec}s` : String(b.role || 'standby').toUpperCase(),
+      `MTProto: ${b.connected ? 'connected' : 'disconnected'} • active: ${b.inFlight || 0}`,
+      b.role === 'fastest' ? '<span class="tag ok">FASTEST</span>' : b.role === 'standby' ? '<span class="tag info">STANDBY</span>' : b.role === 'cooldown' ? '<span class="tag warn">COOLDOWN</span>' : '<span class="tag err">OFF</span>'
+    ]) : []),
+    ['PC TG Bridge (Optional)', 'Disabled by default', d.tgPcBridge?.online ? `${d.tgPcBridge.latencyMs} ms` : (d.tgPcBridge?.configured ? 'Offline' : 'DB-Only PC'), d.tgPcBridge?.extra?.connected ? 'MTProto Connected' : '—', 'Pool', 'Home PC is Database-only by default', d.tgPcBridge?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag info">OFF</span>'],
+    ['GitHub Repo (Code Only)', 'App code only (no Studio writes)', `${d.githubShards?.totalItems || 0} legacy seed items`, String(d.githubShards?.version || '—'), 'Fallback', `Legacy fallback: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag info">CODE</span>' : '<span class="tag ok">CODE-ONLY</span>'],
     ['Maintenance Mode', 'Studio live toggle', d.maintenance?.enabled ? 'ON (HTTP 503 streams)' : 'OFF (Open)', '—', 'Live', d.maintenance?.enabled ? 'Blocking /api/v/* & /api/download/*' : 'All streams open', d.maintenance?.enabled ? '<span class="tag warn">ON</span>' : '<span class="tag ok">OFF</span>'],
   ];
   document.getElementById('limitsAuditBody').innerHTML = auditRows
@@ -1205,18 +1218,26 @@ function renderInspector(nodeId) {
   const d = liveData;
   const rows = [];
   if (nodeId === 'cf') {
-    rows.push(['Status', 'ONLINE (24/7)'], ['Active Catalog', d?.activeCatalogPath || 'shards'], ['D1 Used', 'NO (Zero D1)']);
+    rows.push(
+      ['Status', 'ONLINE (24/7)'],
+      ['Active Catalog', d?.activeCatalogPath || 'shards'],
+      ['Config Source', d?.storageArchitecture?.liveConfigSource || 'default'],
+      ['Studio Writes', 'PC DB (0 GH commits)'],
+      ['D1 Used', 'NO (Zero D1)']
+    );
   } else if (nodeId === 'pc') {
     const ex = d?.pcNode?.extra || {};
     rows.push(
-      ['Status', d?.pcNode?.online ? 'ONLINE' : 'OFFLINE (Failover)'],
+      ['Status', d?.pcNode?.online ? 'ONLINE (Primary DB)' : 'OFFLINE (Failover)'],
       ['Latency', d?.pcNode?.latencyMs != null ? `${d.pcNode.latencyMs} ms` : '—'],
       ['Storage Used', `${fmtBytes(ex.dbSizeBytes)} / ${ex.maxDbGb || 150} GiB`],
-      ['Items', String(ex.totalItems ?? '—')],
+      ['Items / Vault', `${ex.totalItems ?? '—'} / ${ex.vaultCount ?? '—'}`],
+      ['Posters / Rev', `${ex.posterCount ?? '—'} / ${ex.changelogCount ?? '—'}`],
+      ['Last Change', ex.lastCommitMessage || '—'],
       ['Uptime', ex.uptimeSec != null ? fmtUptime(ex.uptimeSec) : '—']
     );
   } else if (nodeId === 'gh') {
-    rows.push(['Source', d?.githubShards?.source || '—'], ['Items', String(d?.githubShards?.totalItems ?? '—')], ['Pages (50/pg)', String(d?.githubShards?.pages ?? '—')]);
+    rows.push(['Role', 'CODE ONLY (no writes)'], ['Legacy Seed', `${d?.githubShards?.totalItems ?? 0} items`], ['Fallback Source', d?.githubShards?.source || '—']);
   } else if (nodeId === 'r2') {
     rows.push(
       ['Binding', d?.r2Cache?.bound ? 'ACTIVE (lumina)' : 'STANDBY'],
@@ -1226,13 +1247,17 @@ function renderInspector(nodeId) {
     );
   } else if (nodeId === 'pctg') {
     rows.push(
-      ['Configured', d?.tgPcBridge?.configured ? 'Yes' : 'Not linked'],
-      ['Online', d?.tgPcBridge?.online ? 'YES (Primary!)' : 'NO → Render'],
+      ['Mode', d?.tgPcBridge?.configured ? 'Optional PC Bridge' : 'Database-only PC'],
+      ['Online', d?.tgPcBridge?.online ? 'YES' : 'OFF'],
       ['Latency', d?.tgPcBridge?.latencyMs != null ? `${d.tgPcBridge.latencyMs} ms` : '—'],
       ['MTProto', d?.tgPcBridge?.extra?.connected ? 'CONNECTED' : '—']
     );
   } else if (nodeId === 'tg') {
-    rows.push(['Role', d?.tgPcBridge?.online ? 'HOT STANDBY' : 'ACTIVE FAILOVER'], ['Online', d?.tgBridge?.online ? 'YES' : 'NO'], ['MTProto', d?.tgBridge?.extra?.connected ? 'CONNECTED' : '—'], ['Bandwidth', '100 GB/mo free']);
+    const list = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
+    rows.push(['Pool Size', `${list.length} bridge(s)`], ['Fastest Active', String(d?.activeTgBridge || 'none')]);
+    list.forEach((b) => {
+      rows.push([b.name, `${String(b.role).toUpperCase()} • ${b.latencyMs ?? '—'}ms${b.ewmaMbps ? ` • ${b.ewmaMbps}Mbps` : ''}`]);
+    });
   } else if (nodeId === 'do') {
     rows.push(['Quota Used', `${(d?.quota?.used || 0).toLocaleString()}`], ['Limit', `${(d?.quota?.limit || 1_000_000).toLocaleString()}`], ['LRU Entries', String(d?.r2Cache?.entryCount || 0)]);
   } else if (nodeId === 'cron') {

@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Two-way sync script:
-// 1. Pulls latest catalog & vault from GitHub cloud mirror into local 150 GB SQLite WAL PC node (FULL reconciliation: removes deleted videos!).
-// 2. If R2_SYNC_URL + ADMIN_SYNC_KEY are set, syncs ONLY changed/deleted shards to Cloudflare R2 (1 GiB cap!).
+// Default mode: PC -> R2 catch-up mirror ONLY (NEVER overwrites Home PC DB from GitHub!).
+// Studio writes directly to Home PC SQLite DB; GitHub stays code-only.
+// Optional one-time migration: run `node pc-node/sync.mjs --seed-from-github` to import legacy repo JSON into PC DB.
+const SEED_FROM_GITHUB = process.argv.includes('--seed-from-github');
+const FORCE_R2 = process.argv.includes('--force-r2');
 const PC_NODE_URL = (process.env.PC_NODE_URL || 'http://127.0.0.1:8788').replace(/\/+$/, '');
 const PC_NODE_KEY = String(process.env.PC_NODE_KEY || '').trim();
 const R2_SYNC_URL = (process.env.R2_SYNC_URL || '').replace(/\/+$/, '');
@@ -208,9 +210,42 @@ async function syncToR2(catalog, vault, prevState, sig) {
   return { ...prevState, lastR2Version: sig, r2Paths: nextPaths };
 }
 
-async function syncOnce() {
+async function mirrorPcToR2() {
+  const prevState = loadSyncState();
+  const r2Enabled = Boolean(R2_SYNC_URL && ADMIN_SYNC_KEY);
+  if (!r2Enabled) {
+    console.log('[sync] PC->R2 mirror idle (set R2_SYNC_URL + ADMIN_SYNC_KEY to enable R2 failover mirror).');
+    return;
+  }
+
+  const expRes = await fetch(`${PC_NODE_URL}/export`, {
+    method: 'GET',
+    headers: pcHeaders,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!expRes.ok) {
+    const errText = await expRes.text().catch(() => '');
+    throw new Error(`PC export failed (${expRes.status}): ${errText.slice(0, 180)}`);
+  }
+  const payload = await expRes.json();
+  const catalog = payload?.catalog || { version: '1.0.0', items: [] };
+  const vault = payload?.vault && typeof payload.vault === 'object' && !Array.isArray(payload.vault) ? payload.vault : {};
+  const itemCount = Array.isArray(catalog.items) ? catalog.items.length : 0;
+  const sig = `${String(catalog.version || '')}:${String(payload?.headSha || '')}:${itemCount}:${Object.keys(vault).length}`;
+
+  if (!FORCE_R2 && prevState.lastR2Version === sig) {
+    console.log(`[sync] R2 mirror up-to-date (${sig}) — no writes needed.`);
+    return;
+  }
+
+  const afterR2 = await syncToR2(catalog, vault, prevState, sig);
+  saveSyncState({ ...afterR2, lastVersion: sig });
+}
+
+async function seedFromGithub() {
   const ts = Date.now();
   const prevState = loadSyncState();
+  console.log('[sync] One-time seed: importing legacy catalog & vault from GitHub into Home PC DB...');
   const [metaRes, catalogRes, vaultRes] = await Promise.all([
     fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${ts}`, {
       cache: 'no-store',
@@ -230,7 +265,7 @@ async function syncOnce() {
     throw new Error(`Cloud catalog fetch failed: HTTP ${catalogRes.status}`);
   }
   if (!vaultRes.ok) {
-    throw new Error(`Cloud vault fetch failed: HTTP ${vaultRes.status} — aborting sync to prevent vault wipe.`);
+    throw new Error(`Cloud vault fetch failed: HTTP ${vaultRes.status} — aborting seed to prevent vault wipe.`);
   }
   const catalog = await catalogRes.json();
   const curVersion = String(catalog.version || '');
@@ -246,22 +281,18 @@ async function syncOnce() {
         };
   const vault = await vaultRes.json();
   if (!vault || typeof vault !== 'object' || Array.isArray(vault)) {
-    throw new Error('Invalid vault JSON payload — aborting sync.');
+    throw new Error('Invalid vault JSON payload — aborting seed.');
   }
   const itemCount = Array.isArray(catalog.items) ? catalog.items.length : 0;
-  const sig = `${curVersion}:${itemCount}:${Object.keys(vault).length}`;
-  const r2Enabled = Boolean(R2_SYNC_URL && ADMIN_SYNC_KEY);
-
-  if (prevState.lastVersion === sig && (!r2Enabled || prevState.lastR2Version === sig)) {
-    console.log(`[sync] Up-to-date (${sig}) — no writes needed.`);
-    return;
-  }
+  const sig = `${curVersion}:seed:${itemCount}:${Object.keys(vault).length}`;
 
   const pushRes = await fetch(`${PC_NODE_URL}/sync/push`, {
     method: 'POST',
     headers: pcHeaders,
     body: JSON.stringify({
       replaceAll: true,
+      allowEmpty: false,
+      message: 'Initial seed from GitHub repository',
       meta: {
         version: curVersion,
         streamBaseUrl: meta.streamBaseUrl,
@@ -277,16 +308,19 @@ async function syncOnce() {
 
   if (!pushRes.ok) {
     const errText = await pushRes.text().catch(() => '');
-    throw new Error(`PC sync push failed (${pushRes.status}): ${errText}`);
+    throw new Error(`PC seed push failed (${pushRes.status}): ${errText}`);
   }
   const result = await pushRes.json();
-  console.log(`[sync] PC OK (${result.mode}, replaceAll=true): ${result.upsertedItems} items, ${result.upsertedVault} vault, removed ${result.deletedItems || 0} stale items.`);
+  console.log(
+    `[sync] Seed OK (${result.mode}, replaceAll=true): ${result.upsertedItems} items, ${result.upsertedVault} vault, removed ${result.deletedItems || 0} stale items.`
+  );
 
   const afterR2 = await syncToR2(catalog, vault, { ...prevState, lastVersion: sig }, sig);
   saveSyncState({ ...afterR2, lastVersion: sig });
 }
 
-syncOnce().catch((err) => {
+const runner = SEED_FROM_GITHUB ? seedFromGithub : mirrorPcToR2;
+runner().catch((err) => {
   console.error('[sync] error:', err?.message || err);
   process.exit(1);
 });

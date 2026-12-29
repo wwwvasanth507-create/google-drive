@@ -4,6 +4,7 @@ import { handleCatalogApiRequest, type CatalogEnv } from './catalogApi';
 import { handleSystemStatusRequest } from './systemStatus';
 import { handleR2MetaAdminRequest, type R2MetaEnv } from './r2Meta';
 import { recordCronRun } from './r2Quota';
+import { recordBridgeHealthProbe, resolveConfiguredTgBridges } from './tgBridges';
 export { R2QuotaCounter } from './r2Quota';
 
 export interface Env extends MediaEnv, TelegramEnv, CatalogEnv, R2MetaEnv {
@@ -160,6 +161,22 @@ export default {
       request.method === 'GET' &&
       /^\/posters\/[a-zA-Z0-9_.-]+$/.test(url.pathname)
     ) {
+      const pcNodeUrl = String(env.PC_NODE_URL || '').trim().replace(/\/+$/, '');
+      if (pcNodeUrl) {
+        try {
+          const pcPoster = await fetch(`${pcNodeUrl}${url.pathname}`, {
+            signal: AbortSignal.timeout(4000),
+          });
+          if (pcPoster.ok) {
+            const headers = new Headers(pcPoster.headers);
+            headers.set('Cache-Control', 'public, max-age=86400');
+            return new Response(pcPoster.body, { status: 200, headers });
+          }
+          await pcPoster.body?.cancel().catch(() => {});
+        } catch {
+          // Fall through to GitHub raw fallback if PC is offline
+        }
+      }
       try {
         const upstream = await fetch(`${REPO_RAW_BASE}/public${url.pathname}`, {
           signal: AbortSignal.timeout(6000),
@@ -178,30 +195,40 @@ export default {
     return assetRes;
   },
 
-  // Free Cloudflare Cron Trigger keeps Render Telegram bridge awake 24/7
+  // Free Cloudflare Cron Trigger keeps ALL configured Render Telegram bridges awake 24/7
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    const bridgeBase = env.TG_BRIDGE_URL?.trim().replace(/\/+$/, '');
+    const bridges = resolveConfiguredTgBridges(env);
     const expr = controller.cron || '*/10 * * * *';
     ctx.waitUntil(
       (async () => {
         let ok = true;
-        if (bridgeBase) {
-          try {
-            const res = await fetch(`${bridgeBase}/health`, {
-              method: 'GET',
-              headers: { 'User-Agent': 'lumina-cf-keepalive/1.0' },
-              signal: AbortSignal.timeout(15000),
-            });
-            if (res.ok) {
-              const data = (await res.json().catch(() => ({}))) as { connected?: boolean };
-              ok = data.connected !== false;
-            } else {
-              await res.body?.cancel().catch(() => {});
-              ok = false;
-            }
-          } catch {
-            ok = false;
-          }
+        if (bridges.length > 0) {
+          const results = await Promise.all(
+            bridges.map(async (b) => {
+              const t0 = Date.now();
+              try {
+                const res = await fetch(`${b.url}/health`, {
+                  method: 'GET',
+                  headers: { 'User-Agent': 'lumina-cf-keepalive/1.0' },
+                  signal: AbortSignal.timeout(15000),
+                });
+                const latencyMs = Date.now() - t0;
+                if (res.ok) {
+                  const data = (await res.json().catch(() => ({}))) as { connected?: boolean };
+                  const healthy = data.connected !== false;
+                  recordBridgeHealthProbe(b, healthy, latencyMs, res.status, healthy ? '' : 'disconnected');
+                  return healthy;
+                }
+                await res.body?.cancel().catch(() => {});
+                recordBridgeHealthProbe(b, false, latencyMs, res.status, `HTTP ${res.status}`);
+                return false;
+              } catch (err) {
+                recordBridgeHealthProbe(b, false, Date.now() - t0, undefined, err instanceof Error ? err.name : 'timeout');
+                return false;
+              }
+            })
+          );
+          ok = results.some(Boolean);
         }
         await recordCronRun(env.R2_QUOTA, expr, ok);
       })()

@@ -23,12 +23,38 @@ Streams full 1.6 GB+ videos directly from your **private Telegram channel** usin
 
 ---
 
-## Connect to Cloudflare Worker (`vk`)
+## Connect Unlimited Render Machines (Auto Speed-Based Switching!)
 
-In **Cloudflare Dashboard → Workers & Pages → `vk` → Settings → Variables and Secrets**, add these 2 **Secrets**:
+The Cloudflare Worker (`vk`) supports **any number** of Render bridges (1, 2, 5, 10+) and **automatically switches to the fastest healthy node** based on live EWMA latency, measured MB/s throughput, active load, and instant failover on errors/timeouts. The Cron trigger keeps **all** configured Render services awake 24/7.
+
+> **CRITICAL RULE:** **NEVER** paste the exact same `TG_SESSION` string into 2 different Render services! Telegram throws `AUTH_KEY_DUPLICATED` (406). Generate a **separate `TG_SESSION`** for each Render machine (same Telegram account logged in again, or a 2nd account added to your private channel).
+>
+> **Note on Render Free Bandwidth:** The 100 GB/month free bandwidth limit applies **per Render workspace/account**, so to multiply monthly bandwidth you need separate Render accounts/workspaces (one service per workspace).
+
+In **Cloudflare Dashboard → Workers & Pages → `vk` → Settings → Variables and Secrets**, pick **ONE** of these easy formats:
+
+### Option A — Recommended: `TG_BRIDGES_JSON` (unlimited nodes, separate keys)
+```json
+[
+  { "name": "render-1", "url": "https://lumina-tg-1.onrender.com", "key": "secret-key-1" },
+  { "name": "render-2", "url": "https://lumina-tg-2.onrender.com", "key": "secret-key-2" },
+  { "name": "render-3", "url": "https://lumina-tg-3.onrender.com", "key": "secret-key-3" }
+]
+```
+
+### Option B — Quick List: `TG_BRIDGE_URLS` (all share same `BRIDGE_KEY`)
+- `TG_BRIDGE_URLS` → `https://lumina-tg-1.onrender.com,https://lumina-tg-2.onrender.com,https://lumina-tg-3.onrender.com`
+- `TG_BRIDGE_KEY` → shared `BRIDGE_KEY` set on every Render service
+
+### Option C — Numbered Secrets (`TG_BRIDGE_URL_1`, `TG_BRIDGE_URL_2`, ...)
+- `TG_BRIDGE_URL_1` / `TG_BRIDGE_KEY_1`
+- `TG_BRIDGE_URL_2` / `TG_BRIDGE_KEY_2`
+- `TG_BRIDGE_URL_3` / `TG_BRIDGE_KEY_3` (add as many as you want!)
+
+### Legacy Single Bridge (Still Works)
 - `TG_BRIDGE_URL` → `https://lumina-tg-bridge.onrender.com` *(no trailing slash)*
-- `TG_BRIDGE_KEY` → exact same `BRIDGE_KEY` you set above
+- `TG_BRIDGE_KEY` → exact same `BRIDGE_KEY` you set on Render
 
-Now in **LUMINA Cloud Studio → Telegram Storage**, click **`Publish to Site`** next to any uploaded video (like `544 Tourist Famiily`). It streams straight from your private Telegram channel inside your website & Android APK — **₹0 cost!**
+Now in **LUMINA Cloud Studio → Telegram Storage**, click **`Publish to Site`** next to any uploaded video. It streams automatically from the **fastest healthy Render machine** inside your website & Android APK — and your Home PC stays **100% database-only** (no Telegram bridge needed on PC!).
 
-> **Tip:** Render Free spins down after 15 min idle (~30s wake-up on the first play). Once Cloudflare edge-caches the 4 MB blocks, repeat plays are instant. You can also ping `https://lumina-tg-bridge.onrender.com/health` every 14 min with a free UptimeRobot monitor to keep it warm 24/7!
+Monitor every connected Render node live (latency, Mbps speed, active/standby/cooldown) at **`/architecture.html`**.

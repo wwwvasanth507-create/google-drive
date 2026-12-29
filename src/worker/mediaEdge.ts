@@ -11,6 +11,14 @@ import {
 import type { R2QuotaStatus, SiteConfig } from '../shared/catalog';
 import { readR2MetaJson } from './r2Meta';
 import { vaultShardPath } from '../shared/sharding';
+import {
+  beginBridgeRequest,
+  endBridgeRequest,
+  rankTgBridges,
+  recordBridgeFailure,
+  recordBridgeSuccess,
+  resolveConfiguredTgBridges,
+} from './tgBridges';
 
 export interface TgMediaPart {
   msgId: number;
@@ -32,14 +40,16 @@ export interface VaultMediaSource {
 export interface MediaEnv {
   MEDIA_BUCKET?: R2Bucket;
   R2_QUOTA?: DurableObjectNamespace;
+  PC_NODE_URL?: string;
+  PC_NODE_KEY?: string;
+  TG_BRIDGES_JSON?: string;
+  TG_BRIDGE_URLS?: string;
   TG_BRIDGE_URL?: string;
   TG_BRIDGE_KEY?: string;
   TG_BRIDGE_PC_URL?: string;
   TG_BRIDGE_PC_KEY?: string;
+  [key: string]: unknown;
 }
-
-let tgPcCooldownUntil = 0;
-let tgRenderCooldownUntil = 0;
 
 const MEDIA_VAULT = vaultData as Record<string, VaultMediaSource>;
 const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/google-drive/main';
@@ -47,12 +57,46 @@ let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> 
 const vaultShardCache = new Map<string, { expiresAt: number; value: VaultMediaSource | null }>();
 const MAX_VAULT_SHARD_CACHE = 500;
 const VAULT_SHARD_TTL_MS = 60_000;
+const PC_NODE_COOLDOWN_MS = 15_000;
+let pcNodeCooldownUntil = 0;
+
 interface RuntimeSiteConfig extends QuotaRuntimeConfig {
   maintenanceMode: boolean;
   maintenanceMessage: string;
 }
 
 let liveQuotaCfgCache: { expiresAt: number; cfg: RuntimeSiteConfig } | null = null;
+
+async function fetchPcJson<T>(env: MediaEnv | undefined, path: string, timeoutMs = 1500): Promise<T | null> {
+  const baseUrl = String(env?.PC_NODE_URL || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) return null;
+  const now = Date.now();
+  if (now < pcNodeCooldownUntil) return null;
+
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const key = String(env?.PC_NODE_KEY || '').trim();
+  if (key) headers['X-Lumina-PC-Key'] = key;
+
+  try {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.ok) {
+      return (await res.json()) as T;
+    }
+    await res.body?.cancel().catch(() => {});
+    // Trip cooldown only on server errors; 404/4xx means the PC node is alive
+    if (res.status >= 500) {
+      pcNodeCooldownUntil = now + PC_NODE_COOLDOWN_MS;
+    }
+    return null;
+  } catch {
+    pcNodeCooldownUntil = now + PC_NODE_COOLDOWN_MS;
+    return null;
+  }
+}
 
 function setVaultShardCached(slug: string, value: VaultMediaSource | null): void {
   if (vaultShardCache.size >= MAX_VAULT_SHARD_CACHE) {
@@ -62,19 +106,48 @@ function setVaultShardCached(slug: string, value: VaultMediaSource | null): void
   vaultShardCache.set(slug, { expiresAt: Date.now() + VAULT_SHARD_TTL_MS, value });
 }
 
-async function resolveQuotaConfig(): Promise<RuntimeSiteConfig> {
+function buildRuntimeSiteConfig(sc?: SiteConfig): RuntimeSiteConfig {
+  const cfgObj = sc || {};
+  const limitNum = Number(cfgObj.r2MonthlyLimit);
+  return {
+    enabled: cfgObj.r2QuotaEnabled !== false,
+    limit: Number.isFinite(limitNum) && limitNum > 0 ? Math.floor(limitNum) : DEFAULT_MONTHLY_R2_LIMIT,
+    message: typeof cfgObj.r2QuotaMessage === 'string' ? cfgObj.r2QuotaMessage : undefined,
+    maintenanceMode: Boolean(cfgObj.maintenanceMode),
+    maintenanceMessage:
+      typeof cfgObj.maintenanceMessage === 'string' && cfgObj.maintenanceMessage.trim()
+        ? cfgObj.maintenanceMessage.trim()
+        : 'We are updating the library. Please check back shortly.',
+  };
+}
+
+async function resolveQuotaConfig(env?: MediaEnv): Promise<RuntimeSiteConfig> {
   const now = Date.now();
   if (liveQuotaCfgCache && now < liveQuotaCfgCache.expiresAt) {
     return liveQuotaCfgCache.cfg;
   }
-  const fallback: RuntimeSiteConfig = liveQuotaCfgCache?.cfg || {
-    enabled: true,
-    limit: DEFAULT_MONTHLY_R2_LIMIT,
-    maintenanceMode: false,
-    maintenanceMessage: 'We are updating the library. Please check back shortly.',
-  };
+  const fallback: RuntimeSiteConfig = liveQuotaCfgCache?.cfg || buildRuntimeSiteConfig();
+
+  // Priority 1: Home PC Database /meta (instant live site settings from Studio)
+  const pcMeta = await fetchPcJson<{ siteConfig?: SiteConfig }>(env, '/meta');
+  if (pcMeta && typeof pcMeta === 'object') {
+    const cfg = buildRuntimeSiteConfig(pcMeta.siteConfig);
+    liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
+    return cfg;
+  }
+
+  // Priority 2: R2 Metadata mirror meta.json (24/7 failover when PC is off)
+  if (env?.MEDIA_BUCKET) {
+    const r2Meta = await readR2MetaJson<{ siteConfig?: SiteConfig }>(env.MEDIA_BUCKET, 'meta.json');
+    if (r2Meta && typeof r2Meta === 'object') {
+      const cfg = buildRuntimeSiteConfig(r2Meta.siteConfig);
+      liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
+      return cfg;
+    }
+  }
+
+  // Priority 3: Legacy GitHub raw fallback
   try {
-    // Prefer tiny sharded meta.json (~2 KB) over full catalog.json
     let res = await fetch(`${REPO_RAW_BASE}/public/data/meta.json?t=${Math.floor(now / 30000)}`, {
       signal: AbortSignal.timeout(2500),
     });
@@ -85,18 +158,7 @@ async function resolveQuotaConfig(): Promise<RuntimeSiteConfig> {
     }
     if (res.ok) {
       const parsed = (await res.json()) as { siteConfig?: SiteConfig };
-      const sc = parsed.siteConfig || {};
-      const limitNum = Number(sc.r2MonthlyLimit);
-      const cfg: RuntimeSiteConfig = {
-        enabled: sc.r2QuotaEnabled !== false,
-        limit: Number.isFinite(limitNum) && limitNum > 0 ? Math.floor(limitNum) : DEFAULT_MONTHLY_R2_LIMIT,
-        message: typeof sc.r2QuotaMessage === 'string' ? sc.r2QuotaMessage : undefined,
-        maintenanceMode: Boolean(sc.maintenanceMode),
-        maintenanceMessage:
-          typeof sc.maintenanceMessage === 'string' && sc.maintenanceMessage.trim()
-            ? sc.maintenanceMessage.trim()
-            : 'We are updating the library. Please check back shortly.',
-      };
+      const cfg = buildRuntimeSiteConfig(parsed.siteConfig);
       liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
       return cfg;
     }
@@ -162,7 +224,14 @@ async function resolveVaultSource(slug: string, env?: MediaEnv): Promise<VaultMe
     return cachedShard.value ?? undefined;
   }
 
-  // Priority 1: R2 Metadata Vault Shard (1 GiB cap, ultra-fast edge read!)
+  // Priority 1: Home PC SQLite DB (live Studio edits without any GitHub commit!)
+  const pcVault = await fetchPcJson<VaultMediaSource>(env, `/vault/${encodeURIComponent(slug)}`);
+  if (pcVault && pcVault.mimeType) {
+    setVaultShardCached(slug, pcVault);
+    return pcVault;
+  }
+
+  // Priority 2: R2 Metadata Vault Shard (1 GiB cap, 24/7 failover edge read!)
   if (env?.MEDIA_BUCKET) {
     const r2Vault = await readR2MetaJson<VaultMediaSource>(env.MEDIA_BUCKET, vaultShardPath(slug));
     if (r2Vault && r2Vault.mimeType) {
@@ -171,7 +240,7 @@ async function resolveVaultSource(slug: string, env?: MediaEnv): Promise<VaultMe
     }
   }
 
-  // Priority 2: GitHub per-slug vault shard (~300 bytes) — constant speed at any catalog size
+  // Priority 3: Legacy GitHub per-slug vault shard (~300 bytes)
   try {
     const shardRes = await fetch(
       `${REPO_RAW_BASE}/${vaultShardPath(slug)}?t=${Math.floor(now / VAULT_SHARD_TTL_MS)}`,
@@ -574,7 +643,7 @@ async function fetchUpstreamBlock(
   if (source.r2Url?.trim()) {
     upstreamUrl = source.r2Url.trim();
   } else if (hasTgMulti) {
-    if (!env?.TG_BRIDGE_PC_URL?.trim() && !env?.TG_BRIDGE_URL?.trim()) {
+    if (resolveConfiguredTgBridges(env).length === 0) {
       throw new Error('TG_BRIDGE_NOT_CONFIGURED');
     }
     tgRoutePath = `/stream-multi/${encodeURIComponent(source.tgChannel!.trim())}`;
@@ -584,7 +653,7 @@ async function fetchUpstreamBlock(
       .join(',');
     extraMimeHeader = getBrowserContentType(source);
   } else if (hasTgSingle) {
-    if (!env?.TG_BRIDGE_PC_URL?.trim() && !env?.TG_BRIDGE_URL?.trim()) {
+    if (resolveConfiguredTgBridges(env).length === 0) {
       throw new Error('TG_BRIDGE_NOT_CONFIGURED');
     }
     tgRoutePath = `/stream/${encodeURIComponent(source.tgChannel!.trim())}/${Math.floor(Number(source.tgMsgId))}`;
@@ -622,30 +691,17 @@ async function fetchUpstreamBlock(
     throw new Error('NO_UPSTREAM_SOURCE');
   }
 
+  let chosenBridge: ReturnType<typeof rankTgBridges>[number] | null = null;
+  let bridgeReqStart = 0;
+  let bridgeTtfbMs = 0;
+
   if (isTgBridge) {
-    // Smart Dual-Bridge Failover:
-    // 1. Prefer Home PC Bridge (saves Render 100 GB/mo!) if configured & healthy.
-    // 2. Auto-switch to Render Bridge if PC is off, slow, power cut, or returns 401/402/403/429/5xx.
-    // 3. Auto-switch back to Home PC if Render is sleeping/throttled/out of bandwidth!
-    const nowMs = Date.now();
-    const candidates: Array<{ name: 'pc' | 'render'; base: string; key: string; timeoutMs: number }> = [];
-    const pcBase = env?.TG_BRIDGE_PC_URL?.trim().replace(/\/+$/, '') || '';
-    const renderBase = env?.TG_BRIDGE_URL?.trim().replace(/\/+$/, '') || '';
-
-    const pcReady = pcBase && nowMs >= tgPcCooldownUntil;
-    const renderReady = renderBase && nowMs >= tgRenderCooldownUntil;
-
-    if (pcReady) {
-      // Fast 3.5s fail-detect so sudden PC power cut immediately switches to Render!
-      candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 3500 });
-    }
-    if (renderReady) {
-      candidates.push({ name: 'render', base: renderBase, key: env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 45000 });
-    }
-    // If both were in cooldown, still try both in priority order
+    // Dynamic N-Bridge Speed-Based Router:
+    // Automatically picks the fastest healthy Render bridge using EWMA latency + real MB/s throughput
+    // + active concurrency load balancing. Instantly fails over across ALL configured bridges on error!
+    const candidates = rankTgBridges(env);
     if (candidates.length === 0) {
-      if (pcBase) candidates.push({ name: 'pc', base: pcBase, key: env?.TG_BRIDGE_PC_KEY?.trim() || env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 3500 });
-      if (renderBase) candidates.push({ name: 'render', base: renderBase, key: env?.TG_BRIDGE_KEY?.trim() || '', timeoutMs: 45000 });
+      throw new Error('TG_BRIDGE_NOT_CONFIGURED');
     }
 
     let lastErr: unknown = null;
@@ -655,7 +711,10 @@ async function fetchUpstreamBlock(
       const attemptHeaders = new Headers(reqHeaders);
       if (cand.key) attemptHeaders.set('X-Lumina-Bridge-Key', cand.key);
       else attemptHeaders.delete('X-Lumina-Bridge-Key');
-      const targetUrl = `${cand.base}${tgRoutePath}`;
+      const targetUrl = `${cand.url}${tgRoutePath}`;
+      const attemptStart = Date.now();
+      beginBridgeRequest(cand);
+      let keepSlot = false;
       try {
         let res = await fetch(targetUrl, {
           method: 'GET',
@@ -663,8 +722,8 @@ async function fetchUpstreamBlock(
           redirect: 'follow',
           signal: AbortSignal.timeout(cand.timeoutMs),
         });
-        // Retry Render cold starts if no remaining fallback bridge
-        if (cand.name === 'render' && !hasFallbackLeft) {
+        // Retry Render cold starts on the last remaining candidate
+        if (cand.kind === 'render' && !hasFallbackLeft) {
           for (let retry = 1; retry <= 2; retry++) {
             if (res.status !== 502 && res.status !== 503 && res.status !== 504) break;
             await res.body?.cancel().catch(() => {});
@@ -677,25 +736,32 @@ async function fetchUpstreamBlock(
             });
           }
         }
+        const ttfbMs = Date.now() - attemptStart;
         const badStatus =
           res.status === 401 ||
           res.status === 402 ||
           res.status === 403 ||
           res.status === 429 ||
           res.status >= 500;
-        if (badStatus && hasFallbackLeft) {
-          await res.body?.cancel().catch(() => {});
-          if (cand.name === 'pc') tgPcCooldownUntil = Date.now() + 30_000;
-          else tgRenderCooldownUntil = Date.now() + 60_000;
-          lastErr = new Error(`${cand.name.toUpperCase()}_STATUS_${res.status}`);
-          continue;
+        if (badStatus) {
+          recordBridgeFailure(cand, res.status, `HTTP ${res.status}`);
+          if (hasFallbackLeft) {
+            await res.body?.cancel().catch(() => {});
+            lastErr = new Error(`${cand.name.toUpperCase()}_STATUS_${res.status}`);
+            continue;
+          }
         }
         upstream = res;
+        chosenBridge = cand;
+        bridgeReqStart = attemptStart;
+        bridgeTtfbMs = ttfbMs;
+        keepSlot = true;
         break;
       } catch (err) {
-        if (cand.name === 'pc') tgPcCooldownUntil = Date.now() + 30_000;
-        else tgRenderCooldownUntil = Date.now() + 30_000;
+        recordBridgeFailure(cand, null, err instanceof Error ? err.message : 'fetch_error');
         lastErr = err;
+      } finally {
+        if (!keepSlot) endBridgeRequest(cand);
       }
     }
     if (!upstream) {
@@ -710,103 +776,113 @@ async function fetchUpstreamBlock(
     });
   }
 
-  const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
-  if (upstreamType.includes('text/html')) {
-    // Only follow virus-scan confirmation forms for Google Drive origins; never leak bridge headers
-    if (!isDriveOrigin) {
+  try {
+    const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
+    if (upstreamType.includes('text/html')) {
+      // Only follow virus-scan confirmation forms for Google Drive origins; never leak bridge headers
+      if (!isDriveOrigin) {
+        await upstream.body?.cancel().catch(() => {});
+        setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
+        throw new Error('UPSTREAM_RATE_LIMITED');
+      }
+      const html = await upstream.text();
+      const actionMatch = html.match(/action="([^"]+)"/i);
+      const hiddenInputs = [
+        ...html.matchAll(/<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]+value="([^"]*)"/gi),
+      ];
+
+      if (actionMatch?.[1] && hiddenInputs.length > 0) {
+        const confirmUrl = new URL(actionMatch[1].replace(/&amp;/g, '&'));
+        const allowedDriveHost =
+          confirmUrl.protocol === 'https:' &&
+          (confirmUrl.hostname === 'drive.usercontent.google.com' ||
+            confirmUrl.hostname === 'drive.google.com' ||
+            confirmUrl.hostname === 'docs.google.com');
+        if (!allowedDriveHost) {
+          setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
+          throw new Error('UPSTREAM_RATE_LIMITED');
+        }
+        for (const [, name, value] of hiddenInputs) {
+          confirmUrl.searchParams.set(name, value);
+        }
+        const cleanDriveHeaders = new Headers({
+          'User-Agent': upstreamUa,
+          Accept: '*/*',
+          Range: `bytes=${blockStart}-${Math.max(blockStart, clampedEnd)}`,
+        });
+        upstream = await fetch(confirmUrl.toString(), {
+          method: 'GET',
+          headers: cleanDriveHeaders,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(15000),
+        });
+      } else {
+        setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
+        throw new Error('UPSTREAM_RATE_LIMITED');
+      }
+    }
+
+    if (upstream.status === 403 || upstream.status === 429) {
       await upstream.body?.cancel().catch(() => {});
       setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
       throw new Error('UPSTREAM_RATE_LIMITED');
     }
-    const html = await upstream.text();
-    const actionMatch = html.match(/action="([^"]+)"/i);
-    const hiddenInputs = [
-      ...html.matchAll(/<input[^>]+type="hidden"[^>]+name="([^"]+)"[^>]+value="([^"]*)"/gi),
-    ];
 
-    if (actionMatch?.[1] && hiddenInputs.length > 0) {
-      const confirmUrl = new URL(actionMatch[1].replace(/&amp;/g, '&'));
-      const allowedDriveHost =
-        confirmUrl.protocol === 'https:' &&
-        (confirmUrl.hostname === 'drive.usercontent.google.com' ||
-          confirmUrl.hostname === 'drive.google.com' ||
-          confirmUrl.hostname === 'docs.google.com');
-      if (!allowedDriveHost) {
-        setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
-        throw new Error('UPSTREAM_RATE_LIMITED');
-      }
-      for (const [, name, value] of hiddenInputs) {
-        confirmUrl.searchParams.set(name, value);
-      }
-      const cleanDriveHeaders = new Headers({
-        'User-Agent': upstreamUa,
-        Accept: '*/*',
-        Range: `bytes=${blockStart}-${Math.max(blockStart, clampedEnd)}`,
-      });
-      upstream = await fetch(confirmUrl.toString(), {
-        method: 'GET',
-        headers: cleanDriveHeaders,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(15000),
-      });
-    } else {
-      setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
-      throw new Error('UPSTREAM_RATE_LIMITED');
+    if (!upstream.ok && upstream.status !== 206) {
+      await upstream.body?.cancel().catch(() => {});
+      throw new Error(`UPSTREAM_STATUS_${upstream.status}`);
     }
-  }
 
-  if (upstream.status === 403 || upstream.status === 429) {
-    await upstream.body?.cancel().catch(() => {});
-    setBoundedMap(cooldownUntil, variantKey, Date.now() + COOLDOWN_MS, MAX_COOLDOWN_ENTRIES);
-    throw new Error('UPSTREAM_RATE_LIMITED');
-  }
-
-  if (!upstream.ok && upstream.status !== 206) {
-    await upstream.body?.cancel().catch(() => {});
-    throw new Error(`UPSTREAM_STATUS_${upstream.status}`);
-  }
-
-  // Prevent cache poisoning when an upstream ignores Range and returns 200 OK from byte 0
-  if (blockStart > 0 && upstream.status === 200) {
-    const contentLen = Number(upstream.headers.get('content-length') || 0);
-    if (contentLen > 0 && contentLen <= 32 * 1024 * 1024 && contentLen > blockStart) {
-      const fullBuf = await upstream.arrayBuffer();
-      const sliceEnd = Math.min(blockEnd + 1, fullBuf.byteLength);
-      const sliced = fullBuf.slice(blockStart, sliceEnd);
-      setBoundedMap(knownTotalSizes, variantKey, fullBuf.byteLength, MAX_KNOWN_SIZE_ENTRIES);
-      return {
-        buffer: sliced,
-        totalSize: fullBuf.byteLength,
-        blockStart,
-        blockEnd: blockStart + sliced.byteLength - 1,
-        mimeType: overrideMime,
-        ext: overrideExt,
-        qualitiesLabel,
-        dualAudio,
-      };
+    // Prevent cache poisoning when an upstream ignores Range and returns 200 OK from byte 0
+    if (blockStart > 0 && upstream.status === 200) {
+      const contentLen = Number(upstream.headers.get('content-length') || 0);
+      if (contentLen > 0 && contentLen <= 32 * 1024 * 1024 && contentLen > blockStart) {
+        const fullBuf = await upstream.arrayBuffer();
+        const sliceEnd = Math.min(blockEnd + 1, fullBuf.byteLength);
+        const sliced = fullBuf.slice(blockStart, sliceEnd);
+        if (chosenBridge) {
+          recordBridgeSuccess(chosenBridge, bridgeTtfbMs, Date.now() - bridgeReqStart, fullBuf.byteLength, upstream.status);
+        }
+        setBoundedMap(knownTotalSizes, variantKey, fullBuf.byteLength, MAX_KNOWN_SIZE_ENTRIES);
+        return {
+          buffer: sliced,
+          totalSize: fullBuf.byteLength,
+          blockStart,
+          blockEnd: blockStart + sliced.byteLength - 1,
+          mimeType: overrideMime,
+          ext: overrideExt,
+          qualitiesLabel,
+          dualAudio,
+        };
+      }
+      await upstream.body?.cancel().catch(() => {});
+      throw new Error('UPSTREAM_RANGE_IGNORED');
     }
-    await upstream.body?.cancel().catch(() => {});
-    throw new Error('UPSTREAM_RANGE_IGNORED');
-  }
 
-  const buffer = await upstream.arrayBuffer();
-  const parsedTotal = parseContentRangeTotal(upstream.headers.get('content-range'));
-  if (parsedTotal && parsedTotal > 0) {
-    setBoundedMap(knownTotalSizes, variantKey, parsedTotal, MAX_KNOWN_SIZE_ENTRIES);
-  }
-  const totalSize = parsedTotal ?? blockStart + buffer.byteLength;
-  const actualEnd = Math.min(blockStart + buffer.byteLength - 1, totalSize - 1);
+    const buffer = await upstream.arrayBuffer();
+    if (chosenBridge) {
+      recordBridgeSuccess(chosenBridge, bridgeTtfbMs, Date.now() - bridgeReqStart, buffer.byteLength, upstream.status);
+    }
+    const parsedTotal = parseContentRangeTotal(upstream.headers.get('content-range'));
+    if (parsedTotal && parsedTotal > 0) {
+      setBoundedMap(knownTotalSizes, variantKey, parsedTotal, MAX_KNOWN_SIZE_ENTRIES);
+    }
+    const totalSize = parsedTotal ?? blockStart + buffer.byteLength;
+    const actualEnd = Math.min(blockStart + buffer.byteLength - 1, totalSize - 1);
 
-  return {
-    buffer,
-    totalSize,
-    blockStart,
-    blockEnd: actualEnd,
-    mimeType: overrideMime,
-    ext: overrideExt,
-    qualitiesLabel,
-    dualAudio,
-  };
+    return {
+      buffer,
+      totalSize,
+      blockStart,
+      blockEnd: actualEnd,
+      mimeType: overrideMime,
+      ext: overrideExt,
+      qualitiesLabel,
+      dualAudio,
+    };
+  } finally {
+    if (chosenBridge) endBridgeRequest(chosenBridge);
+  }
 }
 
 function sourceFingerprint(source: VaultMediaSource): string {
@@ -966,7 +1042,7 @@ async function handleMediaStream(
   ctx?: ExecutionContext,
   preloadedSource?: VaultMediaSource
 ): Promise<Response> {
-  const quotaCfg = await resolveQuotaConfig();
+  const quotaCfg = await resolveQuotaConfig(env);
 
   // Worker-level block for direct /api/v/* & /api/download/* when Maintenance Mode is ON
   // (keeps /api/catalog/*, /api/system/status, /architecture.html, and Studio completely open!)
@@ -1206,7 +1282,7 @@ export async function handleApiRequest(
   }
 
   if (path === '/api/quota') {
-    const quotaCfg = await resolveQuotaConfig();
+    const quotaCfg = await resolveQuotaConfig(env);
     const forceFresh = url.searchParams.has('fresh');
     const status = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, forceFresh);
     return new Response(JSON.stringify(status), {
@@ -1220,7 +1296,7 @@ export async function handleApiRequest(
   }
 
   if (path === '/api/health') {
-    const quotaCfg = await resolveQuotaConfig();
+    const quotaCfg = await resolveQuotaConfig(env);
     const r2Quota = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, false);
     return new Response(
       JSON.stringify({

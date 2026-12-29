@@ -11,7 +11,9 @@ const MAX_DB_GB = Math.max(1, Number(process.env.MAX_DB_GB || 150));
 const MAX_DB_BYTES = Math.floor(MAX_DB_GB * 1024 * 1024 * 1024);
 const PAGE_SIZE = 50;
 
+const POSTERS_DIR = path.join(DATA_DIR, 'posters');
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(POSTERS_DIR, { recursive: true });
 
 // Node.js 22.5+ built-in zero-dependency SQLite (power-cut safe with WAL + synchronous=FULL)
 let db = null;
@@ -48,6 +50,13 @@ try {
       json TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS changelog (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sha TEXT NOT NULL,
+      message TEXT NOT NULL,
+      total_items INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 } catch (err) {
   console.warn('[pc-node] node:sqlite unavailable (use Node.js 22.5+); running JSON fallback mode:', err?.message);
@@ -56,6 +65,7 @@ try {
 
 const FALLBACK_CATALOG_FILE = path.join(DATA_DIR, 'catalog-fallback.json');
 const FALLBACK_VAULT_FILE = path.join(DATA_DIR, 'vault-fallback.json');
+const FALLBACK_HISTORY_FILE = path.join(DATA_DIR, 'history-fallback.json');
 
 function normalizeCategoryKey(category) {
   return (
@@ -305,11 +315,54 @@ const server = http.createServer(async (req, res) => {
       const meta = getMetaPayload();
       const dbSizeBytes = getDbSizeBytes();
       const storagePercent = Math.min(100, Math.round((dbSizeBytes / MAX_DB_BYTES) * 10000) / 100);
+      let vaultCount = 0;
+      let changelogCount = 0;
+      let lastCommitMessage = '';
+      let lastCommitDate = '';
+      if (db) {
+        vaultCount = Number(db.prepare('SELECT COUNT(*) AS c FROM vault').get()?.c || 0);
+        changelogCount = Number(db.prepare('SELECT COUNT(*) AS c FROM changelog').get()?.c || 0);
+        const latest = db.prepare('SELECT message, created_at FROM changelog ORDER BY id DESC LIMIT 1').get();
+        if (latest) {
+          lastCommitMessage = String(latest.message || '').slice(0, 120);
+          lastCommitDate = String(latest.created_at || '');
+        }
+      } else {
+        try {
+          const fb = loadFallback();
+          vaultCount = Object.keys(fb.vault || {}).length;
+          if (fs.existsSync(FALLBACK_HISTORY_FILE)) {
+            const hist = JSON.parse(fs.readFileSync(FALLBACK_HISTORY_FILE, 'utf8'));
+            if (Array.isArray(hist)) {
+              changelogCount = hist.length;
+              if (hist[0]) {
+                lastCommitMessage = String(hist[0].message || '').slice(0, 120);
+                lastCommitDate = String(hist[0].date || '');
+              }
+            }
+          }
+        } catch {
+          // Ignore optional count errors on /health
+        }
+      }
+      let posterCount = 0;
+      try {
+        if (fs.existsSync(POSTERS_DIR)) {
+          posterCount = fs.readdirSync(POSTERS_DIR).filter((f) => !f.startsWith('.') && /\.(jpg|jpeg|png|webp|gif)$/i.test(f)).length;
+        }
+      } catch {
+        // Ignore
+      }
       return sendJson(res, 200, {
         ok: true,
         service: 'lumina-pc-node',
         mode: storageMode,
         totalItems: meta.totalItems,
+        vaultCount,
+        posterCount,
+        changelogCount,
+        lastCommitMessage,
+        lastCommitDate,
         version: meta.version,
         dbSizeBytes,
         maxDbBytes: MAX_DB_BYTES,
@@ -320,8 +373,115 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    const posterMatch = url.pathname.match(/^\/posters\/([a-zA-Z0-9._-]+)$/);
+    if (req.method === 'GET' && posterMatch) {
+      const safeName = path.basename(posterMatch[1]);
+      if (!safeName || safeName.startsWith('.') || safeName.includes('..')) {
+        return sendJson(res, 400, { error: 'Invalid poster name' });
+      }
+      const filePath = path.join(POSTERS_DIR, safeName);
+      if (!fs.existsSync(filePath)) {
+        return sendJson(res, 404, { error: 'Poster not found' });
+      }
+      const ext = path.extname(safeName).toLowerCase();
+      const mime =
+        ext === '.png' ? 'image/png' :
+        ext === '.webp' ? 'image/webp' :
+        ext === '.gif' ? 'image/gif' :
+        'image/jpeg';
+      const buf = fs.readFileSync(filePath);
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': String(buf.byteLength),
+        'Cache-Control': 'public, max-age=86400',
+      });
+      res.end(buf);
+      return;
+    }
+
     if (!checkAuth(req)) {
       return sendJson(res, 403, { error: 'Forbidden' });
+    }
+
+    if (req.method === 'POST' && posterMatch) {
+      const safeName = path.basename(posterMatch[1]);
+      if (!safeName || safeName.startsWith('.') || safeName.includes('..') || !/\.(jpg|jpeg|png|webp|gif)$/i.test(safeName)) {
+        return sendJson(res, 400, { error: 'Invalid poster filename' });
+      }
+      const body = await readJsonBody(req, 6 * 1024 * 1024);
+      const b64 = String(body.base64 || '').trim();
+      if (!b64) return sendJson(res, 400, { error: 'Missing base64 image data' });
+      const rawBuf = Buffer.from(b64, 'base64');
+      if (rawBuf.byteLength === 0 || rawBuf.byteLength > 4 * 1024 * 1024) {
+        return sendJson(res, 413, { error: 'Poster exceeds 4 MB limit' });
+      }
+      const outPath = path.join(POSTERS_DIR, safeName);
+      const tmp = `${outPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, rawBuf);
+      fs.renameSync(tmp, outPath);
+      return sendJson(res, 200, { ok: true, filename: safeName, bytes: rawBuf.byteLength });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/export') {
+      if (db) {
+        const metaRow = db.prepare('SELECT value FROM meta WHERE key = ?').get('site_meta');
+        const baseMeta = metaRow ? JSON.parse(metaRow.value) : { version: '1.0.0' };
+        const itemRows = db.prepare('SELECT json FROM items ORDER BY sort_order ASC, slug ASC').all();
+        const items = itemRows.map((r) => JSON.parse(r.json));
+        const vaultRows = db.prepare('SELECT slug, json FROM vault').all();
+        const vault = {};
+        for (const r of vaultRows) {
+          vault[r.slug] = JSON.parse(r.json);
+        }
+        const latestLog = db.prepare('SELECT sha, message, created_at FROM changelog ORDER BY id DESC LIMIT 1').get();
+        return sendJson(res, 200, {
+          catalog: {
+            version: baseMeta.version || '1.0.0',
+            ...(baseMeta.streamBaseUrl !== undefined ? { streamBaseUrl: baseMeta.streamBaseUrl } : {}),
+            ...(baseMeta.heroTitle !== undefined ? { heroTitle: baseMeta.heroTitle } : {}),
+            ...(baseMeta.heroSlugs !== undefined ? { heroSlugs: baseMeta.heroSlugs } : {}),
+            ...(baseMeta.siteConfig !== undefined ? { siteConfig: baseMeta.siteConfig } : {}),
+            items,
+          },
+          vault,
+          headSha: latestLog?.sha || `pc-${baseMeta.version || '1.0.0'}`,
+          commitMessage: latestLog?.message || 'Home PC SQLite DB',
+          commitDate: latestLog?.created_at || new Date().toISOString(),
+        });
+      }
+      const { catalog, vault } = loadFallback();
+      const hist = fs.existsSync(FALLBACK_HISTORY_FILE)
+        ? JSON.parse(fs.readFileSync(FALLBACK_HISTORY_FILE, 'utf8'))
+        : [];
+      const latest = hist[0];
+      return sendJson(res, 200, {
+        catalog,
+        vault,
+        headSha: latest?.sha || `pc-${catalog.version || '1.0.0'}`,
+        commitMessage: latest?.message || 'Home PC JSON DB',
+        commitDate: latest?.date || new Date().toISOString(),
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/history') {
+      if (db) {
+        const rows = db.prepare('SELECT sha, message, total_items, created_at FROM changelog ORDER BY id DESC LIMIT 20').all();
+        return sendJson(res, 200, {
+          commits: rows.map((r) => ({
+            sha: r.sha,
+            shortSha: String(r.sha).slice(0, 7),
+            message: r.message,
+            author: 'Home PC DB',
+            date: r.created_at,
+            totalItems: r.total_items,
+            url: '',
+          })),
+        });
+      }
+      const hist = fs.existsSync(FALLBACK_HISTORY_FILE)
+        ? JSON.parse(fs.readFileSync(FALLBACK_HISTORY_FILE, 'utf8'))
+        : [];
+      return sendJson(res, 200, { commits: hist.slice(0, 20) });
     }
 
     if (req.method === 'GET' && url.pathname === '/meta') {
@@ -386,6 +546,9 @@ const server = http.createServer(async (req, res) => {
       const items = Array.isArray(body.items) ? body.items : [];
       const vault = body.vault && typeof body.vault === 'object' ? body.vault : {};
       const replaceAll = Boolean(body.replaceAll);
+      const allowEmpty = Boolean(body.allowEmpty);
+      const changeMsg = String(body.message || 'Studio: update PC database').trim().slice(0, 180);
+      const revSha = crypto.createHash('sha1').update(`${nowIso}:${changeMsg}:${items.length}`).digest('hex');
 
       if (db) {
         let deletedItems = 0;
@@ -396,7 +559,7 @@ const server = http.createServer(async (req, res) => {
             db.prepare('INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at')
               .run('site_meta', JSON.stringify(body.meta), nowIso);
           }
-          if (replaceAll && items.length > 0) {
+          if (replaceAll && (items.length > 0 || allowEmpty)) {
             const prevItemsCnt = Number(db.prepare('SELECT COUNT(*) AS cnt FROM items').get()?.cnt || 0);
             const prevVaultCnt = Number(db.prepare('SELECT COUNT(*) AS cnt FROM vault').get()?.cnt || 0);
             db.exec('DELETE FROM items; DELETE FROM vault;');
@@ -434,6 +597,9 @@ const server = http.createServer(async (req, res) => {
           for (const [slug, src] of Object.entries(vault)) {
             if (slug && src) upsertVault.run(slug, JSON.stringify(src), nowIso);
           }
+          db.prepare('INSERT INTO changelog (sha, message, total_items, created_at) VALUES (?, ?, ?, ?)')
+            .run(revSha, changeMsg, items.length, nowIso);
+          db.prepare('DELETE FROM changelog WHERE id NOT IN (SELECT id FROM changelog ORDER BY id DESC LIMIT 200)').run();
           db.exec('COMMIT');
         } catch (txErr) {
           db.exec('ROLLBACK');
@@ -441,6 +607,7 @@ const server = http.createServer(async (req, res) => {
         }
         return sendJson(res, 200, {
           ok: true,
+          sha: revSha,
           mode: storageMode,
           replaceAll,
           upsertedItems: items.length,
@@ -451,7 +618,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const prev = loadFallback();
-      const bySlug = replaceAll && items.length > 0
+      const bySlug = replaceAll && (items.length > 0 || allowEmpty)
         ? new Map()
         : new Map((prev.catalog.items || []).map((i) => [i.slug, i]));
       for (const it of items) if (it?.slug) bySlug.set(it.slug, it);
@@ -460,10 +627,15 @@ const server = http.createServer(async (req, res) => {
         ...(body.meta || {}),
         items: Array.from(bySlug.values()),
       };
-      const nextVault = replaceAll && items.length > 0 ? { ...vault } : { ...prev.vault, ...vault };
+      const nextVault = replaceAll && (items.length > 0 || allowEmpty) ? { ...vault } : { ...prev.vault, ...vault };
       atomicWriteJson(FALLBACK_CATALOG_FILE, nextCatalog);
       atomicWriteJson(FALLBACK_VAULT_FILE, nextVault);
-      return sendJson(res, 200, { ok: true, mode: storageMode, replaceAll, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
+      const prevHist = fs.existsSync(FALLBACK_HISTORY_FILE)
+        ? JSON.parse(fs.readFileSync(FALLBACK_HISTORY_FILE, 'utf8'))
+        : [];
+      const nextHist = [{ sha: revSha, shortSha: revSha.slice(0, 7), message: changeMsg, author: 'Home PC DB', date: nowIso, totalItems: nextCatalog.items.length, url: '' }, ...prevHist].slice(0, 200);
+      atomicWriteJson(FALLBACK_HISTORY_FILE, nextHist);
+      return sendJson(res, 200, { ok: true, sha: revSha, mode: storageMode, replaceAll, upsertedItems: items.length, upsertedVault: Object.keys(vault).length });
     }
 
     return sendJson(res, 404, { error: 'Not found' });
