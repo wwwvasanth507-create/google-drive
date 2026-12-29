@@ -237,7 +237,23 @@ export async function downloadOfflineVideo(opts: {
         totalBytes = Number(totalMatch[1]);
       }
 
-      const buf = await res.arrayBuffer();
+      let buf: ArrayBuffer;
+      try {
+        buf = await res.arrayBuffer();
+        const expectedLen = Number(res.headers.get('content-length') || 0);
+        if (Number.isFinite(expectedLen) && expectedLen > 0 && buf.byteLength !== expectedLen) {
+          throw new Error(`Incomplete chunk (${buf.byteLength}/${expectedLen})`);
+        }
+      } catch (readErr) {
+        if (signal?.aborted) throw readErr;
+        chunkRetries += 1;
+        if (chunkRetries <= 4) {
+          await new Promise((r) => setTimeout(r, chunkRetries * 1200));
+          continue;
+        }
+        throw readErr;
+      }
+      chunkRetries = 0;
       if (buf.byteLength === 0) break;
 
       const chunkBlob = new Blob([buf], { type: mimeType });

@@ -692,14 +692,13 @@ async function fetchUpstreamBlock(
     throw new Error('NO_UPSTREAM_SOURCE');
   }
 
-  let chosenBridge: ReturnType<typeof rankTgBridges>[number] | null = null;
-  let bridgeReqStart = 0;
-  let bridgeTtfbMs = 0;
-
   if (isTgBridge) {
-    // Dynamic N-Bridge Speed-Based Router:
-    // Automatically picks the fastest healthy Render bridge using EWMA latency + real MB/s throughput
-    // + active concurrency load balancing. Instantly fails over across ALL configured bridges on error!
+    // Dynamic N-Bridge Speed-Based Router with SEAMLESS mid-body failover:
+    // - Picks the fastest healthy Render bridge (EWMA latency + real MB/s + in-flight load balancing).
+    // - Fast 6s TTFB timeout whenever another healthy fallback exists (no 45s blackhole stalls!).
+    // - Downloads & byte-validates the full 4 MiB block INSIDE the failover loop, so even a
+    //   mid-transfer crash, truncated chunk, or 404 on one Render retries transparently on the
+    //   next healthy Render — zero lag or broken downloads for users!
     const disabledUrls = await getDisabledTgBridges(env?.R2_QUOTA);
     const candidates = rankTgBridges(env, disabledUrls);
     if (candidates.length === 0) {
@@ -715,27 +714,34 @@ async function fetchUpstreamBlock(
       else attemptHeaders.delete('X-Lumina-Bridge-Key');
       const targetUrl = `${cand.url}${tgRoutePath}`;
       const attemptStart = Date.now();
+      const headerTimeoutMs = hasFallbackLeft ? Math.min(6_000, cand.timeoutMs) : Math.min(25_000, cand.timeoutMs);
+      const bodyTimeoutMs = hasFallbackLeft ? Math.min(20_000, cand.timeoutMs) : Math.min(40_000, cand.timeoutMs);
+
       beginBridgeRequest(cand);
-      let keepSlot = false;
       try {
-        let res = await fetch(targetUrl, {
-          method: 'GET',
-          headers: attemptHeaders,
-          redirect: 'follow',
-          signal: AbortSignal.timeout(cand.timeoutMs),
-        });
-        // Retry Render cold starts on the last remaining candidate
+        const fetchWithHeaderTimeout = async (): Promise<Response> => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(new Error('BRIDGE_TTFB_TIMEOUT')), headerTimeoutMs);
+          try {
+            return await fetch(targetUrl, {
+              method: 'GET',
+              headers: attemptHeaders,
+              redirect: 'follow',
+              signal: ctrl.signal,
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        };
+
+        let res = await fetchWithHeaderTimeout();
+        // Retry Render cold starts ONLY on the last remaining candidate
         if (cand.kind === 'render' && !hasFallbackLeft) {
           for (let retry = 1; retry <= 2; retry++) {
             if (res.status !== 502 && res.status !== 503 && res.status !== 504) break;
             await res.body?.cancel().catch(() => {});
             await new Promise((r) => setTimeout(r, retry * 750));
-            res = await fetch(targetUrl, {
-              method: 'GET',
-              headers: attemptHeaders,
-              redirect: 'follow',
-              signal: AbortSignal.timeout(cand.timeoutMs),
-            });
+            res = await fetchWithHeaderTimeout();
           }
         }
         const ttfbMs = Date.now() - attemptStart;
@@ -744,31 +750,110 @@ async function fetchUpstreamBlock(
           res.status === 402 ||
           res.status === 403 ||
           res.status === 429 ||
-          res.status >= 500;
+          res.status >= 500 ||
+          (res.status === 404 && hasFallbackLeft);
         if (badStatus) {
           recordBridgeFailure(cand, res.status, `HTTP ${res.status}`);
+          await res.body?.cancel().catch(() => {});
+          lastErr = new Error(
+            res.status === 403 || res.status === 404 ? `UPSTREAM_STATUS_${res.status}` : `${cand.name.toUpperCase()}_STATUS_${res.status}`
+          );
+          if (hasFallbackLeft) continue;
+          throw lastErr;
+        }
+
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        if (cType.includes('text/html')) {
+          recordBridgeFailure(cand, res.status, 'html_response');
+          await res.body?.cancel().catch(() => {});
+          lastErr = new Error('UPSTREAM_RATE_LIMITED');
+          if (hasFallbackLeft) continue;
+          throw lastErr;
+        }
+
+        if (!res.ok && res.status !== 206) {
+          await res.body?.cancel().catch(() => {});
+          lastErr = new Error(`UPSTREAM_STATUS_${res.status}`);
           if (hasFallbackLeft) {
-            await res.body?.cancel().catch(() => {});
-            lastErr = new Error(`${cand.name.toUpperCase()}_STATUS_${res.status}`);
+            recordBridgeFailure(cand, res.status, `HTTP ${res.status}`);
             continue;
           }
+          throw lastErr;
         }
-        upstream = res;
-        chosenBridge = cand;
-        bridgeReqStart = attemptStart;
-        bridgeTtfbMs = ttfbMs;
-        keepSlot = true;
-        break;
+
+        // Read the full 4 MiB body with a dedicated body deadline so stalled/dropped transfers failover cleanly!
+        let readTimer: ReturnType<typeof setTimeout> | undefined;
+        let buffer: ArrayBuffer;
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            readTimer = setTimeout(() => {
+              void res.body?.cancel().catch(() => {});
+              reject(new Error('BRIDGE_BODY_TIMEOUT'));
+            }, bodyTimeoutMs);
+          });
+          buffer = await Promise.race([res.arrayBuffer(), timeoutPromise]);
+        } finally {
+          if (readTimer) clearTimeout(readTimer);
+        }
+
+        if (buffer.byteLength === 0) {
+          throw new Error('BRIDGE_EMPTY_BODY');
+        }
+        const expectedLen = Number(res.headers.get('content-length') || 0);
+        if (Number.isFinite(expectedLen) && expectedLen > 0 && buffer.byteLength !== expectedLen) {
+          throw new Error(`BRIDGE_SHORT_READ_${buffer.byteLength}_OF_${expectedLen}`);
+        }
+        const crHeader = res.headers.get('content-range') || '';
+        const crMatch = crHeader.match(/bytes\s+(\d+)-(\d+)\/(\d+)/i);
+        if (crMatch) {
+          const crLen = Number(crMatch[2]) - Number(crMatch[1]) + 1;
+          if (Number.isFinite(crLen) && crLen > 0 && buffer.byteLength !== crLen) {
+            throw new Error(`BRIDGE_RANGE_SHORT_${buffer.byteLength}_OF_${crLen}`);
+          }
+        }
+
+        // Prevent cache poisoning if a bridge ever ignored Range and returned 200 OK from byte 0
+        let finalBuf = buffer;
+        const parsedTotal = parseContentRangeTotal(crHeader);
+        let totalSize = parsedTotal ?? blockStart + buffer.byteLength;
+        if (blockStart > 0 && res.status === 200) {
+          if (buffer.byteLength > blockStart && buffer.byteLength <= 32 * 1024 * 1024) {
+            finalBuf = buffer.slice(blockStart, Math.min(blockEnd + 1, buffer.byteLength));
+            totalSize = buffer.byteLength;
+          } else {
+            throw new Error('UPSTREAM_RANGE_IGNORED');
+          }
+        }
+
+        recordBridgeSuccess(cand, ttfbMs, Date.now() - attemptStart, buffer.byteLength, res.status);
+        if (totalSize > 0) {
+          setBoundedMap(knownTotalSizes, variantKey, totalSize, MAX_KNOWN_SIZE_ENTRIES);
+        }
+        const actualEnd = Math.min(blockStart + finalBuf.byteLength - 1, totalSize - 1);
+        return {
+          buffer: finalBuf,
+          totalSize,
+          blockStart,
+          blockEnd: actualEnd,
+          mimeType: overrideMime,
+          ext: overrideExt,
+          qualitiesLabel,
+          dualAudio,
+        };
       } catch (err) {
-        recordBridgeFailure(cand, null, err instanceof Error ? err.message : 'fetch_error');
+        const msg = err instanceof Error ? err.message : 'fetch_error';
+        if (!msg.startsWith('UPSTREAM_STATUS_404')) {
+          recordBridgeFailure(cand, null, msg);
+        }
         lastErr = err;
+        if (!hasFallbackLeft) {
+          throw err;
+        }
       } finally {
-        if (!keepSlot) endBridgeRequest(cand);
+        endBridgeRequest(cand);
       }
     }
-    if (!upstream) {
-      throw lastErr instanceof Error ? lastErr : new Error('TG_ALL_BRIDGES_UNAVAILABLE');
-    }
+    throw lastErr instanceof Error ? lastErr : new Error('TG_ALL_BRIDGES_UNAVAILABLE');
   } else {
     upstream = await fetch(upstreamUrl, {
       method: 'GET',
@@ -842,9 +927,6 @@ async function fetchUpstreamBlock(
         const fullBuf = await upstream.arrayBuffer();
         const sliceEnd = Math.min(blockEnd + 1, fullBuf.byteLength);
         const sliced = fullBuf.slice(blockStart, sliceEnd);
-        if (chosenBridge) {
-          recordBridgeSuccess(chosenBridge, bridgeTtfbMs, Date.now() - bridgeReqStart, fullBuf.byteLength, upstream.status);
-        }
         setBoundedMap(knownTotalSizes, variantKey, fullBuf.byteLength, MAX_KNOWN_SIZE_ENTRIES);
         return {
           buffer: sliced,
@@ -862,9 +944,6 @@ async function fetchUpstreamBlock(
     }
 
     const buffer = await upstream.arrayBuffer();
-    if (chosenBridge) {
-      recordBridgeSuccess(chosenBridge, bridgeTtfbMs, Date.now() - bridgeReqStart, buffer.byteLength, upstream.status);
-    }
     const parsedTotal = parseContentRangeTotal(upstream.headers.get('content-range'));
     if (parsedTotal && parsedTotal > 0) {
       setBoundedMap(knownTotalSizes, variantKey, parsedTotal, MAX_KNOWN_SIZE_ENTRIES);
@@ -883,7 +962,7 @@ async function fetchUpstreamBlock(
       dualAudio,
     };
   } finally {
-    if (chosenBridge) endBridgeRequest(chosenBridge);
+    // Non-TG origins release no bridge slot
   }
 }
 
@@ -955,16 +1034,33 @@ async function getOrFetchBlock(
           Number.isFinite(totalHeader) && totalHeader > 0
             ? totalHeader
             : blockStart + buffer.byteLength;
+        const mimeOut = r2Obj.httpMetadata?.contentType || source.mimeType;
+        const extOut = r2Obj.customMetadata?.ext || source.ext;
         const touchTask = touchR2LruHit(env.R2_QUOTA, r2CacheKey);
         if (ctx) ctx.waitUntil(touchTask);
         else void touchTask;
+        // Backfill free Edge Cache so 100+ concurrent viewers/downloaders hit Edge (~10ms) instead of R2!
+        if (edgeCache && buffer.byteLength > 0) {
+          const fillHeaders: Record<string, string> = {
+            'Content-Type': mimeOut,
+            'Content-Length': String(buffer.byteLength),
+            'Cache-Control': `public, max-age=${EDGE_CACHE_TTL_SECONDS}, immutable`,
+            'X-Total-Size': String(totalSize),
+            'X-Ext': safeExt(extOut),
+          };
+          const fillTask = edgeCache
+            .put(cacheKey, new Response(buffer.slice(0), { status: 200, headers: fillHeaders }))
+            .catch(() => {});
+          if (ctx) ctx.waitUntil(fillTask);
+          else void fillTask;
+        }
         return {
           buffer,
           totalSize,
           blockStart,
           blockEnd: blockStart + buffer.byteLength - 1,
-          mimeType: r2Obj.httpMetadata?.contentType || source.mimeType,
-          ext: r2Obj.customMetadata?.ext || source.ext,
+          mimeType: mimeOut,
+          ext: extOut,
         };
       } else {
         const missTask = recordR2LruMiss(env.R2_QUOTA);
@@ -1159,6 +1255,11 @@ async function handleMediaStream(
       const qStatus = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg, true);
       return quotaExceededResponse(qStatus);
     }
+    if (code === 'ALL_TG_BRIDGES_DISABLED') {
+      return jsonError('All Render stream bridges are manually turned OFF. Turn ON at least one in /architecture.html.', 503, {
+        'Retry-After': '10',
+      });
+    }
     if (code === 'TG_BRIDGE_NOT_CONFIGURED') {
       return jsonError('TG_BRIDGE_URL secret is missing on Cloudflare vk Worker.', 503);
     }
@@ -1173,7 +1274,9 @@ async function handleMediaStream(
         'Retry-After': '30',
       });
     }
-    return jsonError(`Media stream temporarily busy (${code || 'RETRY'}).`, 503);
+    return jsonError(`Media stream temporarily busy (${code || 'RETRY'}).`, 503, {
+      'Retry-After': '2',
+    });
   }
 }
 
