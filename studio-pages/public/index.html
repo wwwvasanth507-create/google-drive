@@ -928,22 +928,49 @@
         </div>
 
         <div class="hr"></div>
-        <h4 style="font-size:14.5px; margin-bottom:6px;">Upload Video directly to Telegram Storage</h4>
+        <h4 style="font-size:14.5px; margin-bottom:6px;">Bulk Upload Videos directly to Telegram Storage (10,000+ Files Supported!)</h4>
         <div class="row">
           <div>
-            <label>Select Video File</label>
-            <input id="tgUploadFile" type="file" accept="video/*" />
+            <label>Select Video File(s) — Multiple / Bulk</label>
+            <input id="tgUploadFile" type="file" accept="video/*,.mkv,.avi,.mov,.webm,.m4v,.ts" multiple onchange="tgPreviewSelectedFiles(this.files)" />
           </div>
           <div>
-            <label>Caption / Title (optional)</label>
-            <input id="tgUploadCaption" placeholder="e.g. Varisu 1080p Tamil" />
+            <label>Or Select Entire Folder (10,000+ videos)</label>
+            <input id="tgUploadFolder" type="file" webkitdirectory multiple onchange="tgPreviewSelectedFiles(this.files)" />
           </div>
-          <div style="display:flex; align-items:flex-end;">
-            <button class="btn-gold" type="button" id="tgUploadBtn" onclick="tgUploadVideo()">Upload to Telegram</button>
+          <div>
+            <label>Caption / Prefix (optional)</label>
+            <input id="tgUploadCaption" placeholder="Single: Title | Bulk: optional prefix" />
           </div>
         </div>
-        <div id="tgUploadBarWrap" class="hidden" style="width:100%;height:9px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;margin-top:8px;">
-          <div id="tgUploadBar" style="height:100%;width:0%;background:linear-gradient(90deg,#14b8a6,#eab967);"></div>
+        <div class="row" style="margin-top:8px; align-items:flex-end;">
+          <div style="max-width:190px;">
+            <label>Parallel Uploads (1 = safest)</label>
+            <select id="tgUploadConcurrency">
+              <option value="1" selected>1 at a time (Safe)</option>
+              <option value="2">2 parallel (Fast)</option>
+              <option value="3">3 parallel (High speed)</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button class="btn-gold" type="button" id="tgUploadBtn" onclick="tgUploadVideo()">Upload to Telegram</button>
+            <button class="btn-sec btn-sm hidden" type="button" id="tgPauseBtn" onclick="tgTogglePauseQueue()">Pause</button>
+            <button class="btn-sec btn-sm hidden" type="button" id="tgCancelBtn" onclick="tgCancelQueue()">Cancel</button>
+            <button class="btn-sec btn-sm hidden" type="button" id="tgRetryFailedBtn" onclick="tgRetryFailedQueue()">Retry Failed</button>
+            <button class="btn-sec btn-sm hidden" type="button" id="tgClearQueueBtn" onclick="tgClearQueue()">Clear Queue</button>
+          </div>
+        </div>
+        <div id="tgQueueSummary" class="hidden" style="margin-top:10px; font-size:12.5px; color:var(--muted);"></div>
+        <div id="tgUploadBarWrap" class="hidden" style="width:100%;height:10px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;margin-top:6px;">
+          <div id="tgUploadBar" style="height:100%;width:0%;background:linear-gradient(90deg,#14b8a6,#eab967);transition:width 0.2s ease;"></div>
+        </div>
+        <div id="tgQueueListWrap" class="hidden" style="margin-top:10px; max-height:220px; overflow-y:auto; border:1px solid var(--line); border-radius:10px;">
+          <table class="data-table" style="font-size:12px;">
+            <thead>
+              <tr><th>#</th><th>File</th><th>Size</th><th>Status</th></tr>
+            </thead>
+            <tbody id="tgQueueBody"></tbody>
+          </table>
         </div>
 
         <div id="tgStorageStatus" class="toast hidden"></div>
@@ -3374,97 +3401,384 @@ async function tgPublishVideo(tgChannel, tgMsgId, defaultTitle, sizeLabel, mimeT
   }
 }
 
+// Bulk Queue Upload Engine — smoothly handles 10,000+ files without freezing the browser!
+const TG_VIDEO_EXT_RE = /\.(mp4|mkv|avi|mov|webm|m4v|ts|flv|wmv|mpg|mpeg|3gp)$/i;
+let tgQueue = []; // { id, file, name, size, status: 'pending'|'uploading'|'done'|'error', pct, uploadedBytes, note, retries }
+let tgQueueRunning = false;
+let tgQueuePaused = false;
+let tgQueueCancelled = false;
+let tgWakeLock = null;
+let tgRenderQueued = false;
+
+function tgIsVideoFile(file) {
+  if (!file) return false;
+  const mime = String(file.type || '').toLowerCase();
+  return mime.startsWith('video/') || TG_VIDEO_EXT_RE.test(file.name || '');
+}
+
+function tgCleanFileTitle(fileName, prefix, isBulk) {
+  const base = String(fileName || 'video').replace(/\.[^.]+$/, '').replace(/[|_]+/g, ' ').replace(/\s+/g, ' ').trim() || 'video';
+  const cleanPrefix = String(prefix || '').replace(/\|/g, ' ').trim();
+  if (!isBulk) return cleanPrefix || base;
+  return cleanPrefix ? `${cleanPrefix} - ${base}` : base;
+}
+
+function tgScheduleQueueRender() {
+  if (tgRenderQueued) return;
+  tgRenderQueued = true;
+  requestAnimationFrame(() => {
+    tgRenderQueued = false;
+    tgRenderQueueUI();
+  });
+}
+
+function tgRenderQueueUI() {
+  const summary = document.getElementById('tgQueueSummary');
+  const listWrap = document.getElementById('tgQueueListWrap');
+  const tbody = document.getElementById('tgQueueBody');
+  const barWrap = document.getElementById('tgUploadBarWrap');
+  const bar = document.getElementById('tgUploadBar');
+  const pauseBtn = document.getElementById('tgPauseBtn');
+  const cancelBtn = document.getElementById('tgCancelBtn');
+  const retryBtn = document.getElementById('tgRetryFailedBtn');
+  const clearBtn = document.getElementById('tgClearQueueBtn');
+
+  const total = tgQueue.length;
+  if (total === 0) {
+    summary.classList.add('hidden');
+    listWrap.classList.add('hidden');
+    pauseBtn.classList.add('hidden');
+    cancelBtn.classList.add('hidden');
+    retryBtn.classList.add('hidden');
+    clearBtn.classList.add('hidden');
+    return;
+  }
+
+  let done = 0;
+  let active = 0;
+  let failed = 0;
+  let pending = 0;
+  let totalBytes = 0;
+  let doneBytes = 0;
+  for (let i = 0; i < total; i++) {
+    const it = tgQueue[i];
+    totalBytes += it.size;
+    doneBytes += it.status === 'done' ? it.size : Math.min(it.size, it.uploadedBytes || 0);
+    if (it.status === 'done') done++;
+    else if (it.status === 'uploading') active++;
+    else if (it.status === 'error') failed++;
+    else pending++;
+  }
+
+  const pct = totalBytes > 0 ? Math.min(100, Math.round((doneBytes / totalBytes) * 100)) : 0;
+  summary.classList.remove('hidden');
+  listWrap.classList.remove('hidden');
+  barWrap.classList.remove('hidden');
+  bar.style.width = `${Math.max(tgQueueRunning ? 1 : 0, pct)}%`;
+  summary.textContent =
+    `Queue: ${total.toLocaleString()} files (${fmtSizeBytes(totalBytes)}) • Done: ${done.toLocaleString()} • Uploading: ${active} • Pending: ${pending.toLocaleString()} • Failed: ${failed.toLocaleString()} • Overall: ${pct}%` +
+    (tgQueuePaused ? ' [PAUSED]' : '');
+
+  pauseBtn.classList.toggle('hidden', !tgQueueRunning);
+  pauseBtn.textContent = tgQueuePaused ? 'Resume' : 'Pause';
+  cancelBtn.classList.toggle('hidden', !tgQueueRunning);
+  retryBtn.classList.toggle('hidden', tgQueueRunning || failed === 0);
+  clearBtn.classList.toggle('hidden', tgQueueRunning);
+
+  // Windowed preview: render only active + up to 60 recent/pending rows so 10,000+ files stay 60 FPS!
+  const visible = [];
+  for (let i = 0; i < total; i++) {
+    if (tgQueue[i].status === 'uploading') visible.push(tgQueue[i]);
+  }
+  for (let i = 0; i < total && visible.length < 40; i++) {
+    if (tgQueue[i].status === 'error') visible.push(tgQueue[i]);
+  }
+  for (let i = 0; i < total && visible.length < 60; i++) {
+    if (tgQueue[i].status === 'pending') visible.push(tgQueue[i]);
+  }
+  for (let i = total - 1; i >= 0 && visible.length < 60; i--) {
+    if (tgQueue[i].status === 'done') visible.push(tgQueue[i]);
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const it of visible) {
+    const tr = makeEl('tr');
+    const stText =
+      it.status === 'done'
+        ? 'Done'
+        : it.status === 'uploading'
+        ? `${it.pct || 0}%${it.note ? ` • ${it.note}` : ''}`
+        : it.status === 'error'
+        ? `Failed: ${(it.note || 'error').slice(0, 60)}`
+        : 'Queued';
+    const stTd = makeEl('td', '', stText);
+    if (it.status === 'done') stTd.style.color = '#34d399';
+    else if (it.status === 'error') stTd.style.color = '#fb7185';
+    else if (it.status === 'uploading') stTd.style.color = '#38bdf8';
+    tr.append(
+      makeEl('td', '', String(it.id)),
+      makeEl('td', '', it.name.slice(0, 64)),
+      makeEl('td', '', fmtSizeBytes(it.size)),
+      stTd
+    );
+    frag.appendChild(tr);
+  }
+  if (total > visible.length) {
+    const tr = makeEl('tr');
+    const td = makeEl('td', '', `… showing ${visible.length} of ${total.toLocaleString()} queued files (capped for smooth zero-lag UI)`);
+    td.colSpan = 4;
+    td.style.opacity = '0.7';
+    tr.appendChild(td);
+    frag.appendChild(tr);
+  }
+  tbody.innerHTML = '';
+  tbody.appendChild(frag);
+}
+
+function tgPreviewSelectedFiles(fileList) {
+  if (tgQueueRunning) {
+    showToast('tgStorageStatus', 'Wait for current upload batch or cancel before replacing queue.', 'err');
+    return;
+  }
+  const arr = Array.from(fileList || []).filter(tgIsVideoFile);
+  if (arr.length === 0) {
+    showToast('tgStorageStatus', 'No valid video files found in selection.', 'err');
+    return;
+  }
+  tgQueue = arr.map((file, idx) => ({
+    id: idx + 1,
+    file,
+    name: file.name,
+    size: file.size || 0,
+    status: 'pending',
+    pct: 0,
+    uploadedBytes: 0,
+    note: '',
+    retries: 0,
+  }));
+  tgRenderQueueUI();
+  showToast('tgStorageStatus', `Ready to upload ${tgQueue.length.toLocaleString()} video(s)! Click "Upload to Telegram" to start.`, 'ok');
+}
+
+function tgTogglePauseQueue() {
+  tgQueuePaused = !tgQueuePaused;
+  tgRenderQueueUI();
+  showToast('tgStorageStatus', tgQueuePaused ? 'Queue paused (current chunk finishes safely).' : 'Queue resumed!', 'ok');
+}
+
+function tgCancelQueue() {
+  tgQueueCancelled = true;
+  tgQueuePaused = false;
+  showToast('tgStorageStatus', 'Cancelling after active file(s) finish...', 'err');
+}
+
+function tgClearQueue() {
+  if (tgQueueRunning) return;
+  tgQueue = [];
+  const f1 = document.getElementById('tgUploadFile');
+  const f2 = document.getElementById('tgUploadFolder');
+  if (f1) f1.value = '';
+  if (f2) f2.value = '';
+  tgRenderQueueUI();
+}
+
+async function tgRetryFailedQueue() {
+  if (tgQueueRunning) return;
+  let resetCount = 0;
+  for (const it of tgQueue) {
+    if (it.status === 'error') {
+      it.status = 'pending';
+      it.pct = 0;
+      it.uploadedBytes = 0;
+      it.note = '';
+      it.retries = 0;
+      resetCount++;
+    }
+  }
+  if (resetCount > 0) {
+    showToast('tgStorageStatus', `Retrying ${resetCount.toLocaleString()} failed file(s)...`);
+    await tgRunQueue();
+  }
+}
+
+async function tgUploadSingleQueuedItem(item, target, prefix, isBulk) {
+  const file = item.file;
+  const title = tgCleanFileTitle(file.name, prefix, isBulk);
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      if (file.size <= TG_SPLIT_BYTES) {
+        await tgClient.sendFile(target, {
+          file,
+          caption: title,
+          forceDocument: false,
+          progressCallback: (progress) => {
+            const frac = Math.max(0, Math.min(1, Number(progress) || 0));
+            item.pct = Math.round(frac * 100);
+            item.uploadedBytes = Math.round(frac * file.size);
+            item.note = '';
+            tgScheduleQueueRender();
+          },
+        });
+      } else {
+        // Lossless automatic 1 GiB raw byte splitting — zero quality loss!
+        const totalParts = Math.ceil(file.size / TG_SPLIT_BYTES);
+        const groupId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-${item.id}`;
+        const rawExt = (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+        const mime = rawExt === 'mkv' ? 'video/x-matroska' : (file.type || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+
+        for (let i = 0; i < totalParts; i++) {
+          while (tgQueuePaused && !tgQueueCancelled) {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+          if (tgQueueCancelled) throw new Error('Cancelled');
+          const start = i * TG_SPLIT_BYTES;
+          const end = Math.min(file.size, start + TG_SPLIT_BYTES);
+          const partSize = end - start;
+          const partNum = i + 1;
+          const partFile = new File(
+            [file.slice(start, end)],
+            `${title}.part${String(partNum).padStart(2, '0')}.${rawExt}`,
+            { type: 'application/octet-stream' }
+          );
+          const partCaption = `[LUMINA-PART ${partNum}/${totalParts}] ${title} | id=${groupId} | total=${file.size} | size=${partSize} | mime=${mime} | ext=${rawExt}`;
+
+          await tgClient.sendFile(target, {
+            file: partFile,
+            caption: partCaption,
+            forceDocument: true,
+            progressCallback: (progress) => {
+              const partFrac = Math.max(0, Math.min(1, Number(progress) || 0));
+              const overallBytes = start + partFrac * partSize;
+              item.uploadedBytes = Math.round(overallBytes);
+              item.pct = Math.round((overallBytes / file.size) * 100);
+              item.note = `Part ${partNum}/${totalParts}`;
+              tgScheduleQueueRender();
+            },
+          });
+        }
+      }
+      item.status = 'done';
+      item.pct = 100;
+      item.uploadedBytes = file.size;
+      item.note = '';
+      tgScheduleQueueRender();
+      return;
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (tgQueueCancelled || msg === 'Cancelled') {
+        item.status = 'pending';
+        item.note = 'Cancelled';
+        tgScheduleQueueRender();
+        return;
+      }
+      const floodMatch = msg.match(/FLOOD_WAIT_(\d+)/i);
+      if (attempt < 3) {
+        const waitSec = floodMatch ? Math.min(60, Number(floodMatch[1]) + 1) : attempt * 3;
+        item.note = floodMatch ? `FLOOD_WAIT ${waitSec}s` : `Retry ${attempt}/2`;
+        tgScheduleQueueRender();
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        continue;
+      }
+      item.status = 'error';
+      item.note = msg;
+      tgScheduleQueueRender();
+      return;
+    }
+  }
+}
+
+async function tgRunQueue() {
+  if (!tgClient) {
+    showToast('tgStorageStatus', 'Connect your Telegram account first.', 'err');
+    return;
+  }
+  const target = document.getElementById('tgChannelSelect').value || 'me';
+  const prefix = document.getElementById('tgUploadCaption').value.trim();
+  const concurrency = Math.max(1, Math.min(3, Number(document.getElementById('tgUploadConcurrency')?.value || 1)));
+  const isBulk = tgQueue.length > 1;
+  const btn = document.getElementById('tgUploadBtn');
+
+  tgQueueRunning = true;
+  tgQueuePaused = false;
+  tgQueueCancelled = false;
+  btn.disabled = true;
+  tgRenderQueueUI();
+
+  // Keep screen awake during long bulk uploads when supported
+  try {
+    if ('wakeLock' in navigator) {
+      tgWakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {
+    tgWakeLock = null;
+  }
+
+  let cursor = 0;
+  function nextPending() {
+    while (cursor < tgQueue.length) {
+      const cand = tgQueue[cursor++];
+      if (cand.status === 'pending') return cand;
+    }
+    return null;
+  }
+
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (!tgQueueCancelled) {
+      while (tgQueuePaused && !tgQueueCancelled) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+      if (tgQueueCancelled) break;
+      const item = nextPending();
+      if (!item) break;
+      item.status = 'uploading';
+      item.note = 'Starting...';
+      tgScheduleQueueRender();
+      await tgUploadSingleQueuedItem(item, target, prefix, isBulk);
+    }
+  });
+
+  await Promise.all(workers);
+
+  if (tgWakeLock) {
+    try { await tgWakeLock.release(); } catch {}
+    tgWakeLock = null;
+  }
+
+  tgQueueRunning = false;
+  btn.disabled = false;
+  tgRenderQueueUI();
+
+  const doneCount = tgQueue.filter((i) => i.status === 'done').length;
+  const errCount = tgQueue.filter((i) => i.status === 'error').length;
+  if (tgQueueCancelled) {
+    showToast('tgStorageStatus', `Cancelled. Done: ${doneCount.toLocaleString()}, Failed: ${errCount.toLocaleString()}.`, 'err');
+  } else if (errCount > 0) {
+    showToast('tgStorageStatus', `Batch finished with errors — Done: ${doneCount.toLocaleString()}, Failed: ${errCount.toLocaleString()}. Click "Retry Failed"!`, 'err');
+  } else {
+    showToast('tgStorageStatus', `All ${doneCount.toLocaleString()} video(s) uploaded to Telegram successfully!`, 'ok');
+    document.getElementById('tgUploadCaption').value = '';
+  }
+  await tgLoadChannelVideos();
+}
+
 async function tgUploadVideo() {
   if (!tgClient) {
     showToast('tgStorageStatus', 'Connect your Telegram account first.', 'err');
     return;
   }
-  const fileInput = document.getElementById('tgUploadFile');
-  const file = fileInput.files?.[0];
-  if (!file) {
-    showToast('tgStorageStatus', 'Choose a video file first.', 'err');
+  if (tgQueueRunning) return;
+  if (tgQueue.length === 0) {
+    const f1 = document.getElementById('tgUploadFile')?.files || [];
+    const f2 = document.getElementById('tgUploadFolder')?.files || [];
+    if (f1.length > 0) tgPreviewSelectedFiles(f1);
+    else if (f2.length > 0) tgPreviewSelectedFiles(f2);
+  }
+  if (tgQueue.length === 0) {
+    showToast('tgStorageStatus', 'Choose one or more video files (or a folder) first.', 'err');
     return;
   }
-  const target = document.getElementById('tgChannelSelect').value || 'me';
-  const caption = document.getElementById('tgUploadCaption').value.trim() || file.name;
-  const btn = document.getElementById('tgUploadBtn');
-  const barWrap = document.getElementById('tgUploadBarWrap');
-  const bar = document.getElementById('tgUploadBar');
-
-  btn.disabled = true;
-  barWrap.classList.remove('hidden');
-  bar.style.width = '2%';
-
-  try {
-    if (file.size <= TG_SPLIT_BYTES) {
-      showToast('tgStorageStatus', `Uploading "${file.name}" directly to Telegram...`);
-      await tgClient.sendFile(target, {
-        file,
-        caption,
-        forceDocument: false,
-        progressCallback: (progress) => {
-          const pct = Math.max(1, Math.min(100, Math.round((Number(progress) || 0) * 100)));
-          bar.style.width = `${pct}%`;
-          showToast('tgStorageStatus', `Uploading "${file.name}" — ${pct}%`);
-        },
-      });
-      bar.style.width = '100%';
-      showToast('tgStorageStatus', 'Uploaded to Telegram private storage!', 'ok');
-    } else {
-      // Lossless automatic 1 GiB raw byte splitting — zero quality loss, plays & downloads as 1 single file!
-      const totalParts = Math.ceil(file.size / TG_SPLIT_BYTES);
-      const groupId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const cleanName = caption.replace(/\|/g, ' ').trim();
-      const rawExt = (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
-      const mime = rawExt === 'mkv' ? 'video/x-matroska' : (file.type || 'video/mp4').split(';')[0].trim() || 'video/mp4';
-      const uploadedParts = [];
-
-      for (let i = 0; i < totalParts; i++) {
-        const start = i * TG_SPLIT_BYTES;
-        const end = Math.min(file.size, start + TG_SPLIT_BYTES);
-        const partSize = end - start;
-        const partNum = i + 1;
-        const partFile = new File(
-          [file.slice(start, end)],
-          `${cleanName}.part${String(partNum).padStart(2, '0')}.${rawExt}`,
-          { type: 'application/octet-stream' }
-        );
-        const partCaption = `[LUMINA-PART ${partNum}/${totalParts}] ${cleanName} | id=${groupId} | total=${file.size} | size=${partSize} | mime=${mime} | ext=${rawExt}`;
-
-        const sentMsg = await tgClient.sendFile(target, {
-          file: partFile,
-          caption: partCaption,
-          forceDocument: true,
-          progressCallback: (progress) => {
-            const partPct = Math.max(0, Math.min(1, Number(progress) || 0));
-            const overallBytes = start + partPct * partSize;
-            const overallPct = Math.max(1, Math.min(100, Math.round((overallBytes / file.size) * 100)));
-            bar.style.width = `${overallPct}%`;
-            showToast(
-              'tgStorageStatus',
-              `Uploading Part ${partNum}/${totalParts} (${fmtSizeBytes(partSize)}) • Overall ${overallPct}%`
-            );
-          },
-        });
-        uploadedParts.push({ msgId: sentMsg.id, size: partSize });
-      }
-
-      bar.style.width = '100%';
-      showToast(
-        'tgStorageStatus',
-        `All ${totalParts} lossless parts uploaded (${fmtSizeBytes(file.size)})! Click "Publish Single File" below to stream as ONE movie.`,
-        'ok'
-      );
-    }
-
-    fileInput.value = '';
-    document.getElementById('tgUploadCaption').value = '';
-    await tgLoadChannelVideos();
-  } catch (err) {
-    showToast('tgStorageStatus', `Upload failed: ${err?.message || err}`, 'err');
-  } finally {
-    btn.disabled = false;
-  }
+  await tgRunQueue();
 }
 
 async function checkTelegramStatus() {
