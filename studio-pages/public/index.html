@@ -4052,7 +4052,11 @@ async function hlsRefreshStatus() {
       tgPill.style.color = data.tgBridgeReady ? '#34d399' : '#fbbf24';
     }
     if (dkPill) {
-      dkPill.textContent = `PC Temp: ${fmtSizeBytes(data.hlsDiskBytes || 0)}`;
+      if (data.pool) {
+        dkPill.textContent = `Pool: ${fmtSizeBytes(data.pool.totalUsedBytes)} / ${data.pool.maxTotalGb} GB (HLS ${fmtSizeBytes(data.pool.hlsUsedBytes)} / ${data.pool.maxHlsGb} GB • DB Free ${fmtSizeBytes(data.pool.availableForDbBytes)})`;
+      } else {
+        dkPill.textContent = `PC Temp: ${fmtSizeBytes(data.hlsDiskBytes || 0)} / 50 GB`;
+      }
     }
     hlsRenderJobs(data.jobs || []);
   } catch (err) {

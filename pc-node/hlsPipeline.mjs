@@ -19,6 +19,8 @@ import path from 'node:path';
 
 const SEGMENT_SECONDS = 6;
 const MAX_HLS_RETRIES = 3;
+const MAX_HLS_GB = Math.max(1, Number(process.env.MAX_HLS_GB || 50));
+const MAX_HLS_BYTES = Math.floor(MAX_HLS_GB * 1024 * 1024 * 1024);
 const TG_UPLOAD_LOCAL_URL = String(process.env.TG_LOCAL_UPLOAD_URL || 'http://127.0.0.1:8790').replace(/\/+$/, '');
 const TG_BRIDGE_KEY = String(process.env.TG_BRIDGE_PC_KEY || process.env.BRIDGE_KEY || '').trim();
 const DEFAULT_TG_CHANNEL = String(process.env.TG_STORAGE_CHANNEL || '').trim();
@@ -49,18 +51,90 @@ function sanitizeFileName(raw) {
 
 function atomicWriteJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const content = JSON.stringify(data, null, 2);
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd); // Flush bytes straight to disk so hard power cuts never corrupt job.json!
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, filePath);
+  // Keep a mirrored .bak copy for automatic recovery if power cuts mid-metadata flush
+  try {
+    const bakTmp = `${filePath}.bak.tmp`;
+    const bfd = fs.openSync(bakTmp, 'w');
+    try {
+      fs.writeFileSync(bfd, content, 'utf8');
+      fs.fsyncSync(bfd);
+    } finally {
+      fs.closeSync(bfd);
+    }
+    fs.renameSync(bakTmp, `${filePath}.bak`);
+  } catch {
+    // Non-fatal backup error
+  }
 }
 
 function readJsonSafe(filePath, fallback = null) {
-  try {
-    if (fs.existsSync(filePath)) return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    // Ignore corrupt file
+  for (const candidate of [filePath, `${filePath}.bak`]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+        if (candidate.endsWith('.bak')) {
+          // Auto-heal corrupt primary job.json from backup
+          try {
+            fs.copyFileSync(candidate, filePath);
+          } catch {}
+        }
+        return parsed;
+      }
+    } catch {
+      // Try .bak fallback cleanly
+    }
   }
   return fallback;
+}
+
+function cleanOrphanTmpFiles(dirPath) {
+  if (!fs.existsSync(dirPath)) return;
+  for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, ent.name);
+    if (ent.isDirectory()) {
+      cleanOrphanTmpFiles(full);
+    } else if (ent.name.endsWith('.tmp')) {
+      try { fs.unlinkSync(full); } catch {}
+    }
+  }
+}
+
+export function getHlsDiskUsageBytes() {
+  return hlsRoot ? folderSizeBytes(hlsRoot) : 0;
+}
+
+export function computeSharedPool(dbUsedBytes, maxTotalBytes) {
+  const hlsUsedBytes = getHlsDiskUsageBytes();
+  const totalUsedBytes = dbUsedBytes + hlsUsedBytes;
+  const totalFreeBytes = Math.max(0, maxTotalBytes - totalUsedBytes);
+  // Dynamic sharing:
+  //  - HLS uses at most min(50 GB, 150 GB - DB used)
+  //  - When HLS is 0 GB (empty/cleaned), ALL 150 GB is available to the Database!
+  const effectiveHlsCapBytes = Math.min(MAX_HLS_BYTES, Math.max(0, maxTotalBytes - dbUsedBytes));
+  const availableForHlsBytes = Math.max(0, effectiveHlsCapBytes - hlsUsedBytes);
+  const availableForDbBytes = totalFreeBytes;
+  return {
+    maxTotalBytes,
+    maxTotalGb: Math.round((maxTotalBytes / (1024 ** 3)) * 100) / 100,
+    maxHlsBytes: MAX_HLS_BYTES,
+    maxHlsGb: MAX_HLS_GB,
+    effectiveHlsCapBytes,
+    dbUsedBytes,
+    hlsUsedBytes,
+    totalUsedBytes,
+    availableForDbBytes,
+    availableForHlsBytes,
+  };
 }
 
 function detectTools(force = false) {
@@ -702,6 +776,29 @@ async function processOneJob(jobDir, job) {
 
   // Stage 3: Upload every verified segment to Telegram via local Home PC bridge (:8790)
   if (!canResumePublish) {
+    // Wait up to 90s for local TG bridge to reconnect cleanly after a power cut / boot
+    let bridgeOnline = false;
+    for (let w = 0; w < 18; w++) {
+      if (job.status === 'cancelled') return;
+      try {
+        const hr = await fetch(`${TG_UPLOAD_LOCAL_URL}/health`, { signal: AbortSignal.timeout(2000) });
+        if (hr.ok) {
+          const hj = await hr.json();
+          if (hj.ok && hj.connected) { bridgeOnline = true; break; }
+        }
+      } catch {}
+      job.lastError = 'Waiting for local Telegram bridge (:8790) to reconnect after boot...';
+      saveJob(jobDir, job);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+    if (!bridgeOnline) {
+      job.status = 'uploading_tg';
+      job.lastError = 'Waiting for network / Telegram bridge (auto-retrying in 60s)';
+      job.nextRetryAt = Date.now() + 60_000;
+      saveJob(jobDir, job);
+      return;
+    }
+
     const channelId = job.tgChannel || DEFAULT_TG_CHANNEL;
     if (!channelId) {
       job.status = 'error';
@@ -710,6 +807,27 @@ async function processOneJob(jobDir, job) {
       return;
     }
     const segs = job.segments || [];
+    // Verify all un-uploaded segments still exist & match locked size after any power cut!
+    for (const seg of segs) {
+      if (Number(seg.msgId) > 0) continue;
+      const segPath = path.join(hlsDir, seg.name);
+      const ok = fs.existsSync(segPath) && fs.statSync(segPath).size === seg.size;
+      if (!ok) {
+        console.warn(`[hls-recovery] Segment ${seg.name} missing/corrupt after power cut — wiping hls/ and re-running FFmpeg!`);
+        safeRmDir(hlsDir);
+        job.status = 'queued_hls';
+        job.hlsAttempt = 0;
+        job.ffmpegPct = 0;
+        job.verifyPassed = 0;
+        job.verifyChecks = [];
+        job.segments = [];
+        job.uploadedSegments = 0;
+        job.tgUploadPct = 0;
+        job.lastError = `Segment ${seg.name} corrupted by power cut — restarting clean FFmpeg HLS`;
+        saveJob(jobDir, job);
+        return;
+      }
+    }
     let uploadedBytes = segs.filter((s) => Number(s.msgId) > 0).reduce((a, s) => a + s.size, 0);
     let uploadedCount = segs.filter((s) => Number(s.msgId) > 0).length;
     const totalBytes = Math.max(1, segs.reduce((a, s) => a + s.size, 0));
@@ -772,8 +890,10 @@ async function processOneJob(jobDir, job) {
       job.status = 'verifying_live';
       saveJob(jobDir, job);
     } catch (pubErr) {
-      job.status = 'error';
-      job.lastError = `Publish failed: ${pubErr.message}`;
+      // Transient network / Studio hiccup after power cut -> auto-retry in 60s instead of permanent failure!
+      job.status = 'publishing';
+      job.nextRetryAt = Date.now() + 60_000;
+      job.lastError = `Publish waiting to retry (${pubErr.message}) — auto-retry in 60s`;
       saveJob(jobDir, job);
       return;
     }
@@ -784,8 +904,10 @@ async function processOneJob(jobDir, job) {
     const firstSeg = job.segments?.[0]?.name || 'seg_00000.ts';
     await verifyLivePlayback(job.publishedSlug, firstSeg);
   } catch (liveErr) {
-    job.status = 'error';
-    job.lastError = `Live verification failed (keeping PC copy safe!): ${liveErr.message}`;
+    // Keep PC copy SAFE & auto-retry live check every 60s until CDN/bridge responds 200 OK!
+    job.status = 'verifying_live';
+    job.nextRetryAt = Date.now() + 60_000;
+    job.lastError = `Live check waiting to retry (PC copy kept safe!): ${liveErr.message}`;
     saveJob(jobDir, job);
     return;
   }
@@ -820,6 +942,7 @@ async function runPipelineLoop() {
           const dir = path.join(hlsRoot, ent.name);
           const job = readJsonSafe(path.join(dir, 'job.json'));
           if (job && ['queued_hls', 'converting', 'verifying', 'uploading_tg', 'publishing', 'verifying_live'].includes(job.status)) {
+            if (job.nextRetryAt && Date.now() < Number(job.nextRetryAt)) continue;
             next = { dir, job };
             break;
           }
@@ -847,13 +970,19 @@ export function initHlsPipeline(dataDir) {
   historyFile = path.join(dataDir, 'hls-history.json');
   fs.mkdirSync(hlsRoot, { recursive: true });
 
-  // Power-cut recovery on boot: wipe partial hls/ for interrupted converting/verifying jobs!
+  // Power-cut recovery on boot: clean orphan *.tmp files, finish interrupted cleanup, wipe broken hls/!
   let resumed = 0;
+  cleanOrphanTmpFiles(hlsRoot);
   for (const ent of fs.readdirSync(hlsRoot, { withFileTypes: true })) {
     if (!ent.isDirectory()) continue;
     const dir = path.join(hlsRoot, ent.name);
     const job = readJsonSafe(path.join(dir, 'job.json'));
     if (!job) continue;
+    if (job.status === 'done' && job.cleanedUp) {
+      console.log(`[hls-recovery] Finishing interrupted cleanup for "${job.title}"...`);
+      safeRmDir(dir);
+      continue;
+    }
     if (job.status === 'converting' || job.status === 'verifying') {
       console.log(`[hls-recovery] Power cut detected during "${job.status}" for "${job.title}" — wiping broken hls/ and restarting FFmpeg!`);
       safeRmDir(path.join(dir, 'hls'));
@@ -861,10 +990,20 @@ export function initHlsPipeline(dataDir) {
       job.ffmpegPct = 0;
       job.verifyPassed = 0;
       job.verifyChecks = [];
+      job.nextRetryAt = 0;
       job.lastError = 'Recovered after power cut — restarting clean HLS conversion';
       saveJob(dir, job);
       resumed++;
+    } else if (job.status === 'receiving') {
+      // Sync actual flushed bytes on disk so Studio can resume upload seamlessly!
+      const srcPath = path.join(dir, 'source', job.fileName || '');
+      const actual = fs.existsSync(srcPath) ? fs.statSync(srcPath).size : 0;
+      job.receivedBytes = actual;
+      job.uploadToPcPct = job.totalBytes > 0 ? Math.min(100, Math.round((actual / job.totalBytes) * 100)) : 0;
+      saveJob(dir, job);
     } else if (['queued_hls', 'uploading_tg', 'publishing', 'verifying_live'].includes(job.status)) {
+      job.nextRetryAt = 0;
+      saveJob(dir, job);
       resumed++;
     }
   }
@@ -872,6 +1011,8 @@ export function initHlsPipeline(dataDir) {
     console.log(`[hls-recovery] Resuming ${resumed} pending HLS job(s)...`);
     setTimeout(() => void runPipelineLoop(), 4000);
   }
+  // Background auto-retry timer (every 60s) wakes jobs waiting for internet / TG bridge after power cuts!
+  setInterval(() => void runPipelineLoop(), 60_000).unref();
 }
 
 export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, getDbSizeBytes, maxDbBytes }) {
@@ -889,14 +1030,16 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
     } catch {
       tgBridgeReady = false;
     }
+    const pool = computeSharedPool(getDbSizeBytes(), maxDbBytes);
     sendJson(res, 200, {
       ok: true,
       ...tools,
       tgBridgeReady,
       activeJobId,
-      diskUsedBytes: getDbSizeBytes(),
-      hlsDiskBytes: folderSizeBytes(hlsRoot),
-      maxDbBytes,
+      diskUsedBytes: pool.dbUsedBytes,
+      hlsDiskBytes: pool.hlsUsedBytes,
+      maxDbBytes: pool.maxTotalBytes,
+      pool,
       jobs: listAllJobs(),
     });
     return true;
@@ -910,8 +1053,16 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
       sendJson(res, 400, { error: 'title and totalBytes are required' });
       return true;
     }
-    if (getDbSizeBytes() + folderSizeBytes(hlsRoot) + totalBytes * 2 > maxDbBytes) {
-      sendJson(res, 507, { error: 'PC_STORAGE_LOCK_150GB', message: 'Not enough space inside 150 GB lock for video + HLS temp copy.' });
+    // Dynamic 50 GB HLS temp cap inside shared 150 GB total pool!
+    // (When HLS temp is empty, ALL 150 GB is available to the Database!)
+    const pool = computeSharedPool(getDbSizeBytes(), maxDbBytes);
+    const neededBytes = totalBytes * 2; // source + temporary HLS copy before auto-delete
+    if (neededBytes > pool.availableForHlsBytes) {
+      sendJson(res, 507, {
+        error: 'HLS_TEMP_POOL_CAP',
+        message: `Need ${(neededBytes / (1024 ** 3)).toFixed(2)} GB in HLS temp pool (max ${MAX_HLS_GB} GB inside shared 150 GB pool). Free right now: ${(pool.availableForHlsBytes / (1024 ** 3)).toFixed(2)} GB.`,
+        pool,
+      });
       return true;
     }
     const baseFolder = sanitizeFolderName(title);
@@ -982,6 +1133,7 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
         fs.writeSync(fd, chunk, 0, chunk.length, offset + written);
         written += chunk.length;
       }
+      fs.fsyncSync(fd); // Flush chunk to disk so power cuts never lose acknowledged bytes!
     } finally {
       fs.closeSync(fd);
     }
@@ -991,6 +1143,25 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
       : 0;
     saveJob(found.dir, found.job);
     sendJson(res, 200, { ok: true, receivedBytes: found.job.receivedBytes, uploadToPcPct: found.job.uploadToPcPct });
+    return true;
+  }
+
+  const resumeMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/resume-info$/);
+  if (req.method === 'GET' && resumeMatch) {
+    const found = findJobDirById(resumeMatch[1]);
+    if (!found) {
+      sendJson(res, 404, { error: 'Job not found' });
+      return true;
+    }
+    const sourcePath = path.join(found.dir, 'source', found.job.fileName);
+    const actualDiskBytes = fs.existsSync(sourcePath) ? fs.statSync(sourcePath).size : 0;
+    sendJson(res, 200, {
+      ok: true,
+      jobId: found.job.id,
+      status: found.job.status,
+      actualDiskBytes,
+      totalBytes: found.job.totalBytes || 0,
+    });
     return true;
   }
 

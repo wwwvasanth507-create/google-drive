@@ -2,7 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { initHlsPipeline, handleHlsRoute } from './hlsPipeline.mjs';
+import { initHlsPipeline, handleHlsRoute, computeSharedPool } from './hlsPipeline.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = path.resolve(process.env.LUMINA_DATA_DIR || './lumina-data');
@@ -315,7 +315,6 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/' || url.pathname === '/health') {
       const meta = getMetaPayload();
       const dbSizeBytes = getDbSizeBytes();
-      const storagePercent = Math.min(100, Math.round((dbSizeBytes / MAX_DB_BYTES) * 10000) / 100);
       let vaultCount = 0;
       let changelogCount = 0;
       let lastCommitMessage = '';
@@ -354,6 +353,8 @@ const server = http.createServer(async (req, res) => {
       } catch {
         // Ignore
       }
+      const pool = computeSharedPool(dbSizeBytes, MAX_DB_BYTES);
+      const storagePercent = Math.min(100, Math.round((pool.totalUsedBytes / MAX_DB_BYTES) * 10000) / 100);
       return sendJson(res, 200, {
         ok: true,
         service: 'lumina-pc-node',
@@ -365,11 +366,16 @@ const server = http.createServer(async (req, res) => {
         lastCommitMessage,
         lastCommitDate,
         version: meta.version,
-        dbSizeBytes,
+        dbSizeBytes: pool.totalUsedBytes,
+        dbOnlyBytes: pool.dbUsedBytes,
+        hlsUsedBytes: pool.hlsUsedBytes,
         maxDbBytes: MAX_DB_BYTES,
         maxDbGb: MAX_DB_GB,
+        maxHlsGb: pool.maxHlsGb,
+        availableForDbBytes: pool.availableForDbBytes,
+        availableForHlsBytes: pool.availableForHlsBytes,
         storagePercent,
-        storageLocked: dbSizeBytes >= MAX_DB_BYTES,
+        storageLocked: pool.totalUsedBytes >= MAX_DB_BYTES,
         uptimeSec: Math.round(process.uptime()),
       });
     }
@@ -536,14 +542,17 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/sync/push') {
       const body = await readJsonBody(req);
-      const currentBytes = getDbSizeBytes();
+      const pool = computeSharedPool(getDbSizeBytes(), MAX_DB_BYTES);
       const incomingBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
-      const projectedBytes = body.replaceAll ? incomingBytes : currentBytes + incomingBytes;
+      // Shared 150 GB pool: DB gets ALL space not currently used by active HLS temp files (0 GB HLS -> full 150 GB DB!)
+      const projectedBytes = body.replaceAll ? pool.hlsUsedBytes + incomingBytes : pool.totalUsedBytes + incomingBytes;
       if (projectedBytes > MAX_DB_BYTES) {
         return sendJson(res, 507, {
           error: 'PC_STORAGE_LOCK_150GB',
-          message: `Local PC storage lock (${MAX_DB_GB} GB) reached. Refusing write to protect disk.`,
-          dbSizeBytes: currentBytes,
+          message: `Shared PC storage lock (${MAX_DB_GB} GB: DB + HLS temp) reached. Refusing write to protect disk.`,
+          dbSizeBytes: pool.dbUsedBytes,
+          hlsUsedBytes: pool.hlsUsedBytes,
+          totalUsedBytes: pool.totalUsedBytes,
           maxDbBytes: MAX_DB_BYTES,
         });
       }
