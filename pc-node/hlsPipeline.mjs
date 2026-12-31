@@ -22,11 +22,63 @@ const MAX_HLS_RETRIES = 3;
 const MAX_HLS_GB = Math.max(1, Number(process.env.MAX_HLS_GB || 50));
 const MAX_HLS_BYTES = Math.floor(MAX_HLS_GB * 1024 * 1024 * 1024);
 const TG_UPLOAD_LOCAL_URL = String(process.env.TG_LOCAL_UPLOAD_URL || 'http://127.0.0.1:8790').replace(/\/+$/, '');
-const TG_BRIDGE_KEY = String(process.env.TG_BRIDGE_PC_KEY || process.env.BRIDGE_KEY || '').trim();
+const TG_BRIDGE_KEY = String(process.env.TG_BRIDGE_PC_KEY || process.env.TG_BRIDGE_KEY || process.env.BRIDGE_KEY || '').trim();
 const DEFAULT_TG_CHANNEL = String(process.env.TG_STORAGE_CHANNEL || '').trim();
 const STUDIO_URL = String(process.env.STUDIO_URL || 'https://lumina.www-vasanth2025.workers.dev').replace(/\/+$/, '');
 const SITE_URL = String(process.env.SITE_URL || 'https://vk.720725115113.workers.dev').replace(/\/+$/, '');
 const ADMIN_SYNC_KEY = String(process.env.ADMIN_SYNC_KEY || process.env.PC_NODE_KEY || '').trim();
+
+function resolveUploadTargets() {
+  const seen = new Set();
+  const out = [];
+  const defaultKey = String(process.env.TG_BRIDGE_KEY || process.env.BRIDGE_KEY || '').trim();
+  const push = (name, rawUrl, key, isLocal = false) => {
+    const url = String(rawUrl || '').trim().replace(/\/+$/, '');
+    if (!url || (!url.startsWith('http://') && !url.startsWith('https://')) || seen.has(url)) return;
+    seen.add(url);
+    out.push({ name, url, key: String(key || defaultKey).trim(), isLocal });
+  };
+
+  // 1. Optional local PC bridge (used automatically only if running & connected)
+  if (process.env.DISABLE_LOCAL_TG_UPLOAD !== '1') {
+    const localKey = process.env.TG_BRIDGE_PC_KEY || defaultKey || process.env.PC_NODE_KEY || '';
+    push('local-pc', TG_UPLOAD_LOCAL_URL, localKey, true);
+  }
+  // 2. TG_BRIDGES_JSON (same format as Cloudflare Worker vk!)
+  if (String(process.env.TG_BRIDGES_JSON || '').trim()) {
+    try {
+      const parsed = JSON.parse(process.env.TG_BRIDGES_JSON);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((b, i) => {
+          if (b && b.url) push(String(b.name || `render-${i + 1}`), b.url, b.key || defaultKey, false);
+        });
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  // 3. Numbered env vars: TG_BRIDGE_URL_1, TG_BRIDGE_URL_2, ...
+  const numbered = Object.keys(process.env)
+    .map((k) => {
+      const m = k.match(/^TG_BRIDGE_URL_(\d+)$/);
+      return m ? { k, idx: Number(m[1]) } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.idx - b.idx);
+  for (const e of numbered) {
+    push(`render-${e.idx}`, process.env[e.k], process.env[`TG_BRIDGE_KEY_${e.idx}`] || defaultKey, false);
+  }
+  // 4. Comma/space-separated TG_UPLOAD_URLS or TG_BRIDGE_URLS
+  const listRaw = String(process.env.TG_UPLOAD_URLS || process.env.TG_BRIDGE_URLS || '').trim();
+  if (listRaw) {
+    listRaw.split(/[\s,;]+/).filter(Boolean).forEach((u, i) => push(`render-pool-${i + 1}`, u, defaultKey, false));
+  }
+  // 5. Legacy single TG_BRIDGE_URL
+  if (String(process.env.TG_BRIDGE_URL || '').trim()) {
+    push('render-primary', process.env.TG_BRIDGE_URL, defaultKey, false);
+  }
+  return out;
+}
 
 let hlsRoot = '';
 let historyFile = '';
@@ -296,18 +348,21 @@ function runFfmpegHls(sourcePath, hlsDir, durationSec, mode, job, jobDir) {
     const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', sourcePath];
     args.push('-map', '0:v:0', '-map', '0:a?');
     if (mode === 'copy') {
-      // Exact original quality — zero re-encoding, blazing fast!
-      args.push('-c', 'copy');
+      // Exact original quality — zero re-encoding, clean timestamps across segment boundaries
+      args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
     } else {
-      // Near-lossless fallback ONLY if -c copy fails verification on odd codecs/containers
+      // Near-lossless fallback with strict 6s keyframe alignment so every segment starts cleanly
       args.push(
         '-c:v', 'libx264',
         '-crf', '18',
         '-preset', 'veryfast',
         '-pix_fmt', 'yuv420p',
+        '-force_key_frames', `expr:gte(t,n_forced*${SEGMENT_SECONDS})`,
+        '-sc_threshold', '0',
         '-c:a', 'aac',
         '-b:a', '192k',
-        '-ac', '2'
+        '-ac', '2',
+        '-avoid_negative_ts', 'make_zero'
       );
     }
     args.push(
@@ -386,7 +441,7 @@ function runFfmpegHls(sourcePath, hlsDir, durationSec, mode, job, jobDir) {
   });
 }
 
-function runFfmpegDecodeCheck(playlistPath) {
+function runFfmpegDecodeCheck(playlistPath, durationSec = 0) {
   return new Promise((resolve) => {
     const child = spawn(
       'ffmpeg',
@@ -394,9 +449,11 @@ function runFfmpegDecodeCheck(playlistPath) {
       { windowsHide: true }
     );
     let errText = '';
+    // Scale timeout for long 2–3h movies so large videos never fail Check #9 falsely!
+    const timeoutMs = Math.max(180_000, Math.min(1_800_000, Math.round((durationSec || 600) * 600)));
     const timer = setTimeout(() => {
       try { child.kill('SIGKILL'); } catch {}
-    }, 180_000);
+    }, timeoutMs);
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => {
       errText += d;
@@ -538,7 +595,7 @@ async function verifyHls10Checks(hlsDir, srcInfo, job, jobDir) {
   let decodeOk = false;
   let decodeDetail = 'Skipped (earlier check failed)';
   if (playlistExists && allExist && hasEnd) {
-    const dec = await runFfmpegDecodeCheck(playlistPath);
+    const dec = await runFfmpegDecodeCheck(playlistPath, srcInfo.durationSec);
     decodeOk = dec.ok;
     decodeDetail = dec.ok ? 'Zero bitstream/decode errors across playlist' : (dec.error || 'Decode error detected');
   }
@@ -577,7 +634,25 @@ async function verifyHls10Checks(hlsDir, srcInfo, job, jobDir) {
   return { ok: allPassed, checks, totalHlsBytes, lockedSegments };
 }
 
-async function uploadSegmentToLocalBridge(filePath, channelId, fileName, caption) {
+async function findHealthyUploadTargets() {
+  const candidates = resolveUploadTargets();
+  const checks = await Promise.all(
+    candidates.map(async (t) => {
+      try {
+        const hr = await fetch(`${t.url}/health`, { signal: AbortSignal.timeout(t.isLocal ? 1500 : 4000) });
+        if (!hr.ok) return null;
+        const hj = await hr.json().catch(() => ({}));
+        if (hj.ok && hj.connected) return t;
+      } catch {
+        // Offline / unreachable
+      }
+      return null;
+    })
+  );
+  return checks.filter(Boolean);
+}
+
+async function uploadSegmentToBridge(target, filePath, channelId, fileName, caption) {
   const buf = fs.readFileSync(filePath);
   const headers = {
     'Content-Type': 'application/octet-stream',
@@ -586,9 +661,10 @@ async function uploadSegmentToLocalBridge(filePath, channelId, fileName, caption
     'X-Lumina-FileName': fileName,
     'X-Lumina-Caption': caption,
   };
-  if (TG_BRIDGE_KEY) headers['X-Lumina-Bridge-Key'] = TG_BRIDGE_KEY;
+  if (target.key) headers['X-Lumina-Bridge-Key'] = target.key;
+  else if (TG_BRIDGE_KEY) headers['X-Lumina-Bridge-Key'] = TG_BRIDGE_KEY;
 
-  const res = await fetch(`${TG_UPLOAD_LOCAL_URL}/upload-segment`, {
+  const res = await fetch(`${target.url}/upload-segment`, {
     method: 'POST',
     headers,
     body: buf,
@@ -596,7 +672,9 @@ async function uploadSegmentToLocalBridge(filePath, channelId, fileName, caption
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok || !data.msgId) {
-    throw new Error(data.error || data.detail || `TG bridge upload HTTP ${res.status}`);
+    const err = new Error(`[${target.name}] ${data.error || data.detail || `HTTP ${res.status}`}`);
+    err.status = res.status;
+    throw err;
   }
   return Number(data.msgId);
 }
@@ -774,30 +852,35 @@ async function processOneJob(jobDir, job) {
     saveJob(jobDir, job);
   }
 
-  // Stage 3: Upload every verified segment to Telegram via local Home PC bridge (:8790)
+  // Stage 3: Upload every verified segment to Telegram (uses local :8790 if running, else healthy Render bridges!)
   if (!canResumePublish) {
-    // Wait up to 90s for local TG bridge to reconnect cleanly after a power cut / boot
-    let bridgeOnline = false;
+    // Wait up to 90s for any healthy local or Render Telegram bridge to connect
+    let healthyTargets = [];
     for (let w = 0; w < 18; w++) {
       if (job.status === 'cancelled') return;
-      try {
-        const hr = await fetch(`${TG_UPLOAD_LOCAL_URL}/health`, { signal: AbortSignal.timeout(2000) });
-        if (hr.ok) {
-          const hj = await hr.json();
-          if (hj.ok && hj.connected) { bridgeOnline = true; break; }
-        }
-      } catch {}
-      job.lastError = 'Waiting for local Telegram bridge (:8790) to reconnect after boot...';
+      healthyTargets = await findHealthyUploadTargets();
+      if (healthyTargets.length > 0) break;
+      const totalCfg = resolveUploadTargets().filter((t) => !t.isLocal).length;
+      job.lastError =
+        totalCfg > 0
+          ? `Waiting for ${totalCfg} Render / local Telegram bridge(s) to connect...`
+          : 'No Telegram upload bridge available! Home PC is DB-only — set TG_BRIDGE_URL_1 (or TG_BRIDGES_JSON / TG_UPLOAD_URLS) + TG_BRIDGE_KEY in pc-node/.env.';
       saveJob(jobDir, job);
       await new Promise((r) => setTimeout(r, 5000));
     }
-    if (!bridgeOnline) {
+    if (healthyTargets.length === 0) {
       job.status = 'uploading_tg';
-      job.lastError = 'Waiting for network / Telegram bridge (auto-retrying in 60s)';
+      const totalCfg = resolveUploadTargets().filter((t) => !t.isLocal).length;
+      job.lastError =
+        totalCfg > 0
+          ? 'Waiting for network / Render Telegram bridge (auto-retrying in 60s)'
+          : 'No Render upload bridge configured in pc-node/.env (set TG_BRIDGE_URL_1 + TG_BRIDGE_KEY and restart PC node). Auto-retrying in 60s.';
       job.nextRetryAt = Date.now() + 60_000;
       saveJob(jobDir, job);
       return;
     }
+    job.activeUploadBridge = healthyTargets.map((t) => t.name).join(', ');
+    saveJob(jobDir, job);
 
     const channelId = job.tgChannel || DEFAULT_TG_CHANNEL;
     if (!channelId) {
@@ -847,23 +930,41 @@ async function processOneJob(jobDir, job) {
 
       let msgId = 0;
       let lastErr = null;
+      let authOrConfigError = false;
       for (let retry = 1; retry <= 4; retry++) {
-        try {
-          msgId = await uploadSegmentToLocalBridge(
-            segPath,
-            channelId,
-            `${job.folderName}_${seg.name}`,
-            `[LUMINA-HLS] ${job.title} | ${seg.name}`
-          );
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (retry < 4) await new Promise((r) => setTimeout(r, retry * 3000));
+        const targets = retry === 1 ? healthyTargets : await findHealthyUploadTargets();
+        const attemptList = targets.length > 0 ? targets : healthyTargets;
+        for (const target of attemptList) {
+          try {
+            msgId = await uploadSegmentToBridge(
+              target,
+              segPath,
+              channelId,
+              `${job.folderName}_${seg.name}`,
+              `[LUMINA-HLS] ${job.title} | ${seg.name}`
+            );
+            job.activeUploadBridge = target.name;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (err?.status === 400 || err?.status === 403 || err?.status === 413) {
+              authOrConfigError = true;
+            }
+          }
         }
+        if (msgId) break;
+        if (retry < 4) await new Promise((r) => setTimeout(r, retry * 3000));
       }
       if (!msgId) {
-        job.status = 'error';
-        job.lastError = `Telegram upload failed on ${seg.name}: ${lastErr?.message || 'unknown'}`;
+        if (authOrConfigError && healthyTargets.length === 1) {
+          job.status = 'error';
+          job.lastError = `Telegram upload rejected on ${seg.name}: ${lastErr?.message || 'check BRIDGE_KEY / Channel ID'}`;
+        } else {
+          // Keep ALL already-uploaded segments safe and auto-resume from this exact segment in 60s!
+          job.status = 'uploading_tg';
+          job.nextRetryAt = Date.now() + 60_000;
+          job.lastError = `Upload paused at ${seg.name} (${lastErr?.message || 'network'}) — auto-resuming in 60s (progress preserved!)`;
+        }
         saveJob(jobDir, job);
         return;
       }
@@ -873,6 +974,7 @@ async function processOneJob(jobDir, job) {
       job.uploadedSegments = uploadedCount;
       job.uploadedHlsBytes = uploadedBytes;
       job.tgUploadPct = Math.min(100, Math.round((uploadedBytes / totalBytes) * 100));
+      job.lastError = '';
       saveJob(jobDir, job);
     }
 
@@ -1020,21 +1122,15 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
 
   if (req.method === 'GET' && url.pathname === '/hls/status') {
     const tools = detectTools(false);
-    let tgBridgeReady = false;
-    try {
-      const tgRes = await fetch(`${TG_UPLOAD_LOCAL_URL}/health`, { signal: AbortSignal.timeout(1500) });
-      if (tgRes.ok) {
-        const tgJson = await tgRes.json();
-        tgBridgeReady = Boolean(tgJson.ok && tgJson.connected);
-      }
-    } catch {
-      tgBridgeReady = false;
-    }
+    const healthyTargets = await findHealthyUploadTargets();
+    const tgBridgeReady = healthyTargets.length > 0;
     const pool = computeSharedPool(getDbSizeBytes(), maxDbBytes);
     sendJson(res, 200, {
       ok: true,
       ...tools,
       tgBridgeReady,
+      uploadTargetsConfigured: resolveUploadTargets().filter((t) => !t.isLocal).length,
+      healthyUploadBridges: healthyTargets.map((t) => t.name),
       activeJobId,
       diskUsedBytes: pool.dbUsedBytes,
       hlsDiskBytes: pool.hlsUsedBytes,
@@ -1196,13 +1292,27 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
       sendJson(res, 404, { error: 'Job not found' });
       return true;
     }
-    safeRmDir(path.join(found.dir, 'hls'));
-    found.job.status = 'queued_hls';
-    found.job.hlsAttempt = 0;
-    found.job.ffmpegPct = 0;
-    found.job.verifyPassed = 0;
-    found.job.verifyChecks = [];
-    found.job.lastError = '';
+    const hlsDir = path.join(found.dir, 'hls');
+    const segs = Array.isArray(found.job.segments) ? found.job.segments : [];
+    const allUploaded = segs.length > 0 && segs.every((s) => Number(s.msgId) > 0);
+    if (allUploaded) {
+      found.job.status = found.job.publishedSlug ? 'verifying_live' : 'publishing';
+      found.job.nextRetryAt = 0;
+      found.job.lastError = '';
+    } else if (found.job.verifyPassed === 10 && segs.length > 0 && fs.existsSync(hlsDir)) {
+      found.job.status = 'uploading_tg';
+      found.job.nextRetryAt = 0;
+      found.job.lastError = '';
+    } else {
+      safeRmDir(hlsDir);
+      found.job.status = 'queued_hls';
+      found.job.hlsAttempt = 0;
+      found.job.ffmpegPct = 0;
+      found.job.verifyPassed = 0;
+      found.job.verifyChecks = [];
+      found.job.nextRetryAt = 0;
+      found.job.lastError = '';
+    }
     saveJob(found.dir, found.job);
     void runPipelineLoop();
     sendJson(res, 200, { ok: true, job: found.job });

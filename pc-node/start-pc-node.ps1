@@ -87,10 +87,12 @@ if ($env:CLOUDFLARED_TOKEN -and $CfExe) {
   Write-BootLog "[OK] Self-healing Cloudflare Tunnel watcher started."
 }
 
-# 2. Home PC Telegram Stream Bridge is DISABLED by default (Home PC = Database only!)
-#    Pass -EnableTgBridge or set ENABLE_PC_TG_BRIDGE=1 in .env only if you ever want it back.
+# 2. Home PC Telegram Uploader Bridge (:8790) — local-only for HLS uploads to Telegram (NOT exposed to public streaming unless TG_BRIDGE_PC_URL is set on Worker vk!)
+#    Pass -EnableTgBridge or set ENABLE_PC_TG_BRIDGE=1 in .env (with a UNIQUE TG_PC_SESSION!).
 $RunPcTgBridge = $EnableTgBridge.IsPresent -or ($env:ENABLE_PC_TG_BRIDGE -eq "1")
 if ($RunPcTgBridge -and $env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
+  $PcBridgeKey = if ($env:TG_BRIDGE_PC_KEY) { $env:TG_BRIDGE_PC_KEY } elseif ($env:TG_BRIDGE_KEY) { $env:TG_BRIDGE_KEY } else { $env:PC_NODE_KEY }
+  $env:TG_BRIDGE_PC_KEY = $PcBridgeKey
   $TgDir = Join-Path (Split-Path -Parent $ScriptDir) "tg-stream-server"
   if (Test-Path (Join-Path $TgDir "server.mjs")) {
     Start-Job -ScriptBlock {
@@ -102,13 +104,13 @@ if ($RunPcTgBridge -and $env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_
       $env:TG_SESSION = $session
       $env:BRIDGE_KEY = $key
       while ($true) {
-        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Starting Home PC TG Bridge (:8790)..." -ErrorAction SilentlyContinue
+        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Starting Home PC TG Uploader Bridge (:8790)..." -ErrorAction SilentlyContinue
         & $node server.mjs 2>&1 | Out-Null
-        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] TG Bridge exited - restarting in 5s" -ErrorAction SilentlyContinue
+        Add-Content -Path $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] TG Uploader Bridge exited - restarting in 5s" -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 5
       }
-    } -ArgumentList $NodeExe, $TgDir, $env:TG_API_ID, $env:TG_API_HASH, $env:TG_PC_SESSION, $env:TG_BRIDGE_PC_KEY, $LogFile | Out-Null
-    Write-BootLog "[OK] Optional Home PC Telegram Bridge watcher started (:8790)."
+    } -ArgumentList $NodeExe, $TgDir, $env:TG_API_ID, $env:TG_API_HASH, $env:TG_PC_SESSION, $PcBridgeKey, $LogFile | Out-Null
+    Write-BootLog "[OK] Home PC Telegram Uploader Bridge watcher started (:8790 — local upload only)."
   }
 } else {
   Write-BootLog "[OK] Home PC running in DATABASE-ONLY mode (no Telegram bridge on PC)."

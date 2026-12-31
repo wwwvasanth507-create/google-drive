@@ -272,16 +272,30 @@ export function CinemaPlayer({
       hlsInstance = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        startFragPrefetch: true,
         backBufferLength: 30,
-        maxBufferLength: 60,
-        maxMaxBufferLength: 120,
+        maxBufferLength: 90,
+        maxMaxBufferLength: 180,
+        maxBufferHole: 0.5,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
+        fragLoadingTimeOut: 25000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 700,
+        manifestLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 4,
       });
       hlsInstance.loadSource(mediaSrc);
       hlsInstance.attachMedia(video);
+      let mediaRecoveries = 0;
       hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
         if (!data?.fatal || !hlsInstance) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hlsInstance.startLoad();
-        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hlsInstance.recoverMediaError();
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          hlsInstance.startLoad();
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          mediaRecoveries += 1;
+          if (mediaRecoveries <= 3) hlsInstance.recoverMediaError();
+        }
       });
     };
 

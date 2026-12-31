@@ -436,9 +436,9 @@
 
         <g class="node-group st-off" id="n-pctg" data-node="pctg" transform="translate(555,392)">
           <rect class="node-box" width="190" height="58" />
-          <text class="node-title" x="12" y="21">PC TG Bridge (:8790)</text>
-          <text class="node-sub" x="12" y="36">1st Priority • Unlimited</text>
-          <text class="node-stat" x="12" y="50" id="s-pctg">○ NOT LINKED</text>
+          <text class="node-title" x="12" y="21">PC TG Uploader (:8790)</text>
+          <text class="node-sub" x="12" y="36">Local HLS Upload Only</text>
+          <text class="node-stat" x="12" y="50" id="s-pctg">○ PROBING...</text>
         </g>
 
         <g class="node-group st-ok" id="n-tg" data-node="tg" transform="translate(555,462)">
@@ -539,6 +539,82 @@
       </div>
     </div>
   </div>
+
+  <!-- HOME PC HLS PIPELINE & TELEGRAM UPLOADER (100% ORIGINAL LIVE DATA) -->
+  <section class="cap-section" id="pcHlsSection" style="margin-top:14px;">
+    <div class="cap-header">
+      <div>
+        <h2>Home PC HLS Pipeline &amp; Telegram Uploader</h2>
+        <div class="sub">100% original live status from <code>/hls/status</code> on your Home PC (zero simulation — zero fake rows)</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span class="pill" id="hlsPillFfmpeg">FFmpeg: —</span>
+        <span class="pill" id="hlsPillFfprobe">FFprobe: —</span>
+        <span class="pill" id="hlsPillUploader">TG Uploader: —</span>
+        <span class="pill" id="hlsPillPool">HLS Pool: —</span>
+      </div>
+    </div>
+
+    <div class="kpi-grid" style="margin-top:12px;grid-template-columns:repeat(6,minmax(0,1fr));">
+      <div class="kpi">
+        <div class="kpi-lbl">Active / Queued</div>
+        <div class="kpi-val cyan" id="hlsKpiActive">—</div>
+        <div class="kpi-sub" id="hlsKpiActiveSub">Waiting for PC…</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Converting</div>
+        <div class="kpi-val amber" id="hlsKpiConverting">—</div>
+        <div class="kpi-sub">FFmpeg HLS</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Uploading TG</div>
+        <div class="kpi-val green" id="hlsKpiUploading">—</div>
+        <div class="kpi-sub" id="hlsKpiUploadBridge">—</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Errors</div>
+        <div class="kpi-val" id="hlsKpiError" style="color:var(--red);">—</div>
+        <div class="kpi-sub">Needs attention</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">Completed</div>
+        <div class="kpi-val green" id="hlsKpiDone">—</div>
+        <div class="kpi-sub">Auto-cleaned 0 MB</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">HLS Temp Used</div>
+        <div class="kpi-val" id="hlsKpiTemp">—</div>
+        <div class="kpi-sub" id="hlsKpiTempSub">50 GB cap / 150 GB pool</div>
+      </div>
+    </div>
+
+    <div class="meter-track" style="margin-top:12px;">
+      <div class="meter-fill" id="hlsPoolFill" style="background:linear-gradient(90deg,#10b981,#22d3ee);"></div>
+    </div>
+    <div class="meter-meta">
+      <span id="hlsPoolMeta">Waiting for live PC /hls/status…</span>
+      <span id="hlsPoolFree">—</span>
+    </div>
+
+    <div style="overflow-x:auto;margin-top:12px;">
+      <table class="audit-table">
+        <thead>
+          <tr>
+            <th>Video Title</th>
+            <th>Status</th>
+            <th>Upload → PC</th>
+            <th>FFmpeg (Mode / Speed / ETA)</th>
+            <th>Verify (10)</th>
+            <th>Telegram Upload</th>
+            <th>Disk / Error</th>
+          </tr>
+        </thead>
+        <tbody id="hlsJobsBody">
+          <tr><td colspan="7" class="tiny">Waiting for real live response from <code>/api/system/status</code> (zero simulated jobs).</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
 
   <div class="card" style="margin-top:14px;">
     <h3>Live Event Log <span class="tiny">100% Real Telemetry — Zero Simulated Logs</span></h3>
@@ -865,18 +941,30 @@ function applyVisualState() {
       d?.githubShards ? `● ${d.githubShards.totalItems} items • ${d.githubShards.source}` : '● READY');
     setNodeStatus('r2', d?.r2Cache?.bound ? 'st-ok' : 'st-off',
       d?.r2Cache?.bound ? `● ${fmtBytes(r2MetaUsed + r2Used)} / 8 GB` : '○ STANDBY (2 GB buf)');
+    const hlsInfo = d?.pcHls;
     if (d?.tgPcBridge?.online) {
       setNodeStatus('pctg', d.tgPcBridge.extra?.connected === false ? 'st-warn' : 'st-ok',
-        `● ${d.tgPcBridge.latencyMs}ms (OPTIONAL)`);
+        `● ${d.tgPcBridge.latencyMs}ms (STREAM + UP)`);
       setEdge('e-r2-pctg', 'active-green');
       setEdge('e-pctg-origin', 'active-green');
+    } else if (hlsInfo?.available && hlsInfo.tgBridgeReady) {
+      const errCnt = Number(hlsInfo.summary?.error || 0);
+      const actCnt = Number(hlsInfo.summary?.active || 0);
+      setNodeStatus('pctg', errCnt > 0 ? 'st-err' : 'st-ok',
+        errCnt > 0 ? `▲ UPLOADER UP • ${errCnt} ERR` : (actCnt > 0 ? `● READY • ${actCnt} ACTIVE JOB` : '● READY (UPLOAD ONLY)'));
+      setEdge('e-r2-pctg', 'dim');
+      setEdge('e-pctg-origin', 'active-green');
+    } else if (d?.pcNode?.online && hlsInfo?.available && !hlsInfo.tgBridgeReady) {
+      setNodeStatus('pctg', 'st-warn', '▲ UPLOADER OFF (:8790)');
+      setEdge('e-r2-pctg', 'dim');
     } else if (d?.tgPcBridge?.configured) {
       setNodeStatus('pctg', 'st-err', '✕ OFFLINE → POOL');
       setEdge('e-r2-pctg', 'active-red');
       setEdge('e-r2-tg', 'active-amber');
     } else {
-      setNodeStatus('pctg', 'st-off', '○ DB-ONLY PC');
+      setNodeStatus('pctg', 'st-off', '○ DB-ONLY / OFF');
     }
+    if (typeof renderHlsPanel === 'function') renderHlsPanel(d);
     const poolList = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
     const poolOnline = poolList.filter((b) => !b.disabled && b.online && b.connected).length;
     const poolOffline = poolList.filter((b) => !b.disabled && !b.online).length;
@@ -1236,7 +1324,8 @@ function renderCapacityStudio() {
         `${tagHtml}${toggleBtn}`,
       ];
     }) : []),
-    ['PC TG Bridge (Optional)', 'Disabled by default', d.tgPcBridge?.online ? `${d.tgPcBridge.latencyMs} ms` : (d.tgPcBridge?.configured ? 'Offline' : 'DB-Only PC'), d.tgPcBridge?.extra?.connected ? 'MTProto Connected' : '—', 'Pool', 'Home PC is Database-only by default', d.tgPcBridge?.online ? '<span class="tag ok">ONLINE</span>' : '<span class="tag info">OFF</span>'],
+    ['PC TG Uploader (:8790)', 'Local HLS upload only', d.pcHls?.available ? (d.pcHls.tgBridgeReady ? `UP (${(d.pcHls.healthyUploadBridges || []).join(', ') || 'local-pc'})` : 'OFF / Disconnected') : (d.pcNode?.online ? 'Unavailable' : 'PC Offline'), d.pcHls?.ffmpegAvailable ? 'FFmpeg OK' : (d.pcHls?.available ? 'FFmpeg MISSING' : '—'), d.pcHls?.summary?.error > 0 ? `${d.pcHls.summary.error} ERR` : `${d.pcHls?.summary?.active || 0} active`, 'Local upload saves Render 100 GB/mo cap', d.pcHls?.tgBridgeReady ? (d.pcHls.summary?.error > 0 ? '<span class="tag err">ERR</span>' : '<span class="tag ok">READY</span>') : '<span class="tag warn">OFF</span>'],
+    ['PC HLS Temp Pool (50 GB)', 'Shared inside 150 GB pool', d.pcHls?.pool ? fmtBytes(d.pcHls.pool.hlsUsedBytes) : '—', d.pcHls?.pool ? fmtBytes(d.pcHls.pool.availableForHlsBytes) : '—', d.pcHls?.pool && d.pcHls.pool.maxHlsBytes ? ((d.pcHls.pool.hlsUsedBytes / d.pcHls.pool.maxHlsBytes) * 100).toFixed(1) + '%' : '—', `Done: ${d.pcHls?.summary?.done || 0} • Auto-deleted 0 MB left`, d.pcHls?.available ? '<span class="tag ok">LIVE</span>' : '<span class="tag info">—</span>'],
     ['GitHub Repo (Code Only)', 'App code only (no Studio writes)', `${d.githubShards?.totalItems || 0} legacy seed items`, String(d.githubShards?.version || '—'), 'Fallback', `Legacy fallback: ${d.githubShards?.source || '—'}`, d.githubShards?.online ? '<span class="tag info">CODE</span>' : '<span class="tag ok">CODE-ONLY</span>'],
     ['Maintenance Mode', 'Studio live toggle', d.maintenance?.enabled ? 'ON (HTTP 503 streams)' : 'OFF (Open)', '—', 'Live', d.maintenance?.enabled ? 'Blocking /api/v/* & /api/download/*' : 'All streams open', d.maintenance?.enabled ? '<span class="tag warn">ON</span>' : '<span class="tag ok">OFF</span>'],
   ];
@@ -1262,6 +1351,104 @@ function renderCapacityStudio() {
   document.getElementById('tipCron').textContent = cronExpr.startsWith('*/1 ')
     ? `Your Cron is currently "${cronExpr}" (~43,200 background calls/month). Switching to "*/10 * * * *" cuts Cron usage by 90% (~4,320/mo) while still keeping Render awake 24/7!`
     : `Your Cron "${cronExpr}" uses only ~${cronPerMo.toLocaleString()} calls/month (very efficient!). Keep wrangler.jsonc in sync so Git deploys preserve it.`;
+}
+
+function renderHlsPanel(d) {
+  const h = d?.pcHls;
+  const setPill = (id, cls, text) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = `pill${cls ? ` ${cls}` : ''}`;
+    el.textContent = text;
+  };
+  const bodyEl = document.getElementById('hlsJobsBody');
+  if (!bodyEl) return;
+
+  if (!h || !h.available) {
+    setPill('hlsPillFfmpeg', '', 'FFmpeg: —');
+    setPill('hlsPillFfprobe', '', 'FFprobe: —');
+    setPill('hlsPillUploader', d?.pcNode?.online ? 'warn' : '', d?.pcNode?.online ? 'TG Uploader: No data' : 'TG Uploader: PC Offline');
+    setPill('hlsPillPool', '', 'HLS Pool: —');
+    ['hlsKpiActive', 'hlsKpiConverting', 'hlsKpiUploading', 'hlsKpiError', 'hlsKpiDone', 'hlsKpiTemp'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '—';
+    });
+    document.getElementById('hlsKpiActiveSub').textContent = d?.pcNode?.online ? (h?.error || 'Waiting for /hls/status') : 'Home PC offline';
+    document.getElementById('hlsKpiUploadBridge').textContent = '—';
+    document.getElementById('hlsPoolFill').style.width = '0%';
+    document.getElementById('hlsPoolMeta').textContent = d?.pcNode?.online
+      ? 'Could not read /hls/status from Home PC (check PC_NODE_KEY / PC node version).'
+      : 'Home PC is offline — no live HLS data (zero simulated values).';
+    document.getElementById('hlsPoolFree').textContent = '—';
+    bodyEl.innerHTML = '<tr><td colspan="7" class="tiny">No live HLS telemetry available from Home PC right now (zero fake/simulated jobs shown).</td></tr>';
+    return;
+  }
+
+  const s = h.summary || {};
+  const pool = h.pool || {};
+  const hlsUsed = Number(pool.hlsUsedBytes || 0);
+  const hlsMax = Number(pool.maxHlsBytes || 50 * 1024 * 1024 * 1024);
+  const dbUsed = Number(pool.dbUsedBytes || 0);
+  const poolMax = Number(pool.maxTotalBytes || 150 * 1024 * 1024 * 1024);
+  const hlsAvail = Number(pool.availableForHlsBytes || 0);
+  const pct = hlsMax > 0 ? Math.min(100, Math.round((hlsUsed / hlsMax) * 1000) / 10) : 0;
+
+  setPill('hlsPillFfmpeg', h.ffmpegAvailable ? 'ok' : 'err', h.ffmpegAvailable ? 'FFmpeg: OK' : 'FFmpeg: MISSING');
+  setPill('hlsPillFfprobe', h.ffprobeAvailable ? 'ok' : 'err', h.ffprobeAvailable ? 'FFprobe: OK' : 'FFprobe: MISSING');
+  const bridgesTxt = (h.healthyUploadBridges || []).join(', ') || 'none';
+  setPill('hlsPillUploader', h.tgBridgeReady ? 'ok' : 'warn', h.tgBridgeReady ? `TG Uploader: UP (${bridgesTxt})` : 'TG Uploader: OFF');
+  setPill('hlsPillPool', pct >= 85 ? 'warn' : 'ok', `HLS Pool: ${fmtBytes(hlsUsed)} / ${fmtBytes(hlsMax)}`);
+
+  document.getElementById('hlsKpiActive').textContent = String(s.active || 0);
+  document.getElementById('hlsKpiActiveSub').textContent = `${s.receiving || 0} recv • ${s.queued || 0} queued • ${s.verifying || 0} verify`;
+  document.getElementById('hlsKpiConverting').textContent = String(s.converting || 0);
+  document.getElementById('hlsKpiUploading').textContent = String(s.uploading || 0);
+  document.getElementById('hlsKpiUploadBridge').textContent = h.tgBridgeReady ? bridgesTxt : 'Waiting for :8790 / bridge';
+  document.getElementById('hlsKpiError').textContent = String(s.error || 0);
+  document.getElementById('hlsKpiDone').textContent = String(s.done || 0);
+  document.getElementById('hlsKpiTemp').textContent = fmtBytes(hlsUsed);
+  document.getElementById('hlsKpiTempSub').textContent = `${pct}% of ${fmtBytes(hlsMax)} cap`;
+
+  const fill = document.getElementById('hlsPoolFill');
+  fill.style.width = `${pct}%`;
+  fill.style.background = pct >= 85 ? 'linear-gradient(90deg,#f59e0b,#f43f5e)' : 'linear-gradient(90deg,#10b981,#22d3ee)';
+  document.getElementById('hlsPoolMeta').textContent = `Shared ${fmtBytes(poolMax)} Pool • DB: ${fmtBytes(dbUsed)} • HLS Temp: ${fmtBytes(hlsUsed)}`;
+  document.getElementById('hlsPoolFree').textContent = `Free for HLS: ${fmtBytes(hlsAvail)}`;
+
+  const jobs = Array.isArray(h.jobs) ? h.jobs : [];
+  if (jobs.length === 0) {
+    bodyEl.innerHTML = '<tr><td colspan="7" class="tiny">No HLS jobs on Home PC yet (real live queue is empty).</td></tr>';
+    return;
+  }
+  const badgeFor = (st) => {
+    if (st === 'done') return '<span class="tag ok">DONE</span>';
+    if (st === 'error') return '<span class="tag err">ERROR</span>';
+    if (st === 'uploading_tg') return '<span class="tag info">UPLOADING TG</span>';
+    if (st === 'converting' || st === 'verifying') return `<span class="tag warn">${escHtml(st.toUpperCase())}</span>`;
+    if (st === 'publishing' || st === 'verifying_live') return `<span class="tag ok">${escHtml(st.toUpperCase())}</span>`;
+    return `<span class="tag info">${escHtml(st.toUpperCase())}</span>`;
+  };
+  bodyEl.innerHTML = jobs.map((j) => {
+    const etaTxt = j.ffmpegEtaSec != null && j.ffmpegEtaSec > 0 ? ` • ETA ${j.ffmpegEtaSec}s` : '';
+    const ffTxt = `${j.ffmpegPct || 0}% (${j.ffmpegMode || 'copy'}${j.ffmpegSpeed ? ` • ${j.ffmpegSpeed}` : ''}${etaTxt})`;
+    const verTxt = `${j.verifyPassed || 0}/10${j.verifyFailedList ? ` • ${j.verifyFailedList}` : ''}`;
+    const upTxt = `${j.uploadedSegments || 0}/${j.totalSegments || 0} segs (${j.tgUploadPct || 0}%)${j.activeUploadBridge ? ` • ${j.activeUploadBridge}` : ''}`;
+    const diskTxt = j.cleanedUp
+      ? `Cleaned (freed ${fmtBytes(j.freedBytes)})`
+      : fmtBytes(j.diskBytes || 0);
+    const tailTxt = j.lastError
+      ? `<div class="tiny" style="color:var(--red);margin-top:2px;">${escHtml(j.lastError)}</div>`
+      : (j.publishedSlug ? `<div class="tiny" style="color:var(--green);margin-top:2px;">/api/hls/${escHtml(j.publishedSlug)}/index.m3u8</div>` : '');
+    return `<tr>
+      <td><strong>${escHtml(j.title)}</strong><div class="tiny">${escHtml(j.sourceResolution || '')}${j.sourceCodec ? ` • ${escHtml(j.sourceCodec)}` : ''}</div></td>
+      <td>${badgeFor(j.status)}</td>
+      <td>${escHtml(`${j.uploadToPcPct || 0}%`)}<div class="tiny">${escHtml(fmtBytes(j.receivedBytes))} / ${escHtml(fmtBytes(j.totalBytes))}</div></td>
+      <td>${escHtml(ffTxt)}</td>
+      <td style="max-width:190px;">${escHtml(verTxt)}</td>
+      <td>${escHtml(upTxt)}</td>
+      <td style="max-width:240px;">${escHtml(diskTxt)}${tailTxt}</td>
+    </tr>`;
+  }).join('');
 }
 
 function getStoredAdminKey(forcePrompt) {
@@ -1537,11 +1724,15 @@ function renderInspector(nodeId) {
       ['Hits / Miss / Ev', `${d?.r2Cache?.hitCount || 0} / ${d?.r2Cache?.missCount || 0} / ${d?.r2Cache?.evictedCount || 0}`]
     );
   } else if (nodeId === 'pctg') {
+    const h = d?.pcHls;
     rows.push(
-      ['Mode', d?.tgPcBridge?.configured ? 'Optional PC Bridge' : 'Database-only PC'],
-      ['Online', d?.tgPcBridge?.online ? 'YES' : 'OFF'],
-      ['Latency', d?.tgPcBridge?.latencyMs != null ? `${d.tgPcBridge.latencyMs} ms` : '—'],
-      ['MTProto', d?.tgPcBridge?.extra?.connected ? 'CONNECTED' : '—']
+      ['Role', d?.tgPcBridge?.configured ? 'Stream + HLS Uploader' : 'Local HLS Uploader Only'],
+      ['TG Uploader', h?.available ? (h.tgBridgeReady ? 'READY (CONNECTED)' : 'OFF / DISCONNECTED') : 'NO PC DATA'],
+      ['Upload Bridges', h?.healthyUploadBridges?.length ? h.healthyUploadBridges.join(', ') : 'none'],
+      ['FFmpeg / Probe', h?.available ? `${h.ffmpegAvailable ? 'OK' : 'MISSING'} / ${h.ffprobeAvailable ? 'OK' : 'MISSING'}` : '—'],
+      ['Jobs (Act/Err/Done)', h?.summary ? `${h.summary.active} / ${h.summary.error} / ${h.summary.done}` : '—'],
+      ['HLS Temp Pool', h?.pool ? `${fmtBytes(h.pool.hlsUsedBytes)} / ${fmtBytes(h.pool.maxHlsBytes)}` : '—'],
+      ['Public Stream', d?.tgPcBridge?.online ? `ON (${d.tgPcBridge.latencyMs} ms)` : 'OFF (Render pool streams)']
     );
   } else if (nodeId === 'tg') {
     const list = Array.isArray(d?.tgBridges) ? d.tgBridges : [];
@@ -1675,13 +1866,9 @@ function tick(now) {
     }
   }
 
-  // Scale packet spawn rate dynamically by REAL live traffic rate!
-  const spawnInterval = scenario === 'live'
-    ? liveReqPerMin >= 60 ? 180
-      : liveReqPerMin >= 20 ? 320
-      : liveReqPerMin >= 1 ? 580
-      : 1950 // calm heartbeat when idle (0 new requests)
-    : 480;
+  // STRICT ORIGINAL TELEMETRY: In live mode, packets ONLY animate on real quota deltas,
+  // real PC failover transitions, or active HLS uploads — zero fake heartbeat packets when idle!
+  const spawnInterval = scenario === 'live' ? 1400 : 480;
   spawnTimer += dt;
   if (spawnTimer > spawnInterval) {
     spawnTimer = 0;
@@ -1700,17 +1887,9 @@ function tick(now) {
     } else if (scenario === 'rendersleep') {
       spawnPacket('e-r2-tg', '#f43f5e', 1100, 'Telegram cold miss retrying (Render waking)...', 'red');
       spawnPacket('e-cron-tg', '#10b981', 1200, '10-min Cron wake-up ping → Render /health', 'green');
-    } else {
-      spawnPacket('e-user-cf', '#22d3ee', 850);
-      spawnPacket(liveData?.pcNode?.online ? 'e-cf-pc' : 'e-cf-gh', liveData?.pcNode?.online ? '#10b981' : '#f59e0b', 900,
-        liveData?.pcNode?.online ? 'Catalog served from Home PC SQLite WAL' : 'Catalog served from Cloud Shards', 'green');
-      spawnPacket('e-cf-edge', '#22d3ee', 850, '4 MB block served from Edge Cache', 'cyan');
-      spawnPacket('e-edge-r2', '#a78bfa', 950);
-      spawnPacket('e-cf-do', '#60a5fa', 780);
-      if (Math.random() < 0.4) {
-        if (liveData?.tgPcBridge?.online) spawnPacket('e-r2-pctg', '#10b981', 900, 'PC TG Bridge streaming (Render saved!)', 'green');
-        else spawnPacket('e-r2-tg', '#10b981', 1100, 'Render TG Bridge streaming (HTTP 206)', 'green');
-      }
+    } else if (scenario === 'live' && liveData?.pcHls?.summary?.uploading > 0) {
+      // Only animate real active PC -> Telegram HLS upload activity!
+      spawnPacket('e-pctg-origin', '#10b981', 950);
     }
   }
 

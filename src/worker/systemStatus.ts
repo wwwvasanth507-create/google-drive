@@ -173,7 +173,7 @@ export async function handleSystemStatusRequest(
   const pcBridgeCfg = allBridges.find((b) => b.kind === 'pc') || null;
   const disabledUrls = await getDisabledTgBridges(env.R2_QUOTA, bypassCache);
 
-  const [lru, metaUsage, cronStatus, r2MetaHead, pcPing, pcMetaPing, bridgePings, metaPing] = await Promise.all([
+  const [lru, metaUsage, cronStatus, r2MetaHead, pcPing, pcMetaPing, pcHlsPing, bridgePings, metaPing] = await Promise.all([
     getR2LruStatus(env.R2_QUOTA),
     getR2MetaUsageStatus(env.R2_QUOTA),
     getCronStatus(env.R2_QUOTA),
@@ -183,6 +183,9 @@ export async function handleSystemStatusRequest(
       : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
     pcBase && pcKey
       ? pingJson(`${pcBase}/meta`, 1500, pcAuthHeaders)
+      : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
+    pcBase && pcKey
+      ? pingJson(`${pcBase}/hls/status`, 2000, pcAuthHeaders)
       : Promise.resolve({ ok: false, latencyMs: 0, err: 'not-configured', json: undefined }),
     Promise.all(
       allBridges.map(async (b) => {
@@ -450,6 +453,94 @@ export async function handleSystemStatusRequest(
     });
   }
 
+  const hlsRaw = pcHlsPing.ok && pcHlsPing.json ? pcHlsPing.json : null;
+  const hlsJobsRaw = Array.isArray(hlsRaw?.jobs) ? (hlsRaw!.jobs as Array<Record<string, unknown>>) : [];
+  const hlsJobs = hlsJobsRaw.slice(0, 25).map((j) => {
+    const checks = Array.isArray(j.verifyChecks) ? (j.verifyChecks as Array<{ num?: number; name?: string; ok?: boolean; detail?: string }>) : [];
+    const failedChecks = checks.filter((c) => !c.ok).map((c) => `#${c.num} ${c.name || ''}: ${c.detail || ''}`).join(' | ');
+    return {
+      id: String(j.id || ''),
+      title: String(j.title || 'Untitled').slice(0, 120),
+      category: String(j.category || ''),
+      status: String(j.status || 'unknown'),
+      totalBytes: Number(j.totalBytes || 0),
+      receivedBytes: Number(j.receivedBytes || 0),
+      uploadToPcPct: Number(j.uploadToPcPct || 0),
+      ffmpegMode: String(j.ffmpegMode || 'copy'),
+      ffmpegPct: Number(j.ffmpegPct || 0),
+      ffmpegSpeed: String(j.ffmpegSpeed || ''),
+      ffmpegEtaSec: j.ffmpegEtaSec != null ? Number(j.ffmpegEtaSec) : null,
+      hlsAttempt: Number(j.hlsAttempt || 0),
+      verifyPassed: Number(j.verifyPassed || 0),
+      verifyFailedList: failedChecks.slice(0, 260),
+      uploadedSegments: Number(j.uploadedSegments || 0),
+      totalSegments: Number(j.totalSegments || j.segmentCount || 0),
+      tgUploadPct: Number(j.tgUploadPct || 0),
+      activeUploadBridge: String(j.activeUploadBridge || ''),
+      publishedSlug: String(j.publishedSlug || ''),
+      cleanedUp: Boolean(j.cleanedUp),
+      freedBytes: Number(j.freedBytes || 0),
+      diskBytes: Number(j.diskBytes || 0),
+      sourceCodec: String(j.sourceCodec || ''),
+      sourceResolution: String(j.sourceResolution || ''),
+      lastError: String(j.lastError || '').slice(0, 220),
+      updatedAt: String(j.updatedAt || j.createdAt || ''),
+    };
+  });
+  const countStatus = (list: string[]) => hlsJobsRaw.filter((j) => list.includes(String(j.status || ''))).length;
+  const pcHls = {
+    available: Boolean(hlsRaw),
+    error: pcHlsPing.ok ? '' : String(pcHlsPing.err || ''),
+    ffmpegAvailable: Boolean(hlsRaw?.ffmpegAvailable),
+    ffprobeAvailable: Boolean(hlsRaw?.ffprobeAvailable),
+    ffmpegVersion: String(hlsRaw?.ffmpegVersion || '').slice(0, 80),
+    tgBridgeReady: Boolean(hlsRaw?.tgBridgeReady),
+    uploadTargetsConfigured: Number(hlsRaw?.uploadTargetsConfigured || 0),
+    healthyUploadBridges: Array.isArray(hlsRaw?.healthyUploadBridges)
+      ? (hlsRaw!.healthyUploadBridges as unknown[]).map((x) => String(x))
+      : [],
+    activeJobId: hlsRaw?.activeJobId ? String(hlsRaw.activeJobId) : null,
+    pool: hlsRaw?.pool && typeof hlsRaw.pool === 'object' ? (hlsRaw.pool as Record<string, unknown>) : null,
+    summary: {
+      total: hlsJobsRaw.length,
+      active: countStatus(['receiving', 'queued_hls', 'converting', 'verifying', 'uploading_tg', 'publishing', 'verifying_live']),
+      receiving: countStatus(['receiving']),
+      queued: countStatus(['queued_hls']),
+      converting: countStatus(['converting']),
+      verifying: countStatus(['verifying']),
+      uploading: countStatus(['uploading_tg']),
+      publishing: countStatus(['publishing', 'verifying_live']),
+      error: countStatus(['error']),
+      done: countStatus(['done']),
+    },
+    jobs: hlsJobs,
+  };
+
+  if (pcNode.online && pcHls.available) {
+    if (!pcHls.ffmpegAvailable || !pcHls.ffprobeAvailable) {
+      issues.push({
+        severity: 'warn',
+        component: 'PC HLS Pipeline',
+        text: 'FFmpeg or FFprobe is missing on Home PC (run: winget install Gyan.FFmpeg).',
+      });
+    }
+    if (!pcHls.tgBridgeReady) {
+      issues.push({
+        severity: 'warn',
+        component: 'PC TG Uploader',
+        text: 'Local PC TG Uploader (:8790) is not connected — HLS videos will convert but wait to upload to Telegram. Set ENABLE_PC_TG_BRIDGE=1 + unique TG_PC_SESSION in pc-node/.env.',
+      });
+    }
+    const errJobs = pcHls.jobs.filter((j) => j.status === 'error');
+    if (errJobs.length > 0) {
+      issues.push({
+        severity: 'error',
+        component: 'PC HLS Jobs',
+        text: `${errJobs.length} HLS job(s) failed: ${errJobs.slice(0, 3).map((j) => `${j.title} (${j.lastError || 'error'})`).join('; ')}`,
+      });
+    }
+  }
+
   const fastestBridgeObj = tgBridges.find((b) => b.role === 'fastest') || null;
 
   const body = JSON.stringify({
@@ -490,6 +581,7 @@ export async function handleSystemStatusRequest(
       missCount: lru.missCount,
     },
     pcNode,
+    pcHls,
     tgBridge,
     tgPcBridge,
     githubShards: {
