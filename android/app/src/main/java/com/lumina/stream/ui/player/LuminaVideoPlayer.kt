@@ -93,6 +93,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -103,6 +104,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -165,6 +167,15 @@ fun LuminaVideoPlayer(
     var quotaTick by remember { mutableLongStateOf(0L) }
 
     val isOffline = offlineFile != null && offlineFile.exists()
+    var forceHls by remember(item.slug) { mutableStateOf(false) }
+    val isHls = !isOffline && (
+        forceHls ||
+            item.streamType.equals("hls", ignoreCase = true) ||
+            streamUrl.contains("/api/hls/", ignoreCase = true) ||
+            streamUrl.endsWith(".m3u8", ignoreCase = true)
+        )
+    val latestIsHls by rememberUpdatedState(isHls)
+    val latestIsOffline by rememberUpdatedState(isOffline)
     val currentItem by rememberUpdatedState(item)
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnEnded by rememberUpdatedState(onEnded)
@@ -172,10 +183,32 @@ fun LuminaVideoPlayer(
 
     LaunchedEffect(item.slug) {
         retryCount = 0
+        forceHls = false
         latestResumeMs = startPositionMs
     }
 
-    val exoPlayer = remember(bufferProfile) {
+    val mediaDataSourceFactory = remember(context, network.streamClient) {
+        val httpFactory = OkHttpDataSource.Factory(network.streamClient)
+        DefaultDataSource.Factory(context, httpFactory)
+    }
+
+    // Resilient retry policy for unstable / fluctuating mobile internet
+    val resilientErrorPolicy = remember {
+        object : DefaultLoadErrorHandlingPolicy(8) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val baseDelay = super.getRetryDelayMsFor(loadErrorInfo)
+                if (baseDelay == C.TIME_UNSET) return C.TIME_UNSET
+                return minOf(5_000L, 600L * loadErrorInfo.errorCount)
+            }
+        }
+    }
+
+    val hlsMediaSourceFactory = remember(mediaDataSourceFactory, resilientErrorPolicy) {
+        HlsMediaSource.Factory(mediaDataSourceFactory)
+            .setLoadErrorHandlingPolicy(resilientErrorPolicy)
+    }
+
+    val exoPlayer = remember(bufferProfile, mediaDataSourceFactory, resilientErrorPolicy) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 bufferProfile.minMs,
@@ -187,21 +220,9 @@ fun LuminaVideoPlayer(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val httpFactory = OkHttpDataSource.Factory(network.streamClient)
-        val dsFactory = DefaultDataSource.Factory(context, httpFactory)
-
-        // Resilient retry policy for unstable / fluctuating mobile internet
-        val resilientErrorPolicy = object : DefaultLoadErrorHandlingPolicy(8) {
-            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                val baseDelay = super.getRetryDelayMsFor(loadErrorInfo)
-                if (baseDelay == C.TIME_UNSET) return C.TIME_UNSET
-                return minOf(5_000L, 600L * loadErrorInfo.errorCount)
-            }
-        }
-
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(dsFactory)
+                DefaultMediaSourceFactory(mediaDataSourceFactory)
                     .setLoadErrorHandlingPolicy(resilientErrorPolicy)
             )
             .setLoadControl(loadControl)
@@ -302,7 +323,7 @@ fun LuminaVideoPlayer(
     }
 
     // Pre-check quota when playing online
-    LaunchedEffect(item.slug, isOffline, retryCount) {
+    LaunchedEffect(item.slug, isOffline, retryCount, forceHls) {
         errorMsg = null
         quotaBlock = null
         if (!isOffline && item.directUrl.isBlank()) {
@@ -316,8 +337,13 @@ fun LuminaVideoPlayer(
         }
 
         val uri = if (isOffline && offlineFile != null) Uri.fromFile(offlineFile) else Uri.parse(streamUrl)
-        val mediaItem = ExoMediaItem.fromUri(uri)
-        exoPlayer.setMediaItem(mediaItem)
+        val itemBuilder = ExoMediaItem.Builder().setUri(uri)
+        if (isHls) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            exoPlayer.setMediaSource(hlsMediaSourceFactory.createMediaSource(itemBuilder.build()))
+        } else {
+            exoPlayer.setMediaItem(itemBuilder.build())
+        }
         exoPlayer.prepare()
         val seekTarget = if (retryCount > 0 && latestResumeMs > 0L) latestResumeMs else startPositionMs
         if (seekTarget > 5_000L) {
@@ -412,11 +438,22 @@ fun LuminaVideoPlayer(
                 isPlaying = false
                 val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 if (curPos > 0L) latestResumeMs = curPos
-                if (!isOffline && error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                val offlineNow = latestIsOffline
+                val hlsNow = latestIsHls
+                if (!offlineNow && !hlsNow &&
+                    (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED)
+                ) {
+                    forceHls = true
+                    retryCount += 1
+                    errorMsg = null
+                    isBuffering = true
+                } else if (!offlineNow && error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
                     (error.message?.contains("429") == true)
                 ) {
                     errorMsg = "Monthly request limit completed. Tap Check Status."
-                } else if (autoReconnect && !isOffline && retryCount < 6 &&
+                } else if (autoReconnect && !offlineNow && retryCount < 6 &&
                     (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
@@ -425,11 +462,16 @@ fun LuminaVideoPlayer(
                     retryCount += 1
                     errorMsg = null
                     isBuffering = true
+                } else if (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                ) {
+                    errorMsg = "Unsupported video/audio codec (${error.errorCodeName}). Re-upload in PC HLS Pipeline (auto H.264/AAC)."
                 } else {
-                    errorMsg = if (isOffline) {
-                        "Unable to play offline copy. Try re-downloading."
+                    errorMsg = if (offlineNow) {
+                        "Unable to play offline copy (${error.errorCodeName}). Try re-downloading."
                     } else {
-                        "Stream interrupted. Check your network and tap Retry."
+                        "Stream interrupted (${error.errorCodeName}). Check your network and tap Retry."
                     }
                 }
             }

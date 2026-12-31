@@ -1379,7 +1379,10 @@ async function handleInAppDownload(
   });
 }
 
-const inFlightHlsSegments = new Map<string, Promise<{ buf: ArrayBuffer; contentType: string }>>();
+const inFlightHlsSegments = new Map<
+  string,
+  Promise<{ buf: ArrayBuffer; contentType: string; cacheTag: string; servedBy?: string }>
+>();
 
 async function handleHlsPlaylist(
   request: Request,
@@ -1388,11 +1391,13 @@ async function handleHlsPlaylist(
 ): Promise<Response> {
   const reqUrl = new URL(request.url);
   const bypassCache = reqUrl.searchParams.has('fresh');
-  const quotaCfg = await resolveQuotaConfig(env);
+  const [quotaCfg, source] = await Promise.all([
+    resolveQuotaConfig(env),
+    resolveVaultSource(slug, env),
+  ]);
   if (quotaCfg.maintenanceMode) {
     return maintenanceBlockedResponse(quotaCfg.maintenanceMessage);
   }
-  const source = await resolveVaultSource(slug, env);
   if (!source || !source.tgChannel || !Array.isArray(source.tgHlsSegments) || source.tgHlsSegments.length === 0) {
     return jsonError('HLS playlist not found', 404);
   }
@@ -1428,7 +1433,7 @@ async function fetchHlsSegmentFromBridges(
   seg: { name: string; msgId: number; size: number },
   env?: MediaEnv,
   ctx?: ExecutionContext
-): Promise<{ buf: ArrayBuffer; contentType: string; status: number }> {
+): Promise<{ buf: ArrayBuffer; contentType: string; status: number; cacheTag: string; servedBy?: string }> {
   const r2Key = `lru/hls/${slug}/${seg.name}`;
   const edgeCache = getEdgeCache();
   const edgeReq = new Request(
@@ -1442,7 +1447,7 @@ async function fetchHlsSegmentFromBridges(
     if (hit) {
       const buf = await hit.arrayBuffer();
       if (buf.byteLength > 0) {
-        return { buf, contentType: 'video/mp2t', status: 200 };
+        return { buf, contentType: 'video/mp2t', status: 200, cacheTag: 'EDGE-HIT' };
       }
     }
   }
@@ -1471,7 +1476,7 @@ async function fetchHlsSegmentFromBridges(
             .catch(() => {});
           if (ctx) ctx.waitUntil(fill); else void fill;
         }
-        return { buf, contentType: 'video/mp2t', status: 200 };
+        return { buf, contentType: 'video/mp2t', status: 200, cacheTag: 'R2-LRU-HIT' };
       }
     } catch {
       // Fall through to Telegram bridge pool
@@ -1571,7 +1576,13 @@ async function fetchHlsSegmentFromBridges(
         })();
         if (ctx) ctx.waitUntil(rp); else void rp;
       }
-      return { buf, contentType: 'video/mp2t', status: 200 };
+      return {
+        buf,
+        contentType: 'video/mp2t',
+        status: 200,
+        cacheTag: 'ORIGIN-MISS',
+        servedBy: bridge.name || bridge.id || '',
+      };
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'fetch_error';
       recordBridgeFailure(bridge, lastStatus, msg);
@@ -1583,6 +1594,58 @@ async function fetchHlsSegmentFromBridges(
   throw new Error(`HLS_UPSTREAM_${lastStatus}`);
 }
 
+function warmNextHlsSegments(
+  slug: string,
+  tgChannel: string,
+  segs: TgHlsSegment[],
+  segIdx: number,
+  env: MediaEnv | undefined,
+  ctx: ExecutionContext | undefined,
+  edgeCache: Cache | null,
+  count = 3
+): void {
+  if (!tgChannel || segIdx < 0 || segs.length === 0) return;
+  const tasks: Promise<void>[] = [];
+  for (let offset = 1; offset <= count; offset++) {
+    const nextSeg = segs[segIdx + offset];
+    if (!nextSeg || !(Number(nextSeg.msgId) > 0)) continue;
+    const nextKey = `${slug}:${nextSeg.name}`;
+    if (inFlightHlsSegments.has(nextKey)) continue;
+    tasks.push(
+      (async () => {
+        try {
+          if (edgeCache) {
+            const nReq = new Request(
+              `https://lumina-edge-cache.internal/hls/${encodeURIComponent(slug)}/${encodeURIComponent(nextSeg.name)}`,
+              { method: 'GET' }
+            );
+            const already = await edgeCache.match(nReq).catch(() => null);
+            if (already) return;
+          }
+          if (inFlightHlsSegments.has(nextKey)) return;
+          const p = fetchHlsSegmentFromBridges(slug, tgChannel, nextSeg, env, ctx)
+            .then((r) => ({
+              buf: r.buf,
+              contentType: r.contentType,
+              cacheTag: r.cacheTag,
+              servedBy: r.servedBy,
+            }))
+            .finally(() => {
+              inFlightHlsSegments.delete(nextKey);
+            });
+          inFlightHlsSegments.set(nextKey, p);
+          await p;
+        } catch {
+          // Prefetch is strictly best-effort
+        }
+      })()
+    );
+  }
+  if (tasks.length === 0) return;
+  const all = Promise.allSettled(tasks).then(() => {});
+  if (ctx) ctx.waitUntil(all); else void all;
+}
+
 async function handleHlsSegment(
   request: Request,
   slug: string,
@@ -1590,11 +1653,75 @@ async function handleHlsSegment(
   env?: MediaEnv,
   ctx?: ExecutionContext
 ): Promise<Response> {
-  const quotaCfg = await resolveQuotaConfig(env);
+  const edgeCache = getEdgeCache();
+  const edgeReq = new Request(
+    `https://lumina-edge-cache.internal/hls/${encodeURIComponent(slug)}/${encodeURIComponent(segName)}`,
+    { method: 'GET' }
+  );
+  const rangeHdr = request.headers.get('Range');
+  const now = Date.now();
+
+  // Ultra-fast zero-copy Layer 1 path: on GET without Range, stream Edge Cache hit directly
+  // without stalling on a Home PC / R2 vault lookup (eliminates 1–2s cold-isolate TTFB spikes).
+  let precheckedQuotaCfg: RuntimeSiteConfig | null = null;
+  let precheckedEdgeHit: Response | null = null;
+  if (request.method === 'GET' && !rangeHdr && edgeCache) {
+    if (liveQuotaCfgCache) {
+      precheckedQuotaCfg = liveQuotaCfgCache.cfg;
+      if (now >= liveQuotaCfgCache.expiresAt) {
+        const refresh = resolveQuotaConfig(env).catch(() => {});
+        if (ctx) ctx.waitUntil(refresh); else void refresh;
+      }
+      precheckedEdgeHit = (await edgeCache.match(edgeReq).catch(() => null)) ?? null;
+    } else {
+      const [hit, cfg] = await Promise.all([
+        edgeCache.match(edgeReq).catch(() => null),
+        resolveQuotaConfig(env),
+      ]);
+      precheckedEdgeHit = hit ?? null;
+      precheckedQuotaCfg = cfg;
+    }
+
+    if (precheckedQuotaCfg.maintenanceMode) {
+      return maintenanceBlockedResponse(precheckedQuotaCfg.maintenanceMessage);
+    }
+
+    if (precheckedEdgeHit && precheckedEdgeHit.body && precheckedEdgeHit.headers.get('Content-Length') !== '0') {
+      if (precheckedQuotaCfg.enabled) {
+        const quotaStatus = await recordR2Request(env?.R2_QUOTA, precheckedQuotaCfg, false);
+        if (quotaStatus.blocked) {
+          void precheckedEdgeHit.body.cancel().catch(() => {});
+          return quotaExceededResponse(quotaStatus);
+        }
+      }
+      // If vault shard is already warm in isolate memory, also keep next 3 segments warm!
+      const cachedShard = vaultShardCache.get(slug)?.value;
+      if (cachedShard?.tgChannel && Array.isArray(cachedShard.tgHlsSegments)) {
+        const idx = cachedShard.tgHlsSegments.findIndex((s) => s.name === segName);
+        if (idx >= 0) {
+          warmNextHlsSegments(slug, cachedShard.tgChannel, cachedShard.tgHlsSegments, idx, env, ctx, edgeCache, 3);
+        }
+      }
+      const headers: Record<string, string> = {
+        ...BASE_CORS_HEADERS,
+        'Content-Type': 'video/mp2t',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+        'X-Lumina-Cache': 'EDGE-HIT',
+      };
+      const len = precheckedEdgeHit.headers.get('Content-Length');
+      if (len) headers['Content-Length'] = len;
+      return new Response(precheckedEdgeHit.body, { status: 200, headers });
+    }
+  }
+
+  const [quotaCfg, source] = await Promise.all([
+    precheckedQuotaCfg ? Promise.resolve(precheckedQuotaCfg) : resolveQuotaConfig(env),
+    resolveVaultSource(slug, env),
+  ]);
   if (quotaCfg.maintenanceMode) {
     return maintenanceBlockedResponse(quotaCfg.maintenanceMessage);
   }
-  const source = await resolveVaultSource(slug, env);
   const segs = Array.isArray(source?.tgHlsSegments) ? source.tgHlsSegments : [];
   const segIdx = segs.findIndex((s) => s.name === segName);
   const seg = segIdx >= 0 ? segs[segIdx] : undefined;
@@ -1602,7 +1729,7 @@ async function handleHlsSegment(
     return jsonError('HLS segment not found', 404);
   }
 
-  // Use isolate-level quota batching (immediate=false) so every 6s segment never stalls on a DO round-trip!
+  // Use isolate-level quota batching (immediate=false) so every segment never stalls on a DO round-trip!
   let quotaStatus: R2QuotaStatus | null = null;
   if (quotaCfg.enabled) {
     if (request.method === 'GET') {
@@ -1628,14 +1755,9 @@ async function handleHlsSegment(
     });
   }
 
-  const edgeCache = getEdgeCache();
-  const edgeReq = new Request(
-    `https://lumina-edge-cache.internal/hls/${encodeURIComponent(slug)}/${encodeURIComponent(seg.name)}`,
-    { method: 'GET' }
-  );
-  const rangeHdr = request.headers.get('Range');
-
-  const serveBytes = (buf: ArrayBuffer, cacheTag: string): Response => {
+  const serveBytes = (buf: ArrayBuffer, cacheTag: string, servedBy?: string): Response => {
+    const extraHeaders: Record<string, string> = { 'X-Lumina-Cache': cacheTag };
+    if (servedBy) extraHeaders['X-Lumina-Served-By'] = servedBy;
     if (rangeHdr) {
       const { start, end } = parseRangeHeader(rangeHdr);
       const safeStart = Math.max(0, start);
@@ -1656,7 +1778,7 @@ async function handleHlsSegment(
           'Content-Range': `bytes ${safeStart}-${safeEnd}/${buf.byteLength}`,
           'Content-Length': String(slice.byteLength),
           'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-          'X-Lumina-Cache': cacheTag,
+          ...extraHeaders,
         },
       });
     }
@@ -1668,13 +1790,13 @@ async function handleHlsSegment(
         'Accept-Ranges': 'bytes',
         'Content-Length': String(buf.byteLength),
         'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-        'X-Lumina-Cache': cacheTag,
+        ...extraHeaders,
       },
     });
   };
 
-  // Layer 1 fast path: Edge Cache hit (~10ms)
-  if (edgeCache) {
+  // Layer 1 fallback for Range requests (non-Range GET already handled above)
+  if (edgeCache && rangeHdr) {
     const hit = await edgeCache.match(edgeReq).catch(() => null);
     if (hit) {
       const buf = await hit.arrayBuffer();
@@ -1691,7 +1813,12 @@ async function handleHlsSegment(
   if (!flight) {
     wasOriginFetch = true;
     flight = fetchHlsSegmentFromBridges(slug, source.tgChannel, seg, env, ctx)
-      .then((r) => ({ buf: r.buf, contentType: r.contentType }))
+      .then((r) => ({
+        buf: r.buf,
+        contentType: r.contentType,
+        cacheTag: r.cacheTag,
+        servedBy: r.servedBy,
+      }))
       .finally(() => {
         inFlightHlsSegments.delete(flightKey);
       });
@@ -1700,35 +1827,11 @@ async function handleHlsSegment(
 
   try {
     const result = await flight;
-    // Smooth playback boost: warm ONLY the very next 6s segment in background into Edge Cache!
-    const nextSeg = segIdx >= 0 ? segs[segIdx + 1] : undefined;
-    if (wasOriginFetch && nextSeg && Number(nextSeg.msgId) > 0 && !rangeHdr) {
-      const nextKey = `${slug}:${nextSeg.name}`;
-      if (!inFlightHlsSegments.has(nextKey)) {
-        const tgCh = source.tgChannel;
-        const warmTask = (async () => {
-          try {
-            if (edgeCache) {
-              const nReq = new Request(
-                `https://lumina-edge-cache.internal/hls/${encodeURIComponent(slug)}/${encodeURIComponent(nextSeg.name)}`,
-                { method: 'GET' }
-              );
-              const already = await edgeCache.match(nReq).catch(() => null);
-              if (already) return;
-            }
-            const p = fetchHlsSegmentFromBridges(slug, tgCh, nextSeg, env, ctx)
-              .then((r) => ({ buf: r.buf, contentType: r.contentType }))
-              .finally(() => { inFlightHlsSegments.delete(nextKey); });
-            inFlightHlsSegments.set(nextKey, p);
-            await p;
-          } catch {
-            // Prefetch is strictly best-effort
-          }
-        })();
-        if (ctx) ctx.waitUntil(warmTask); else void warmTask;
-      }
+    // Smooth playback boost: warm next 3 segments in parallel in background into Edge Cache + R2 LRU!
+    if (wasOriginFetch && !rangeHdr) {
+      warmNextHlsSegments(slug, source.tgChannel, segs, segIdx, env, ctx, edgeCache, 3);
     }
-    return serveBytes(result.buf, wasOriginFetch ? 'ORIGIN-MISS' : 'COALESCED-HIT');
+    return serveBytes(result.buf, wasOriginFetch ? result.cacheTag : 'COALESCED-HIT', result.servedBy);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'RETRY';
     if (msg === 'ALL_TG_BRIDGES_DISABLED') {
