@@ -87,7 +87,7 @@ if ($env:CLOUDFLARED_TOKEN -and $CfExe) {
   Write-BootLog "[OK] Self-healing Cloudflare Tunnel watcher started."
 }
 
-# 2. Home PC Telegram Uploader Bridge (:8790) — local-only for HLS uploads to Telegram (NOT exposed to public streaming unless TG_BRIDGE_PC_URL is set on Worker vk!)
+# 2. Home PC Telegram Uploader Bridge (:8790) - local-only for HLS uploads to Telegram (NOT exposed to public streaming unless TG_BRIDGE_PC_URL is set on Worker vk!)
 #    Pass -EnableTgBridge or set ENABLE_PC_TG_BRIDGE=1 in .env (with a UNIQUE TG_PC_SESSION!).
 $RunPcTgBridge = $EnableTgBridge.IsPresent -or ($env:ENABLE_PC_TG_BRIDGE -eq "1")
 if ($RunPcTgBridge -and $env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_HASH) {
@@ -110,7 +110,7 @@ if ($RunPcTgBridge -and $env:TG_PC_SESSION -and $env:TG_API_ID -and $env:TG_API_
         Start-Sleep -Seconds 5
       }
     } -ArgumentList $NodeExe, $TgDir, $env:TG_API_ID, $env:TG_API_HASH, $env:TG_PC_SESSION, $PcBridgeKey, $LogFile | Out-Null
-    Write-BootLog "[OK] Home PC Telegram Uploader Bridge watcher started (:8790 — local upload only)."
+    Write-BootLog "[OK] Home PC Telegram Uploader Bridge watcher started (:8790 - local upload only)."
   }
 } else {
   Write-BootLog "[OK] Home PC running in DATABASE-ONLY mode (no Telegram bridge on PC)."
