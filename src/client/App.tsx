@@ -135,7 +135,7 @@ export function App() {
   const [activeOfflineBlobUrl, setActiveOfflineBlobUrl] = useState<string | null>(null);
   const [activeSourceInfo, setActiveSourceInfo] = useState<{
     slug: string;
-    sourceKind: 'r2' | 'drive' | 'youtube';
+    sourceKind: 'r2' | 'drive' | 'youtube' | 'telegram' | 'hls';
     downloadable: boolean;
   } | null>(null);
   const [activeDownloadProgress, setActiveDownloadProgress] =
@@ -872,12 +872,12 @@ export function App() {
     const base = streamBaseUrl.trim().replace(/\/+$/, '');
     fetch(`${base}/api/source-info/${encodeURIComponent(activeItem.slug)}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { sourceKind?: 'r2' | 'drive' | 'youtube'; downloadable?: boolean } | null) => {
+      .then((data: { sourceKind?: 'r2' | 'drive' | 'youtube' | 'telegram' | 'hls'; downloadable?: boolean } | null) => {
         if (!cancelled && data?.sourceKind) {
           setActiveSourceInfo({
             slug: activeItem.slug,
             sourceKind: data.sourceKind,
-            downloadable: Boolean(data.downloadable),
+            downloadable: Boolean(data.downloadable) && (data.sourceKind === 'r2' || data.sourceKind === 'drive'),
           });
         }
       })
@@ -927,8 +927,13 @@ export function App() {
         showToast('Downloads are only available for R2 & Google Drive videos.');
         return;
       }
-      if (activeSourceInfo.sourceKind === 'youtube') {
-        showToast('YouTube videos cannot be downloaded.');
+      if (
+        item.streamType === 'hls' ||
+        activeSourceInfo.sourceKind === 'youtube' ||
+        activeSourceInfo.sourceKind === 'telegram' ||
+        activeSourceInfo.sourceKind === 'hls'
+      ) {
+        showToast('Downloads are disabled for Telegram, HLS, and YouTube videos.');
         return;
       }
       downloadAbortRef.current?.abort();

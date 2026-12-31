@@ -109,8 +109,13 @@ fun WatchScreen(
             .distinctBy { it.lowercase() }
     }
 
-    val showDownloadBtn = sourceInfo?.downloadable == true &&
-        !sourceInfo.sourceKind.equals("youtube", ignoreCase = true)
+    val isHlsItem = item.streamType.equals("hls", ignoreCase = true) ||
+        streamUrl.contains("/api/hls/", ignoreCase = true) ||
+        streamUrl.endsWith(".m3u8", ignoreCase = true) ||
+        item.directUrl.contains(".m3u8", ignoreCase = true)
+    val showDownloadBtn = !isHlsItem &&
+        sourceInfo?.downloadable == true &&
+        sourceInfo.sourceKind.lowercase() in setOf("r2", "drive")
 
     Column(
         modifier = modifier
@@ -215,7 +220,7 @@ fun WatchScreen(
                                 )
                             }
 
-                            // In-App Private Download (ONLY R2 & Google Drive — hidden for YouTube!)
+                            // In-App Private Download (ONLY R2 & Google Drive — hidden for YouTube, Telegram & HLS!)
                             if (showDownloadBtn || downloadEntry != null) {
                                 when (downloadEntry?.status) {
                                     DownloadStatus.COMPLETED -> {
@@ -243,27 +248,31 @@ fun WatchScreen(
                                         }
                                     }
                                     DownloadStatus.PAUSED, DownloadStatus.FAILED, DownloadStatus.QUOTA_BLOCKED -> {
-                                        IconButton(
-                                            onClick = onResumeDownload,
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(LuminaColors.BgSurface)
-                                                .border(1.dp, LuminaColors.RubyLight, RoundedCornerShape(12.dp))
-                                        ) {
-                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume Download", tint = LuminaColors.RubyLight)
+                                        if (showDownloadBtn) {
+                                            IconButton(
+                                                onClick = onResumeDownload,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(LuminaColors.BgSurface)
+                                                    .border(1.dp, LuminaColors.RubyLight, RoundedCornerShape(12.dp))
+                                            ) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume Download", tint = LuminaColors.RubyLight)
+                                            }
                                         }
                                     }
                                     else -> {
-                                        IconButton(
-                                            onClick = onDownload,
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(LuminaColors.BgSurface)
-                                                .border(1.dp, LuminaColors.BorderStrong, RoundedCornerShape(12.dp))
-                                        ) {
-                                            Icon(Icons.Rounded.Download, contentDescription = "Download In-App", tint = LuminaColors.Ink)
+                                        if (showDownloadBtn) {
+                                            IconButton(
+                                                onClick = onDownload,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(LuminaColors.BgSurface)
+                                                    .border(1.dp, LuminaColors.BorderStrong, RoundedCornerShape(12.dp))
+                                            ) {
+                                                Icon(Icons.Rounded.Download, contentDescription = "Download In-App", tint = LuminaColors.Ink)
+                                            }
                                         }
                                     }
                                 }

@@ -155,8 +155,11 @@ class OfflineVaultManager(
         sourceKind: String,
         catalogStreamBase: String
     ) {
-        if (sourceKind.equals("youtube", ignoreCase = true)) {
-            _lastMessage.value = "YouTube videos cannot be downloaded."
+        val kind = sourceKind.trim().lowercase()
+        val isHls = mediaItem.streamType.equals("hls", ignoreCase = true) ||
+            mediaItem.directUrl.contains(".m3u8", ignoreCase = true)
+        if (isHls || kind !in setOf("r2", "drive")) {
+            _lastMessage.value = "Downloads are only available for R2 and Google Drive videos."
             return
         }
         val (allowed, reason) = network.canDownloadNow()
@@ -182,7 +185,7 @@ class OfflineVaultManager(
             durationLabel = mediaItem.durationLabel,
             quality = mediaItem.quality,
             mimeType = existing?.mimeType ?: "video/mp4",
-            sourceKind = sourceKind.lowercase(),
+            sourceKind = kind,
             posterUrl = mediaItem.poster,
             localThumbPath = thumbFile.absolutePath,
             localMediaPath = mediaFile.absolutePath,
@@ -207,6 +210,12 @@ class OfflineVaultManager(
     fun resumeBySlug(slug: String, catalogStreamBase: String) {
         val existing = getItem(slug) ?: return
         if (existing.status == DownloadStatus.COMPLETED) return
+        if (existing.sourceKind.trim().lowercase() !in setOf("r2", "drive")) {
+            val msg = "Downloads are disabled for Telegram, HLS, and YouTube videos."
+            upsertItem(existing.copy(status = DownloadStatus.FAILED, errorMessage = msg, speedBytesPerSec = 0L))
+            _lastMessage.value = msg
+            return
+        }
         if (activeTokens.containsKey(slug)) return
         val (allowed, reason) = network.canDownloadNow()
         if (!allowed) {

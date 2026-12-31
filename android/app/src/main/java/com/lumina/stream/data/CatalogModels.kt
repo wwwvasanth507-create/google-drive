@@ -106,7 +106,7 @@ data class R2QuotaStatus(
 @Immutable
 data class SourceInfo(
     val slug: String,
-    val sourceKind: String, // "r2", "drive", "youtube"
+    val sourceKind: String, // "r2", "drive", "youtube", "telegram", "hls"
     val downloadable: Boolean,
     val mimeType: String = "video/mp4",
     val ext: String = "mp4"

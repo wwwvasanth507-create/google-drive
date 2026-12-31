@@ -1311,9 +1311,21 @@ async function handleMediaStream(
 function getSafeSourceKind(
   source: VaultMediaSource,
   env?: MediaEnv
-): 'youtube' | 'drive' | 'r2' {
+): 'youtube' | 'drive' | 'r2' | 'telegram' | 'hls' {
+  if (
+    (source.tgChannel?.trim() && Array.isArray(source.tgHlsSegments) && source.tgHlsSegments.length > 0) ||
+    (source.r2Url?.trim() && /\.m3u8(\?|$)/i.test(source.r2Url.trim())) ||
+    source.mimeType?.toLowerCase().includes('mpegurl')
+  ) {
+    return 'hls';
+  }
+  if (
+    source.tgChannel?.trim() &&
+    (Number(source.tgMsgId) > 0 || (Array.isArray(source.tgParts) && source.tgParts.length > 0))
+  ) {
+    return 'telegram';
+  }
   if (source.r2Url?.trim()) return 'r2';
-  if (source.tgChannel?.trim() && (Number(source.tgMsgId) > 0 || (Array.isArray(source.tgParts) && source.tgParts.length > 0) || (Array.isArray(source.tgHlsSegments) && source.tgHlsSegments.length > 0))) return 'r2';
   if (source.youtubeId?.trim()) return 'youtube';
   if (source.sourceId?.trim()) return 'drive';
   if (env?.MEDIA_BUCKET && source.r2Key?.trim()) return 'r2';
@@ -1359,7 +1371,7 @@ async function handleInAppDownload(
   }
 
   const sourceKind = getSafeSourceKind(source, env);
-  if (sourceKind === 'youtube') {
+  if (sourceKind === 'youtube' || sourceKind === 'telegram' || sourceKind === 'hls') {
     return jsonError('DOWNLOAD_NOT_ALLOWED_FOR_SOURCE', 403);
   }
 

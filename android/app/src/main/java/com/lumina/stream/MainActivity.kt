@@ -403,8 +403,15 @@ private fun LuminaRootApp() {
                             onPlayItem = { next, pos -> playItem(next, pos) },
                             onToggleSave = { currShow?.let { prefs.toggleWatchlist(it.id) } },
                             onDownload = {
-                                val kind = sourceInfo?.sourceKind ?: "r2"
-                                vault.startOrResume(curr, kind, catalogDb?.streamBaseUrl.orEmpty())
+                                val info = sourceInfo
+                                val kind = info?.sourceKind?.lowercase().orEmpty()
+                                val isHls = curr.streamType.equals("hls", ignoreCase = true) ||
+                                    streamUrl.contains("/api/hls/", ignoreCase = true) ||
+                                    streamUrl.endsWith(".m3u8", ignoreCase = true) ||
+                                    curr.directUrl.contains(".m3u8", ignoreCase = true)
+                                if (!isHls && info?.downloadable == true && kind in setOf("r2", "drive")) {
+                                    vault.startOrResume(curr, kind, catalogDb?.streamBaseUrl.orEmpty())
+                                }
                             },
                             onPauseDownload = { vault.pauseDownload(curr.slug, "Paused") },
                             onResumeDownload = { vault.resumeBySlug(curr.slug, catalogDb?.streamBaseUrl.orEmpty()) },
