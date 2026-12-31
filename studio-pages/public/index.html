@@ -176,12 +176,32 @@
   .badge.yt { color: #fda4af; border-color: rgba(251,113,133,0.4); }
   .badge.drive { color: #93c5fd; border-color: rgba(96,165,250,0.4); }
   .badge.telegram { color: #38bdf8; border-color: rgba(56,189,248,0.48); background: rgba(14,165,233,0.14); }
+  .badge.hls { color: #fbbf24; border-color: rgba(251,191,36,0.5); background: rgba(245,158,11,0.14); }
   .badge.r2 { color: var(--teal); border-color: rgba(94,234,212,0.4); }
   .badge.direct { color: #c4b5fd; border-color: rgba(167,139,250,0.4); }
   .badge.hero { color: #fde68a; background: rgba(217,119,6,0.2); border-color: rgba(245,158,11,0.5); }
   .badge.hidden-b { color: #fda4af; background: rgba(190,18,60,0.2); border-color: rgba(251,113,133,0.45); }
   .badge.feat { color: #a7f3d0; background: rgba(16,185,129,0.16); border-color: rgba(52,211,153,0.4); }
   .badge.err-b { color: #fecdd3; background: rgba(225,29,72,0.28); border-color: rgba(244,63,94,0.6); }
+  .src-chips {
+    display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 10px 0 4px;
+  }
+  .src-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; cursor: pointer;
+    background: var(--surface2); border: 1px solid var(--line-strong); color: var(--muted);
+    transition: all 0.15s ease;
+  }
+  .src-chip:hover { color: var(--ink); border-color: rgba(255,255,255,0.28); }
+  .src-chip.active {
+    background: rgba(255,255,255,0.12); color: #fff; border-color: rgba(255,255,255,0.45);
+  }
+  .src-chip.active.hls { color: #fde68a; border-color: rgba(251,191,36,0.65); background: rgba(245,158,11,0.2); }
+  .src-chip.active.telegram { color: #7dd3fc; border-color: rgba(56,189,248,0.65); background: rgba(14,165,233,0.2); }
+  .src-chip.active.r2 { color: #99f6e4; border-color: rgba(94,234,212,0.6); background: rgba(20,184,166,0.18); }
+  .src-chip.active.drive { color: #bfdbfe; border-color: rgba(96,165,250,0.6); background: rgba(59,130,246,0.18); }
+  .src-chip.active.youtube { color: #fecdd3; border-color: rgba(251,113,133,0.6); background: rgba(244,63,94,0.18); }
+  .src-chip.active.direct { color: #ddd6fe; border-color: rgba(167,139,250,0.6); background: rgba(139,92,246,0.18); }
 
   /* Catalog List */
   .catalog-list {
@@ -515,9 +535,10 @@
             <label style="margin-top:0;">Source</label>
             <select id="mgrSrcFilter" onchange="renderCatalog()">
               <option value="ALL">All Sources</option>
+              <option value="hls">HLS Stream</option>
+              <option value="telegram">Telegram Cloud</option>
               <option value="youtube">YouTube</option>
               <option value="drive">Google Drive</option>
-              <option value="telegram">Telegram Cloud</option>
               <option value="r2">Cloudflare R2</option>
               <option value="direct">Direct URL</option>
             </select>
@@ -548,6 +569,8 @@
             </select>
           </div>
         </div>
+
+        <div id="mgrSrcChips" class="src-chips"></div>
 
         <div class="btns">
           <button class="btn-sec btn-sm" onclick="toggleSelectAllVisible()">Select / Unselect Visible</button>
@@ -1657,12 +1680,55 @@ function populateCategoryFilter() {
 }
 
 function detectSourceKindClient(item) {
-  if ((item.directUrl || '').trim()) return 'direct';
   const v = state.vault[item.slug] || {};
+  const isHls =
+    item.streamType === 'hls' ||
+    (Array.isArray(v.tgHlsSegments) && v.tgHlsSegments.length > 0) ||
+    /\.m3u8(\?|$)/i.test(String(item.directUrl || '')) ||
+    /\.m3u8(\?|$)/i.test(String(v.r2Url || '')) ||
+    String(v.mimeType || '').toLowerCase().includes('mpegurl');
+  if (isHls) return 'hls';
+  if ((item.directUrl || '').trim()) return 'direct';
   if (v.youtubeId) return 'youtube';
   if (v.tgChannel && (Number(v.tgMsgId) > 0 || (Array.isArray(v.tgParts) && v.tgParts.length > 0))) return 'telegram';
   if (v.sourceId) return 'drive';
   return 'r2';
+}
+
+function renderSourceChips() {
+  const box = document.getElementById('mgrSrcChips');
+  if (!box) return;
+  const sel = document.getElementById('mgrSrcFilter');
+  const active = sel ? sel.value : 'ALL';
+  const items = state.catalog.items || [];
+  const counts = { ALL: items.length, hls: 0, telegram: 0, youtube: 0, drive: 0, r2: 0, direct: 0 };
+  for (const it of items) {
+    const k = detectSourceKindClient(it);
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const defs = [
+    ['ALL', 'All'],
+    ['hls', 'HLS'],
+    ['telegram', 'Telegram'],
+    ['youtube', 'YouTube'],
+    ['drive', 'Drive'],
+    ['r2', 'R2'],
+    ['direct', 'Direct'],
+  ];
+  box.innerHTML = '';
+  for (const [key, label] of defs) {
+    const btn = makeEl(
+      'button',
+      `src-chip ${key !== 'ALL' ? key : ''}${active === key ? ' active' : ''}`,
+      `${label} (${counts[key] || 0})`
+    );
+    btn.type = 'button';
+    btn.onclick = () => {
+      if (sel) sel.value = key;
+      renderCatalog();
+    };
+    box.appendChild(btn);
+  }
 }
 
 function isInHero(item) {
@@ -1735,6 +1801,7 @@ function clearSelection() {
 }
 
 function renderCatalog() {
+  renderSourceChips();
   const listEl = document.getElementById('catalogList');
   const filtered = getFilteredCatalog();
   document.getElementById('mgrCountLbl').textContent = filtered.length + ' of ' + (state.catalog.items || []).length + ' items';
@@ -1776,9 +1843,11 @@ function renderCatalog() {
     if (it.seriesId) title.appendChild(makeEl('span', 'badge', `S${it.season || 1}•E${String(it.episode || 1).padStart(2,'0')}`));
 
     const kind = detectSourceKindClient(it);
+    const vEntry = state.vault[it.slug] || {};
+    const hlsSegCount = Array.isArray(vEntry.tgHlsSegments) ? vEntry.tgHlsSegments.length : 0;
     const meta = makeEl('div', 'cat-meta');
-    meta.appendChild(makeEl('span', 'badge ' + (kind === 'youtube' ? 'yt' : kind === 'drive' ? 'drive' : kind === 'telegram' ? 'telegram' : kind === 'direct' ? 'direct' : 'r2'), kind.toUpperCase()));
-    const details = [it.category, it.year, it.quality || 'HD', it.durationLabel, it.sizeLabel, `${(it.chapters || []).length} ch`, it.slug]
+    meta.appendChild(makeEl('span', 'badge ' + (kind === 'youtube' ? 'yt' : kind === 'drive' ? 'drive' : kind === 'hls' ? 'hls' : kind === 'telegram' ? 'telegram' : kind === 'direct' ? 'direct' : 'r2'), kind.toUpperCase()));
+    const details = [it.category, it.year, it.quality || 'HD', it.durationLabel, it.sizeLabel, hlsSegCount > 0 ? `${hlsSegCount} segs` : '', `${(it.chapters || []).length} ch`, it.slug]
       .filter(Boolean)
       .join(' • ');
     meta.appendChild(makeEl('span', '', details));
@@ -2161,6 +2230,7 @@ function buildItemAndVaultFromModal() {
   const tgMsgVal = Number(document.getElementById('edVaultTgMsgId').value) || 0;
   const existingVault = state.vault[document.getElementById('edSlug').value.trim()] || state.vault[editingOriginalSlug] || {};
   const keepTgParts = Boolean(tgChVal && Array.isArray(existingVault.tgParts) && existingVault.tgParts.length > 0);
+  const keepTgHls = Boolean(tgChVal && Array.isArray(existingVault.tgHlsSegments) && existingVault.tgHlsSegments.length > 0);
   const vaultEntry = {
     r2Key: document.getElementById('edVaultR2Key').value.trim() || `${newSlug}.${document.getElementById('edVaultExt').value.trim() || 'mp4'}`,
     r2Url: document.getElementById('edVaultR2Url').value.trim(),
@@ -2169,16 +2239,18 @@ function buildItemAndVaultFromModal() {
     tgChannel: tgChVal,
     tgMsgId: tgMsgVal,
     ...(keepTgParts ? { tgParts: existingVault.tgParts } : {}),
+    ...(keepTgHls ? { tgHlsSegments: existingVault.tgHlsSegments } : {}),
     mimeType: document.getElementById('edVaultMime').value.trim() || 'video/mp4',
     ext: document.getElementById('edVaultExt').value.trim() || 'mp4',
   };
   if (!vaultEntry.youtubeId) delete vaultEntry.youtubeId;
-  if (!vaultEntry.tgChannel || (!vaultEntry.tgMsgId && !vaultEntry.tgParts)) {
+  if (!vaultEntry.tgChannel || (!vaultEntry.tgMsgId && !vaultEntry.tgParts && !vaultEntry.tgHlsSegments)) {
     delete vaultEntry.tgChannel;
     delete vaultEntry.tgMsgId;
     delete vaultEntry.tgParts;
+    delete vaultEntry.tgHlsSegments;
   }
-  if (vaultEntry.tgParts && !vaultEntry.tgMsgId) {
+  if ((vaultEntry.tgParts || vaultEntry.tgHlsSegments) && !vaultEntry.tgMsgId) {
     delete vaultEntry.tgMsgId;
   }
   return { item, vaultEntry };
@@ -2970,9 +3042,10 @@ function renderHealthTab() {
   grid.innerHTML = '';
   const src = d.sourceStats || {};
   const boxes = [
+    [src.hls || 0, 'HLS Stream Sources'],
+    [src.telegram || 0, 'Telegram Cloud Sources'],
     [src.youtube || 0, 'YouTube Sources'],
     [src.drive || 0, 'Google Drive Sources'],
-    [src.telegram || 0, 'Telegram Cloud Sources'],
     [src.r2 || 0, 'Cloudflare R2 Sources'],
     [src.direct || 0, 'Direct URLs'],
     [(d.orphanVaultSlugs || []).length, 'Orphan Vault Keys'],

@@ -1327,7 +1327,7 @@ function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
   const items = catalog.items || [];
   const slugCounts = new Map<string, number>();
   const categoryStats: Record<string, number> = {};
-  const sourceStats = { youtube: 0, drive: 0, r2: 0, telegram: 0, direct: 0 };
+  const sourceStats = { youtube: 0, drive: 0, r2: 0, telegram: 0, hls: 0, direct: 0 };
   const seriesMap = new Map<
     string,
     {
@@ -1351,9 +1351,16 @@ function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
     showIdSet.add(showKey);
 
     const v = vault[it.slug];
-    if (it.directUrl?.trim()) sourceStats.direct++;
+    const isHls =
+      it.streamType === 'hls' ||
+      (Array.isArray(v?.tgHlsSegments) && v.tgHlsSegments.length > 0) ||
+      /\.m3u8(\?|$)/i.test(String(it.directUrl || '')) ||
+      /\.m3u8(\?|$)/i.test(String(v?.r2Url || '')) ||
+      String(v?.mimeType || '').toLowerCase().includes('mpegurl');
+    if (isHls) sourceStats.hls++;
+    else if (it.directUrl?.trim()) sourceStats.direct++;
     else if (v?.youtubeId) sourceStats.youtube++;
-    else if (v?.tgChannel && (Number(v?.tgMsgId) > 0 || (Array.isArray(v?.tgParts) && v.tgParts.length > 0) || (Array.isArray(v?.tgHlsSegments) && v.tgHlsSegments.length > 0))) sourceStats.telegram++;
+    else if (v?.tgChannel && (Number(v?.tgMsgId) > 0 || (Array.isArray(v?.tgParts) && v.tgParts.length > 0))) sourceStats.telegram++;
     else if (v?.sourceId) sourceStats.drive++;
     else sourceStats.r2++;
 
@@ -1795,6 +1802,15 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       if (v?.r2Url) {
         const meta = await probeR2Meta(v.r2Url);
         return json({ ok: true, source: 'r2Url', target: v.r2Url, ...meta });
+      }
+      if (v?.tgChannel && Array.isArray(v.tgHlsSegments) && v.tgHlsSegments.length > 0) {
+        return json({
+          ok: true,
+          source: 'hls',
+          tgChannel: v.tgChannel,
+          segments: v.tgHlsSegments.length,
+          note: `Adaptive HLS (${v.tgHlsSegments.length} segments) streamed via Telegram MTProto bridge pool.`,
+        });
       }
       if (v?.tgChannel && ((Array.isArray(v.tgParts) && v.tgParts.length > 0) || Number(v.tgMsgId) > 0)) {
         return json({
