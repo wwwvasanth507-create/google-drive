@@ -51,6 +51,7 @@ export interface SearchShardEntry {
   seriesTitle?: string;
   season?: number;
   episode?: number;
+  streamType?: 'mp4' | 'hls';
 }
 
 export interface CatalogSearchPayload {
@@ -139,6 +140,7 @@ export function toSearchEntry(item: MediaItem): SearchShardEntry {
     ...(item.seriesTitle ? { seriesTitle: item.seriesTitle } : {}),
     ...(typeof item.season === 'number' ? { season: item.season } : {}),
     ...(typeof item.episode === 'number' ? { episode: item.episode } : {}),
+    ...(item.streamType ? { streamType: item.streamType } : {}),
   };
 }
 
@@ -162,6 +164,7 @@ export function searchEntryToMediaItem(entry: SearchShardEntry): MediaItem {
     ...(entry.seriesTitle ? { seriesTitle: entry.seriesTitle } : {}),
     ...(typeof entry.season === 'number' ? { season: entry.season } : {}),
     ...(typeof entry.episode === 'number' ? { episode: entry.episode } : {}),
+    ...(entry.streamType ? { streamType: entry.streamType } : {}),
   };
 }
 

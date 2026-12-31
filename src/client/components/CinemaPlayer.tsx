@@ -244,94 +244,127 @@ export function CinemaPlayer({
     ? new URL(mediaSrc, window.location.origin).toString()
     : mediaSrc;
 
-  // Dynamic hls.js loader for Chrome / Edge / Firefox / Android WebView (Safari uses native HLS!)
+  const hlsRef = useRef<{ startLoad: () => void; recoverMediaError: () => void; destroy: () => void } | null>(null);
+  const hlsAutoPlayRef = useRef(false);
+
+  // Bundled lazy-loaded hls.js (same-origin, never blocked by ISP/CDN!) with Safari native HLS fallback
   useEffect(() => {
     if (!hasActivated || !isHlsStream) return;
     const video = videoRef.current;
     if (!video) return;
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = mediaSrc;
-      return;
-    }
 
     let destroyed = false;
-    let hlsInstance: { destroy: () => void; loadSource: (u: string) => void; attachMedia: (el: HTMLVideoElement) => void; on: (ev: string, fn: (e: string, d: { fatal?: boolean; type?: string }) => void) => void; startLoad: () => void; recoverMediaError: () => void } | null = null;
+    setIsBuffering(true);
+    setStreamError('');
 
-    type HlsCtor = {
-      isSupported: () => boolean;
-      Events: { ERROR: string };
-      ErrorTypes: { NETWORK_ERROR: string; MEDIA_ERROR: string };
-      new (cfg: Record<string, unknown>): NonNullable<typeof hlsInstance>;
-    };
+    void (async () => {
+      try {
+        const mod = await import('hls.js');
+        const Hls = mod.default;
+        if (destroyed) return;
 
-    const initHls = (Hls: HlsCtor) => {
-      if (destroyed || !Hls?.isSupported()) {
-        video.src = mediaSrc;
-        return;
-      }
-      hlsInstance = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startFragPrefetch: true,
-        backBufferLength: 30,
-        maxBufferLength: 90,
-        maxMaxBufferLength: 180,
-        maxBufferHole: 0.5,
-        nudgeOffset: 0.2,
-        nudgeMaxRetry: 8,
-        fragLoadingTimeOut: 25000,
-        fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 700,
-        manifestLoadingMaxRetry: 4,
-        levelLoadingMaxRetry: 4,
-      });
-      hlsInstance.loadSource(mediaSrc);
-      hlsInstance.attachMedia(video);
-      let mediaRecoveries = 0;
-      hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
-        if (!data?.fatal || !hlsInstance) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          hlsInstance.startLoad();
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          mediaRecoveries += 1;
-          if (mediaRecoveries <= 3) hlsInstance.recoverMediaError();
+        if (!Hls || !Hls.isSupported()) {
+          // iOS Safari native HLS fallback
+          if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = mediaSrc;
+            if (hlsAutoPlayRef.current) {
+              hlsAutoPlayRef.current = false;
+              video.play().catch(() => {});
+            }
+          } else {
+            setIsBuffering(false);
+            setStreamError('HLS playback is not supported in this browser. Try Chrome, Edge, or Safari.');
+          }
+          return;
         }
-      });
-    };
 
-    const w = window as unknown as { Hls?: HlsCtor };
-    if (w.Hls) {
-      initHls(w.Hls);
-    } else {
-      const existing = document.querySelector('script[data-lumina-hlsjs="1"]') as HTMLScriptElement | null;
-      if (existing) {
-        existing.addEventListener('load', () => {
-          if (w.Hls) initHls(w.Hls);
-        }, { once: true });
-      } else {
-        const s = document.createElement('script');
-        s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js';
-        s.async = true;
-        s.dataset.luminaHlsjs = '1';
-        s.onload = () => {
-          if (w.Hls) initHls(w.Hls);
-        };
-        s.onerror = () => {
-          if (!destroyed) video.src = mediaSrc;
-        };
-        document.head.appendChild(s);
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          startFragPrefetch: true,
+          backBufferLength: 30,
+          maxBufferLength: 90,
+          maxMaxBufferLength: 180,
+          maxBufferHole: 0.5,
+          nudgeOffset: 0.2,
+          nudgeMaxRetry: 8,
+          fragLoadingTimeOut: 25000,
+          fragLoadingMaxRetry: 6,
+          fragLoadingRetryDelay: 700,
+          manifestLoadingMaxRetry: 4,
+          levelLoadingMaxRetry: 4,
+        });
+        hlsRef.current = hls;
+        hls.loadSource(mediaSrc);
+        hls.attachMedia(video);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (destroyed) return;
+          setIsBuffering(false);
+          const start = requestedStartAt > 0 && Number.isFinite(requestedStartAt) ? requestedStartAt : 0;
+          if (start > 0) {
+            try {
+              video.currentTime = start;
+              resumePositionRef.current = start;
+            } catch {
+              // Ignore seek before buffer ready
+            }
+          }
+          if (hlsAutoPlayRef.current) {
+            hlsAutoPlayRef.current = false;
+            video.play().catch(() => {});
+          }
+        });
+
+        let mediaRecoveries = 0;
+        let networkRecoveries = 0;
+        hls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (destroyed || !data?.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 4) {
+            networkRecoveries += 1;
+            setRetryStatus(`Reconnecting HLS (${networkRecoveries}/4)...`);
+            window.setTimeout(() => {
+              if (!destroyed && hlsRef.current === hls) hls.startLoad();
+            }, Math.min(4000, networkRecoveries * 900));
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3) {
+            mediaRecoveries += 1;
+            hls.recoverMediaError();
+            return;
+          }
+          setIsBuffering(false);
+          setIsPlaying(false);
+          setRetryStatus('');
+          const detail = String(data.details || '').toLowerCase();
+          const codecHint =
+            data.type === Hls.ErrorTypes.MEDIA_ERROR || detail.includes('codec') || detail.includes('bufferappend')
+              ? 'This HLS video uses a codec (like HEVC/EAC3) that this browser cannot decode. Re-convert it in PC HLS Pipeline (now auto-transcodes to H.264 + AAC) or open in VLC / Android APK.'
+              : `HLS stream error (${data.details || data.type || 'network'}). Tap Retry or check /architecture.html.`;
+          setStreamError(codecHint);
+        });
+      } catch {
+        if (destroyed) return;
+        if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = mediaSrc;
+        } else {
+          setIsBuffering(false);
+          setStreamError('Could not initialize HLS player. Please refresh and try again.');
+        }
       }
-    }
+    })();
 
     return () => {
       destroyed = true;
+      const h = hlsRef.current;
+      hlsRef.current = null;
       try {
-        hlsInstance?.destroy();
+        h?.destroy();
       } catch {
         // Ignore cleanup errors
       }
     };
-  }, [hasActivated, isHlsStream, mediaSrc]);
+  }, [hasActivated, isHlsStream, mediaSrc, requestedStartAt]);
 
   const showHud = useCallback((msg: string) => {
     setHudMessage(msg);
@@ -585,7 +618,14 @@ export function CinemaPlayer({
 
   const togglePlay = useCallback(() => {
     if (!hasActivated) {
+      if (isHlsStream) {
+        hlsAutoPlayRef.current = true;
+      }
       setHasActivated(true);
+      if (isHlsStream) {
+        // hls.js handles manifest load, seek, and play() inside MANIFEST_PARSED
+        return;
+      }
       window.setTimeout(() => {
         const el = videoRef.current;
         if (!el) return;
@@ -1107,6 +1147,11 @@ export function CinemaPlayer({
                   retryTimerRef.current = null;
                   const vid = videoRef.current;
                   if (!vid || vid !== el) return;
+                  if (hlsRef.current) {
+                    hlsRef.current.startLoad();
+                    vid.play().catch(() => {});
+                    return;
+                  }
                   const saved = resumePositionRef.current;
                   if (saved > 0) {
                     const restorePos = () => {

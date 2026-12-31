@@ -348,10 +348,19 @@ function runFfmpegHls(sourcePath, hlsDir, durationSec, mode, job, jobDir) {
     const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', sourcePath];
     args.push('-map', '0:v:0', '-map', '0:a?');
     if (mode === 'copy') {
-      // Exact original quality — zero re-encoding, clean timestamps across segment boundaries
+      // Exact original quality (ONLY used when source is already H.264 + AAC/no-audio!)
       args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
+    } else if (mode === 'copy-video-aac') {
+      // Fast lossless video copy + universal AAC stereo audio (fixes AC3/EAC3/DTS/Opus in browsers!)
+      args.push(
+        '-c:v', 'copy',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-ac', '2',
+        '-avoid_negative_ts', 'make_zero'
+      );
     } else {
-      // Near-lossless fallback with strict 6s keyframe alignment so every segment starts cleanly
+      // Browser-universal H.264 + AAC with strict 6s keyframe alignment (fixes HEVC/H.265/VP9/AV1!)
       args.push(
         '-c:v', 'libx264',
         '-crf', '18',
@@ -564,6 +573,12 @@ async function verifyHls10Checks(hlsDir, srcInfo, job, jobDir) {
           probeDetail = `${segs[idx].name} missing valid video stream`;
           break;
         }
+        const vCodec = String(vStream.codec_name || '').toLowerCase();
+        if (vCodec && vCodec !== 'h264') {
+          probeOk = false;
+          probeDetail = `${segs[idx].name} video codec "${vCodec}" is not browser-universal H.264`;
+          break;
+        }
       } catch (e) {
         probeOk = false;
         probeDetail = `${segs[idx].name} probe failed: ${e.message}`;
@@ -571,11 +586,11 @@ async function verifyHls10Checks(hlsDir, srcInfo, job, jobDir) {
       }
     }
   }
-  record(7, 'FFprobe Decode (First, Middle, Last)', probeOk, probeDetail);
+  record(7, 'FFprobe Decode + H.264 Check (1st/Mid/Last)', probeOk, probeDetail);
 
-  // Check 8: Audio stream parity (matches source)
+  // Check 8: Audio stream parity & browser-universal AAC codec check
   let audioOk = true;
-  let audioDetail = srcInfo.hasAudio ? 'Audio stream verified' : 'Source has no audio';
+  let audioDetail = srcInfo.hasAudio ? 'AAC audio stream verified' : 'Source has no audio';
   if (srcInfo.hasAudio && allExist && segs.length > 0) {
     try {
       const info = ffprobeJson(path.join(hlsDir, segs[0].name), 15000);
@@ -583,13 +598,19 @@ async function verifyHls10Checks(hlsDir, srcInfo, job, jobDir) {
       if (!aStream) {
         audioOk = false;
         audioDetail = 'Missing audio stream in HLS segment!';
+      } else {
+        const aCodec = String(aStream.codec_name || '').toLowerCase();
+        if (aCodec && aCodec !== 'aac') {
+          audioOk = false;
+          audioDetail = `Audio codec "${aCodec}" is not browser-universal AAC`;
+        }
       }
     } catch (e) {
       audioOk = false;
       audioDetail = `Audio check error: ${e.message}`;
     }
   }
-  record(8, 'Audio Stream Parity', audioOk, audioDetail);
+  record(8, 'Audio Stream Parity (AAC)', audioOk, audioDetail);
 
   // Check 9: Full playlist bitstream integrity check via ffmpeg -v error -f null -
   let decodeOk = false;
@@ -782,27 +803,48 @@ async function processOneJob(jobDir, job) {
       return;
     }
     const durationSec = Math.max(0, Number(srcProbe.format?.duration || 0));
-    const hasAudio = (srcProbe.streams || []).some((s) => s.codec_type === 'audio');
+    const aStream = (srcProbe.streams || []).find((s) => s.codec_type === 'audio') || null;
+    const hasAudio = Boolean(aStream);
     const vStream = (srcProbe.streams || []).find((s) => s.codec_type === 'video') || {};
+    const vCodecLower = String(vStream.codec_name || '').toLowerCase();
+    const aCodecLower = String(aStream?.codec_name || '').toLowerCase();
     const srcInfo = {
       durationSec,
       hasAudio,
       width: Number(vStream.width || 0),
       height: Number(vStream.height || 0),
-      codec: String(vStream.codec_name || ''),
+      codec: vCodecLower,
+      audioCodec: aCodecLower,
     };
     job.durationSec = Math.round(durationSec);
-    job.sourceCodec = srcInfo.codec;
+    job.sourceCodec = vCodecLower + (aCodecLower ? `/${aCodecLower}` : '');
     job.sourceResolution = srcInfo.width && srcInfo.height ? `${srcInfo.width}x${srcInfo.height}` : '';
     saveJob(jobDir, job);
+
+    // Pick fastest mode that is 100% playable in ALL web browsers (Chrome / Edge / Firefox / Safari / Android):
+    //  - h264 + (aac or silent) -> lossless -c copy (instant!)
+    //  - h264 + non-aac (eac3/ac3/dts/opus) -> lossless video copy + AAC audio transcode (fast!)
+    //  - hevc/h265/vp9/av1 -> libx264 H.264 + AAC transcode (fixes browser black screen!)
+    const preferredFirstMode =
+      vCodecLower !== 'h264'
+        ? 'reencode'
+        : hasAudio && aCodecLower !== 'aac'
+        ? 'copy-video-aac'
+        : 'copy';
 
     // Retry loop: up to MAX_HLS_RETRIES — wipes broken hls/ and re-runs automatically!
     let verified = null;
     for (let attempt = (job.hlsAttempt || 0) + 1; attempt <= MAX_HLS_RETRIES; attempt++) {
       if (job.status === 'cancelled') return;
       safeRmDir(hlsDir);
+      const runMode = attempt === 1 ? preferredFirstMode : 'reencode';
       job.hlsAttempt = attempt;
-      job.ffmpegMode = attempt === 1 ? 'copy' : 'reencode-crf18';
+      job.ffmpegMode =
+        runMode === 'copy'
+          ? 'copy'
+          : runMode === 'copy-video-aac'
+          ? 'copy-video+aac'
+          : 'reencode-h264-aac';
       job.ffmpegPct = 0;
       job.verifyPassed = 0;
       job.verifyChecks = [];
@@ -811,7 +853,7 @@ async function processOneJob(jobDir, job) {
       saveJob(jobDir, job);
 
       try {
-        await runFfmpegHls(sourcePath, hlsDir, durationSec, attempt === 1 ? 'copy' : 'reencode', job, jobDir);
+        await runFfmpegHls(sourcePath, hlsDir, durationSec, runMode, job, jobDir);
       } catch (convErr) {
         if (String(convErr?.message || '') === 'CANCELLED') return;
         job.lastError = `FFmpeg attempt ${attempt}/${MAX_HLS_RETRIES} failed: ${convErr.message}`;

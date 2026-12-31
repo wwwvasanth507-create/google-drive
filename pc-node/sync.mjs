@@ -78,6 +78,7 @@ function buildShardFiles(catalog, vault) {
       ...(item.seriesTitle ? { seriesTitle: item.seriesTitle } : {}),
       ...(typeof item.season === 'number' ? { season: item.season } : {}),
       ...(typeof item.episode === 'number' ? { episode: item.episode } : {}),
+      ...(item.streamType ? { streamType: item.streamType } : {}),
     });
     searchBuckets.set(bKey, list);
   }

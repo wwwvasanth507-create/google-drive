@@ -1162,6 +1162,26 @@ async function handleMediaStream(
   }
 
   const reqUrl = new URL(request.url);
+  // Gracefully redirect legacy/search/stale /api/v/:slug calls for HLS-only videos to their playlist
+  const isHlsOnly =
+    Array.isArray(source.tgHlsSegments) &&
+    source.tgHlsSegments.length > 0 &&
+    !source.tgMsgId &&
+    !(Array.isArray(source.tgParts) && source.tgParts.length > 0) &&
+    !source.sourceId &&
+    !source.r2Url &&
+    !source.youtubeId;
+  if (isHlsOnly) {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        ...BASE_CORS_HEADERS,
+        Location: `${reqUrl.origin}/api/hls/${encodeURIComponent(slug)}/index.m3u8`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
   const tier: YouTubeTier = reqUrl.searchParams.get('q') === 'top2' ? 'top2' : 'top1';
   const track: MediaTrackKind = reqUrl.searchParams.get('track') === 'audio' ? 'audio' : 'video';
 
@@ -1387,7 +1407,7 @@ async function handleHlsPlaylist(
   ];
   for (const s of segs) {
     lines.push(`#EXTINF:${(Number(s.duration) || 6).toFixed(3)},`);
-    lines.push(`/api/hls/${encodeURIComponent(slug)}/${encodeURIComponent(s.name)}`);
+    lines.push(`${reqUrl.origin}/api/hls/${encodeURIComponent(slug)}/${encodeURIComponent(s.name)}`);
   }
   lines.push('#EXT-X-ENDLIST');
   const body = `${lines.join('\n')}\n`;
