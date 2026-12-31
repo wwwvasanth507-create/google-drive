@@ -20,6 +20,7 @@ export interface MediaItem {
   poster: string;
   banner?: string;
   directUrl?: string;
+  streamType?: 'mp4' | 'hls';
   seriesId?: string;
   seriesTitle?: string;
   season?: number;

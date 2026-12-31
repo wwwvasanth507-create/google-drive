@@ -379,7 +379,7 @@ private fun LuminaRootApp() {
                         val nextAutoPlay = nextEp ?: recommended.firstOrNull()?.primaryItem
                         val offlineFile = vault.getCompletedMediaFile(curr.slug)
                         val dlEntry = downloads.firstOrNull { it.slug == curr.slug }
-                        val streamUrl = network.buildStreamUrl(curr.slug, curr.directUrl, catalogDb?.streamBaseUrl.orEmpty())
+                        val streamUrl = network.buildStreamUrl(curr.slug, curr.directUrl, catalogDb?.streamBaseUrl.orEmpty(), curr.streamType)
                         WatchScreen(
                             item = curr,
                             show = currShow,

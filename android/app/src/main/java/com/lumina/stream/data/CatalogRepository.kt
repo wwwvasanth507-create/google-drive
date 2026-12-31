@@ -199,6 +199,7 @@ class CatalogRepository(
                     poster = poster,
                     banner = banner,
                     directUrl = o.optString("directUrl", ""),
+                    streamType = o.optString("streamType", "mp4"),
                     seriesId = o.optString("seriesId", ""),
                     seriesTitle = o.optString("seriesTitle", ""),
                     season = o.optInt("season", 1).coerceAtLeast(1),

@@ -26,6 +26,7 @@ data class MediaItem(
     val poster: String,
     val banner: String = "",
     val directUrl: String = "",
+    val streamType: String = "mp4",
     val seriesId: String = "",
     val seriesTitle: String = "",
     val season: Int = 1,

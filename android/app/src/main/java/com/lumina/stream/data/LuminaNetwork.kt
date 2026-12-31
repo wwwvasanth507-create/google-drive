@@ -127,9 +127,19 @@ class LuminaNetwork(
         return catalogStreamBase.trim().trimEnd('/').ifBlank { baseUrl }
     }
 
-    fun buildStreamUrl(slug: String, directUrl: String, catalogStreamBase: String): String {
+    fun buildStreamUrl(
+        slug: String,
+        directUrl: String,
+        catalogStreamBase: String,
+        streamType: String = "mp4"
+    ): String {
         if (directUrl.isNotBlank()) return directUrl.trim()
-        return "${resolveStreamBase(catalogStreamBase)}/api/v/$slug"
+        val base = resolveStreamBase(catalogStreamBase)
+        return if (streamType.equals("hls", ignoreCase = true)) {
+            "$base/api/hls/$slug/index.m3u8"
+        } else {
+            "$base/api/v/$slug"
+        }
     }
 
     fun buildDownloadUrl(slug: String, catalogStreamBase: String): String {

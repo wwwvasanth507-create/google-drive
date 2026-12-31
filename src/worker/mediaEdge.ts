@@ -26,6 +26,13 @@ export interface TgMediaPart {
   size: number;
 }
 
+export interface TgHlsSegment {
+  name: string;
+  msgId: number;
+  size: number;
+  duration: number;
+}
+
 export interface VaultMediaSource {
   r2Key?: string;
   r2Url?: string;
@@ -34,6 +41,7 @@ export interface VaultMediaSource {
   tgChannel?: string;
   tgMsgId?: number;
   tgParts?: TgMediaPart[];
+  tgHlsSegments?: TgHlsSegment[];
   mimeType: string;
   ext: string;
 }
@@ -1285,7 +1293,7 @@ function getSafeSourceKind(
   env?: MediaEnv
 ): 'youtube' | 'drive' | 'r2' {
   if (source.r2Url?.trim()) return 'r2';
-  if (source.tgChannel?.trim() && (Number(source.tgMsgId) > 0 || (Array.isArray(source.tgParts) && source.tgParts.length > 0))) return 'r2';
+  if (source.tgChannel?.trim() && (Number(source.tgMsgId) > 0 || (Array.isArray(source.tgParts) && source.tgParts.length > 0) || (Array.isArray(source.tgHlsSegments) && source.tgHlsSegments.length > 0))) return 'r2';
   if (source.youtubeId?.trim()) return 'youtube';
   if (source.sourceId?.trim()) return 'drive';
   if (env?.MEDIA_BUCKET && source.r2Key?.trim()) return 'r2';
@@ -1351,6 +1359,194 @@ async function handleInAppDownload(
   });
 }
 
+async function handleHlsPlaylist(
+  request: Request,
+  slug: string,
+  env?: MediaEnv
+): Promise<Response> {
+  const quotaCfg = await resolveQuotaConfig(env);
+  if (quotaCfg.maintenanceMode) {
+    return maintenanceBlockedResponse(quotaCfg.maintenanceMessage);
+  }
+  const source = await resolveVaultSource(slug, env);
+  if (!source || !source.tgChannel || !Array.isArray(source.tgHlsSegments) || source.tgHlsSegments.length === 0) {
+    return jsonError('HLS playlist not found', 404);
+  }
+  const segs = source.tgHlsSegments;
+  const maxDur = Math.max(1, Math.ceil(segs.reduce((m, s) => Math.max(m, Number(s.duration) || 6), 6)));
+  const lines = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    `#EXT-X-TARGETDURATION:${maxDur}`,
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXT-X-PLAYLIST-TYPE:VOD',
+  ];
+  for (const s of segs) {
+    lines.push(`#EXTINF:${(Number(s.duration) || 6).toFixed(3)},`);
+    lines.push(`/api/hls/${encodeURIComponent(slug)}/${encodeURIComponent(s.name)}`);
+  }
+  lines.push('#EXT-X-ENDLIST');
+  const body = `${lines.join('\n')}\n`;
+  return new Response(request.method === 'HEAD' ? null : body, {
+    status: 200,
+    headers: {
+      ...BASE_CORS_HEADERS,
+      'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+async function handleHlsSegment(
+  request: Request,
+  slug: string,
+  segName: string,
+  env?: MediaEnv,
+  ctx?: ExecutionContext
+): Promise<Response> {
+  const quotaCfg = await resolveQuotaConfig(env);
+  if (quotaCfg.maintenanceMode) {
+    return maintenanceBlockedResponse(quotaCfg.maintenanceMessage);
+  }
+  const source = await resolveVaultSource(slug, env);
+  const seg = source?.tgHlsSegments?.find((s) => s.name === segName);
+  if (!source?.tgChannel || !seg || !(Number(seg.msgId) > 0)) {
+    return jsonError('HLS segment not found', 404);
+  }
+
+  let quotaStatus: R2QuotaStatus | null = null;
+  if (quotaCfg.enabled) {
+    if (request.method === 'GET') {
+      quotaStatus = await recordR2Request(env?.R2_QUOTA, quotaCfg, true);
+    } else {
+      quotaStatus = await getR2QuotaStatus(env?.R2_QUOTA, quotaCfg);
+    }
+    if (quotaStatus.blocked) {
+      return quotaExceededResponse(quotaStatus);
+    }
+  }
+
+  const r2Key = `lru/hls/${slug}/${seg.name}`;
+  const edgeCache = getEdgeCache();
+  const edgeReq = new Request(`https://lumina-edge-cache.internal/hls/${encodeURIComponent(slug)}/${encodeURIComponent(seg.name)}`, { method: 'GET' });
+
+  // Layer 1: Edge Cache
+  if (edgeCache && request.method === 'GET') {
+    const hit = await edgeCache.match(edgeReq);
+    if (hit) {
+      const h = new Headers(hit.headers);
+      for (const [k, v] of Object.entries(BASE_CORS_HEADERS)) h.set(k, v);
+      h.set('X-Lumina-Cache', 'EDGE-HIT');
+      return new Response(hit.body, { status: 200, headers: h });
+    }
+  }
+
+  // Layer 2: 7 GB R2 Hot LRU Cache
+  if (env?.MEDIA_BUCKET && request.method === 'GET') {
+    try {
+      const obj = await env.MEDIA_BUCKET.get(r2Key);
+      if (obj) {
+        const buf = await obj.arrayBuffer();
+        const t = touchR2LruHit(env.R2_QUOTA, r2Key);
+        if (ctx) ctx.waitUntil(t); else void t;
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            ...BASE_CORS_HEADERS,
+            'Content-Type': 'video/mp2t',
+            'Content-Length': String(buf.byteLength),
+            'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+            'X-Lumina-Cache': 'R2-LRU-HIT',
+          },
+        });
+      }
+    } catch {
+      // Fall through to Telegram bridge
+    }
+  }
+
+  // Layer 3: Configured Telegram bridges (Home PC primary -> Render hot standby!)
+  const bridges = rankTgBridges(env);
+  if (bridges.length === 0) {
+    return jsonError('TG_BRIDGE_NOT_CONFIGURED', 503);
+  }
+  const routePath = `/stream/${encodeURIComponent(source.tgChannel.trim())}/${Math.floor(Number(seg.msgId))}`;
+  let lastStatus = 502;
+  for (const bridge of bridges) {
+    const headers = new Headers({ Accept: '*/*' });
+    if (bridge.key) headers.set('X-Lumina-Bridge-Key', bridge.key);
+    const rangeHdr = request.headers.get('Range');
+    if (rangeHdr) headers.set('Range', rangeHdr);
+    const tStart = Date.now();
+    beginBridgeRequest(bridge);
+    try {
+      const upstream = await fetch(`${bridge.url}${routePath}`, {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers,
+        signal: AbortSignal.timeout(bridge.timeoutMs),
+      });
+      const ttfbMs = Date.now() - tStart;
+      if (!upstream.ok && upstream.status !== 206) {
+        lastStatus = upstream.status;
+        await upstream.body?.cancel().catch(() => {});
+        recordBridgeFailure(bridge, upstream.status, `HTTP ${upstream.status}`);
+        continue;
+      }
+      if (request.method === 'HEAD') {
+        recordBridgeSuccess(bridge, ttfbMs, ttfbMs, 0, upstream.status);
+        return new Response(null, {
+          status: upstream.status,
+          headers: {
+            ...BASE_CORS_HEADERS,
+            'Content-Type': 'video/mp2t',
+            'Accept-Ranges': 'bytes',
+            'Content-Length': upstream.headers.get('content-length') || String(seg.size),
+          },
+        });
+      }
+      const buf = await upstream.arrayBuffer();
+      recordBridgeSuccess(bridge, ttfbMs, Date.now() - tStart, buf.byteLength, upstream.status);
+      const outHeaders: Record<string, string> = {
+        ...BASE_CORS_HEADERS,
+        'Content-Type': 'video/mp2t',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(buf.byteLength),
+        'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+        'X-Lumina-Cache': 'ORIGIN-MISS',
+      };
+      if (upstream.status === 206 && upstream.headers.get('content-range')) {
+        outHeaders['Content-Range'] = upstream.headers.get('content-range') as string;
+      }
+      if (!rangeHdr && buf.byteLength > 0 && upstream.status === 200) {
+        if (edgeCache) {
+          const edgeRes = new Response(buf.slice(0), { status: 200, headers: outHeaders });
+          const ep = edgeCache.put(edgeReq, edgeRes).catch(() => {});
+          if (ctx) ctx.waitUntil(ep); else void ep;
+        }
+        if (env?.MEDIA_BUCKET) {
+          const copyBuf = buf.slice(0);
+          const rp = (async () => {
+            try {
+              if (!env.MEDIA_BUCKET) return;
+              await env.MEDIA_BUCKET.put(r2Key, copyBuf, { httpMetadata: { contentType: 'video/mp2t' } });
+              const evictKeys = await reserveR2LruSlot(env.R2_QUOTA, r2Key, copyBuf.byteLength);
+              if (evictKeys.length > 0 && env.MEDIA_BUCKET) await env.MEDIA_BUCKET.delete(evictKeys);
+            } catch {}
+          })();
+          if (ctx) ctx.waitUntil(rp); else void rp;
+        }
+      }
+      return new Response(buf, { status: upstream.status, headers: outHeaders });
+    } catch (e) {
+      recordBridgeFailure(bridge, 503, e instanceof Error ? e.message : 'fetch_error');
+    } finally {
+      endBridgeRequest(bridge);
+    }
+  }
+  return jsonError(`HLS segment unavailable (HTTP ${lastStatus})`, 503);
+}
+
 export async function handleApiRequest(
   request: Request,
   env?: MediaEnv,
@@ -1369,6 +1565,16 @@ export async function handleApiRequest(
 
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return jsonError('Method not allowed', 405);
+  }
+
+  const hlsPlaylistMatch = path.match(/^\/api\/hls\/([a-z0-9_-]+)\/index\.m3u8$/i);
+  if (hlsPlaylistMatch?.[1]) {
+    return handleHlsPlaylist(request, hlsPlaylistMatch[1], env);
+  }
+
+  const hlsSegMatch = path.match(/^\/api\/hls\/([a-z0-9_-]+)\/([a-zA-Z0-9._-]+\.ts)$/);
+  if (hlsSegMatch?.[1] && hlsSegMatch?.[2]) {
+    return handleHlsSegment(request, hlsSegMatch[1], hlsSegMatch[2], env, ctx);
   }
 
   const sourceInfoMatch = path.match(/^\/api\/source-info\/([a-z0-9_-]+)$/);

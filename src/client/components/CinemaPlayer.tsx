@@ -231,15 +231,93 @@ export function CinemaPlayer({
   audioPresetRef.current = audioPreset;
 
   const normalizedStreamBase = streamBaseUrl.trim().replace(/\/+$/, '');
+  const isHlsStream = Boolean(!offlineBlobUrl && !item.directUrl && item.streamType === 'hls');
   const mediaSrc =
     offlineBlobUrl ||
     item.directUrl ||
-    `${normalizedStreamBase}/api/v/${encodeURIComponent(item.slug)}`;
+    (isHlsStream
+      ? `${normalizedStreamBase}/api/hls/${encodeURIComponent(item.slug)}/index.m3u8`
+      : `${normalizedStreamBase}/api/v/${encodeURIComponent(item.slug)}`);
   const fullStreamUrl = offlineBlobUrl
     ? ''
     : typeof window !== 'undefined'
     ? new URL(mediaSrc, window.location.origin).toString()
     : mediaSrc;
+
+  // Dynamic hls.js loader for Chrome / Edge / Firefox / Android WebView (Safari uses native HLS!)
+  useEffect(() => {
+    if (!hasActivated || !isHlsStream) return;
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = mediaSrc;
+      return;
+    }
+
+    let destroyed = false;
+    let hlsInstance: { destroy: () => void; loadSource: (u: string) => void; attachMedia: (el: HTMLVideoElement) => void; on: (ev: string, fn: (e: string, d: { fatal?: boolean; type?: string }) => void) => void; startLoad: () => void; recoverMediaError: () => void } | null = null;
+
+    type HlsCtor = {
+      isSupported: () => boolean;
+      Events: { ERROR: string };
+      ErrorTypes: { NETWORK_ERROR: string; MEDIA_ERROR: string };
+      new (cfg: Record<string, unknown>): NonNullable<typeof hlsInstance>;
+    };
+
+    const initHls = (Hls: HlsCtor) => {
+      if (destroyed || !Hls?.isSupported()) {
+        video.src = mediaSrc;
+        return;
+      }
+      hlsInstance = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        backBufferLength: 30,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 120,
+      });
+      hlsInstance.loadSource(mediaSrc);
+      hlsInstance.attachMedia(video);
+      hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
+        if (!data?.fatal || !hlsInstance) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hlsInstance.startLoad();
+        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hlsInstance.recoverMediaError();
+      });
+    };
+
+    const w = window as unknown as { Hls?: HlsCtor };
+    if (w.Hls) {
+      initHls(w.Hls);
+    } else {
+      const existing = document.querySelector('script[data-lumina-hlsjs="1"]') as HTMLScriptElement | null;
+      if (existing) {
+        existing.addEventListener('load', () => {
+          if (w.Hls) initHls(w.Hls);
+        }, { once: true });
+      } else {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js';
+        s.async = true;
+        s.dataset.luminaHlsjs = '1';
+        s.onload = () => {
+          if (w.Hls) initHls(w.Hls);
+        };
+        s.onerror = () => {
+          if (!destroyed) video.src = mediaSrc;
+        };
+        document.head.appendChild(s);
+      }
+    }
+
+    return () => {
+      destroyed = true;
+      try {
+        hlsInstance?.destroy();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, [hasActivated, isHlsStream, mediaSrc]);
 
   const showHud = useCallback((msg: string) => {
     setHudMessage(msg);
@@ -922,7 +1000,7 @@ export function CinemaPlayer({
           ref={videoRef}
           key={item.slug}
           className="lm-video"
-          src={hasActivated ? mediaSrc : undefined}
+          src={hasActivated && !isHlsStream ? mediaSrc : undefined}
           poster={item.banner || item.poster}
           playsInline
           controlsList="nodownload"

@@ -254,7 +254,8 @@ const server = http.createServer(async (req, res) => {
 
     const multiMatch = url.pathname.match(/^\/stream-multi\/([a-zA-Z0-9_@.-]+)$/);
     const streamMatch = url.pathname.match(/^\/stream\/([a-zA-Z0-9_@.-]+)\/(\d+)$/);
-    if (!multiMatch && !streamMatch) {
+    const isUploadSegment = req.method === 'POST' && url.pathname === '/upload-segment';
+    if (!multiMatch && !streamMatch && !isUploadSegment) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not found' }));
       return;
@@ -269,6 +270,72 @@ const server = http.createServer(async (req, res) => {
     if (!timingSafeEqualStr(provided, BRIDGE_KEY)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));
+      return;
+    }
+
+    // Authenticated raw lossless segment upload (used locally by Home PC HLS pipeline — zero extra session!)
+    if (isUploadSegment) {
+      const channelId = String(req.headers['x-lumina-channel'] || url.searchParams.get('channel') || 'me').trim();
+      const rawFileName = String(req.headers['x-lumina-filename'] || url.searchParams.get('name') || `seg-${Date.now()}.ts`).trim();
+      const fileName = rawFileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'segment.ts';
+      const caption = String(req.headers['x-lumina-caption'] || '').slice(0, 400);
+      const chunks = [];
+      let total = 0;
+      const MAX_SEG_BYTES = 128 * 1024 * 1024;
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > MAX_SEG_BYTES) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Segment too large' }));
+          return;
+        }
+        chunks.push(chunk);
+      }
+      if (total <= 0) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Empty upload body' }));
+        return;
+      }
+      const buffer = Buffer.concat(chunks, total);
+      // Attach filename directly to Buffer — works across all teleproto/gramjs versions without deep imports
+      Object.defineProperty(buffer, 'name', { value: fileName, enumerable: false, configurable: true });
+      await ensureConnected(false);
+      let peer;
+      try {
+        peer = /^-?\d+$/.test(channelId) ? BigInt(channelId) : channelId;
+      } catch {
+        peer = channelId;
+      }
+      let sentMsg = null;
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          sentMsg = await client.sendFile(peer, {
+            file: buffer,
+            caption,
+            forceDocument: true,
+          });
+          break;
+        } catch (err) {
+          lastErr = err;
+          const m = String(err?.message || err);
+          const fm = m.match(/FLOOD_WAIT_(\d+)/i);
+          if (attempt < 4) {
+            const waitSec = fm ? Math.min(60, Number(fm[1]) + 1) : attempt * 2;
+            console.warn(`[upload-segment] retry ${attempt} after ${waitSec}s (${m})`);
+            await new Promise((r) => setTimeout(r, waitSec * 1000));
+            if (/not connected|disconnect/i.test(m)) await ensureConnected(false);
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!sentMsg?.id) {
+        throw lastErr || new Error('Telegram returned no message ID');
+      }
+      console.log(`[upload-segment] ok ch=${channelId} file=${fileName} msgId=${sentMsg.id} bytes=${total}`);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, msgId: Number(sentMsg.id), size: total, fileName }));
       return;
     }
 

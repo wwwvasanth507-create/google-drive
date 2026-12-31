@@ -36,6 +36,7 @@ interface MediaItem {
   poster: string;
   banner: string;
   directUrl: string;
+  streamType?: 'mp4' | 'hls';
   seriesId?: string;
   seriesTitle?: string;
   season?: number;
@@ -87,6 +88,13 @@ interface TgMediaPart {
   size: number;
 }
 
+interface TgHlsSegment {
+  name: string;
+  msgId: number;
+  size: number;
+  duration: number;
+}
+
 interface VaultMediaSource {
   r2Key?: string;
   r2Url?: string;
@@ -95,6 +103,7 @@ interface VaultMediaSource {
   tgChannel?: string;
   tgMsgId?: number;
   tgParts?: TgMediaPart[];
+  tgHlsSegments?: TgHlsSegment[];
   mimeType: string;
   ext: string;
 }
@@ -1344,7 +1353,7 @@ function computeDiagnostics(catalog: CatalogDatabase, vault: VaultDatabase) {
     const v = vault[it.slug];
     if (it.directUrl?.trim()) sourceStats.direct++;
     else if (v?.youtubeId) sourceStats.youtube++;
-    else if (v?.tgChannel && (Number(v?.tgMsgId) > 0 || (Array.isArray(v?.tgParts) && v.tgParts.length > 0))) sourceStats.telegram++;
+    else if (v?.tgChannel && (Number(v?.tgMsgId) > 0 || (Array.isArray(v?.tgParts) && v.tgParts.length > 0) || (Array.isArray(v?.tgHlsSegments) && v.tgHlsSegments.length > 0))) sourceStats.telegram++;
     else if (v?.sourceId) sourceStats.drive++;
     else sourceStats.r2++;
 
@@ -1513,8 +1522,137 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       );
     }
 
+    // Machine-to-machine authenticated HLS publish endpoint (called by Home PC pipeline AFTER 10/10 verify & TG upload!)
+    if (request.method === 'POST' && path === '/api/hls/publish') {
+      const providedKey = (
+        request.headers.get('X-Lumina-Admin-Key') ||
+        request.headers.get('X-Lumina-PC-Key') ||
+        ''
+      ).trim();
+      const expectedKey = cfg.adminSyncKey || cfg.pcNodeKey;
+      const machineOk = Boolean(expectedKey && providedKey && constantTimeEquals(providedKey, expectedKey));
+      if (!machineOk && !(await isAuthorized(request, env))) {
+        return json({ error: 'Unauthorized' }, 403);
+      }
+      const body = (await request.json()) as {
+        title?: string;
+        category?: string;
+        poster?: string;
+        year?: string;
+        quality?: string;
+        description?: string;
+        tags?: string[];
+        durationSec?: number;
+        totalBytes?: number;
+        tgChannel?: string;
+        hlsSegments?: TgHlsSegment[];
+      };
+      const title = String(body.title || '').trim();
+      const tgChannel = String(body.tgChannel || '').trim();
+      const hlsSegments = Array.isArray(body.hlsSegments)
+        ? body.hlsSegments
+            .map((s) => ({
+              name: String(s.name || '').trim(),
+              msgId: Math.floor(Number(s.msgId) || 0),
+              size: Math.floor(Number(s.size) || 0),
+              duration: Number(s.duration) || 6,
+            }))
+            .filter((s) => /^[a-zA-Z0-9._-]+\.ts$/.test(s.name) && s.msgId > 0 && s.size > 0)
+        : [];
+      if (!title || !tgChannel || hlsSegments.length === 0) {
+        return json({ error: 'title, tgChannel, and verified hlsSegments are required' }, 400);
+      }
+
+      const db = await readRepoDatabase(env);
+      const baseSlug = slugify(title) || `hls-${hlsSegments[0].msgId}`;
+      let slug = baseSlug;
+      let suf = 2;
+      while (db.catalog.items.some((i) => i.slug === slug)) {
+        slug = `${baseSlug}-${suf++}`;
+      }
+      const category = String(body.category || 'Movies').trim() || 'Movies';
+      const poster = normalizeExternalPosterUrl(String(body.poster || ''));
+      const totalBytes = Number(body.totalBytes || 0) || hlsSegments.reduce((a, s) => a + s.size, 0);
+      const durSec = Number(body.durationSec || 0) || hlsSegments.reduce((a, s) => a + s.duration, 0);
+
+      const item: MediaItem = {
+        slug,
+        title,
+        subtitle: [String(body.year || '').trim(), category, 'HLS Lossless'].filter(Boolean).join(' • '),
+        description: String(body.description || '').trim() || `${title} in LUMINA Cinema.`,
+        category,
+        badge: category.toUpperCase() === 'MOVIES' ? 'FULL MOVIE' : 'HD HLS',
+        year: String(body.year || new Date().getFullYear()),
+        durationLabel: formatDuration(durSec),
+        quality: String(body.quality || '1080p'),
+        sizeLabel: formatSize(totalBytes),
+        poster,
+        banner: poster,
+        directUrl: '',
+        streamType: 'hls',
+        tags: Array.isArray(body.tags) && body.tags.length > 0 ? body.tags : [category],
+        chapters: [
+          {
+            label: 'Start Watching',
+            timeSeconds: 0,
+            description: `Play ${title}`,
+            tint: '#e50914',
+          },
+        ],
+      };
+
+      db.catalog.items.unshift(item);
+      db.vault[slug] = {
+        tgChannel,
+        tgHlsSegments: hlsSegments,
+        mimeType: 'application/vnd.apple.mpegurl',
+        ext: 'm3u8',
+      };
+      db.catalog.version = bumpCatalogVersion(db.catalog.version);
+      const writes = buildCatalogAndVaultWrites(db.catalog, db.vault);
+      const commit = await commitAtomicFiles(
+        env,
+        writes,
+        `Studio HLS: publish ${title} (${hlsSegments.length} verified segments)`
+      );
+      return json({
+        ok: true,
+        slug,
+        version: db.catalog.version,
+        segmentCount: hlsSegments.length,
+        commitSha: commit.sha,
+      });
+    }
+
     if (!(await isAuthorized(request, env))) {
       return json({ error: 'Unauthorized. Please unlock Studio.' }, 401);
+    }
+
+    // Authenticated browser -> Home PC HLS Pipeline proxy (keeps PC_NODE_KEY secret!)
+    if (path.startsWith('/api/pc-hls/')) {
+      if (!cfg.pcNodeUrl) {
+        return json({ error: 'PC_NODE_URL is not configured on Studio Worker.' }, 503);
+      }
+      const subPath = `/hls/${path.slice('/api/pc-hls/'.length)}${url.search}`;
+      const fwdHeaders = new Headers();
+      if (cfg.pcNodeKey) fwdHeaders.set('X-Lumina-PC-Key', cfg.pcNodeKey);
+      const ct = request.headers.get('Content-Type');
+      if (ct) fwdHeaders.set('Content-Type', ct);
+      try {
+        const res = await fetch(`${cfg.pcNodeUrl}${subPath}`, {
+          method: request.method,
+          headers: fwdHeaders,
+          body: request.method === 'GET' || request.method === 'HEAD' || request.method === 'DELETE' ? undefined : request.body,
+          signal: AbortSignal.timeout(45_000),
+        });
+        const text = await res.text();
+        return new Response(text, {
+          status: res.status,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      } catch (err) {
+        return json({ error: `Home PC unreachable: ${err instanceof Error ? err.message : 'offline'}` }, 502);
+      }
     }
 
     if (request.method === 'GET' && path === '/api/state') {

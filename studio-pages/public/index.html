@@ -365,6 +365,7 @@
       <button class="nav-tab" data-tab="site" onclick="switchTab('site')">Site Settings</button>
       <button class="nav-tab" data-tab="raw" onclick="switchTab('raw')">Raw JSON &amp; History</button>
       <button class="nav-tab" data-tab="telegram" onclick="switchTab('telegram')">Telegram Storage</button>
+      <button class="nav-tab" data-tab="hls" onclick="switchTab('hls')">HLS Pipeline (PC)</button>
       <button class="nav-tab" data-tab="health" onclick="switchTab('health')">Health &amp; Backup</button>
     </div>
 
@@ -993,6 +994,106 @@
       </div>
     </section>
 
+    <!-- TAB: HOME PC FFMPEG HLS PIPELINE -->
+    <section id="tab-hls" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Home PC FFmpeg HLS Pipeline (Lossless → 10× Verify → Telegram → Auto-Delete)</h3>
+            <p class="sub">Uploads video FIRST to Home PC inside its own named folder, runs FFmpeg lossless HLS, verifies <strong>10/10 checks</strong>, uploads to Telegram, publishes live, checks HTTP 200, then permanently deletes PC temp files!</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="tag" id="hlsFfmpegPill">FFmpeg: —</span>
+            <span class="tag" id="hlsTgPill">PC TG: —</span>
+            <span class="tag" id="hlsDiskPill">PC Disk: —</span>
+            <button class="btn-sec btn-sm" type="button" onclick="hlsRefreshStatus()">Refresh</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Select Video File(s) — NOT sent to Telegram directly!</label>
+            <input id="hlsFiles" type="file" accept="video/*,.mkv,.avi,.mov,.webm,.m4v,.ts" multiple onchange="hlsOnFilesPicked(this.files)" />
+          </div>
+          <div>
+            <label>Video Title (used as folder name on PC)</label>
+            <input id="hlsTitle" placeholder="Auto-filled from filename if blank" />
+          </div>
+          <div>
+            <label>Telegram Channel ID (-100...)</label>
+            <input id="hlsTgChannel" placeholder="-1002345678901" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <div>
+            <label>Category</label>
+            <select id="hlsCategory">
+              <option>Movies</option>
+              <option>Anime Series</option>
+              <option>Music Cinema</option>
+              <option>Kids</option>
+              <option>Comedy</option>
+            </select>
+          </div>
+          <div>
+            <label>Poster URL (https://...)</label>
+            <input id="hlsPoster" placeholder="https://..." />
+          </div>
+          <div>
+            <label>Year</label>
+            <input id="hlsYear" placeholder="2026" />
+          </div>
+          <div>
+            <label>Quality</label>
+            <input id="hlsQuality" value="1080p" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <div>
+            <label>Description</label>
+            <input id="hlsDesc" placeholder="Short description for Website & APK" />
+          </div>
+          <div>
+            <label>Tags (comma separated)</label>
+            <input id="hlsTags" placeholder="Tamil, Action, 2026" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn-gold" type="button" id="hlsStartBtn" onclick="hlsSubmitJobs()">Send to Home PC Pipeline</button>
+          </div>
+        </div>
+
+        <div id="hlsSendBarWrap" class="hidden" style="width:100%;height:9px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;margin-top:10px;">
+          <div id="hlsSendBar" style="height:100%;width:0%;background:linear-gradient(90deg,#38bdf8,#10b981);"></div>
+        </div>
+        <div id="hlsStatusToast" class="toast hidden"></div>
+
+        <div class="hr"></div>
+        <div class="card-head" style="margin-bottom:8px;">
+          <h4 style="font-size:14.5px;">Live Processing Jobs (Auto-updates every 2s)</h4>
+          <span class="sub" id="hlsJobsSummary">0 jobs</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table" style="font-size:12px;">
+            <thead>
+              <tr>
+                <th>Folder / Video</th>
+                <th>Status</th>
+                <th>PC Upload</th>
+                <th>FFmpeg HLS %</th>
+                <th>10× Verify</th>
+                <th>TG Upload %</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="hlsJobsBody">
+              <tr><td colspan="7" style="opacity:0.65;">Open this tab to load live Home PC HLS jobs.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="hlsCheckDetailBox" class="hidden" style="margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface2); font-size:12px;"></div>
+      </div>
+    </section>
+
     <!-- TAB 7: HEALTH & BACKUP -->
     <section id="tab-health" class="hidden">
       <div class="card">
@@ -1445,12 +1546,21 @@ async function doLogout() {
 
 function switchTab(name) {
   document.querySelectorAll('.nav-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === name));
-  ['add', 'manage', 'series', 'hero', 'site', 'raw', 'telegram', 'health'].forEach((t) => {
-    document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+  ['add', 'manage', 'series', 'hero', 'site', 'raw', 'telegram', 'hls', 'health'].forEach((t) => {
+    const el = document.getElementById('tab-' + t);
+    if (el) el.classList.toggle('hidden', t !== name);
   });
   if (name === 'telegram') {
     tgRestoreLocalKeys();
     checkTelegramStatusTab();
+  }
+  if (name === 'hls') {
+    const savedCh = localStorage.getItem('lumina_hls_tg_ch') || document.getElementById('tgChannelIdOut')?.value || '';
+    const chInput = document.getElementById('hlsTgChannel');
+    if (chInput && !chInput.value && savedCh && savedCh !== 'me') chInput.value = savedCh;
+    hlsStartPolling();
+  } else {
+    hlsStopPolling();
   }
   if (name === 'raw' && !document.getElementById('rawJsonEditor').value.trim()) {
     reloadRawEditor();
@@ -3779,6 +3889,286 @@ async function tgUploadVideo() {
     return;
   }
   await tgRunQueue();
+}
+
+// ===== HOME PC FFMPEG HLS PIPELINE CONTROLLER =====
+let hlsPollTimer = null;
+let hlsLastJobs = [];
+
+function hlsStartPolling() {
+  hlsStopPolling();
+  void hlsRefreshStatus();
+  hlsPollTimer = setInterval(() => void hlsRefreshStatus(), 2000);
+}
+
+function hlsStopPolling() {
+  if (hlsPollTimer) {
+    clearInterval(hlsPollTimer);
+    hlsPollTimer = null;
+  }
+}
+
+function hlsOnFilesPicked(fileList) {
+  if (!fileList || fileList.length === 0) return;
+  const titleEl = document.getElementById('hlsTitle');
+  if (fileList.length === 1 && titleEl && !titleEl.value.trim()) {
+    titleEl.value = String(fileList[0].name || '').replace(/\.[^.]+$/, '').replace(/[._]+/g, ' ').trim();
+  }
+}
+
+function hlsShowChecks(jobId) {
+  const job = hlsLastJobs.find((j) => j.id === jobId);
+  const box = document.getElementById('hlsCheckDetailBox');
+  if (!job || !box) return;
+  const checks = Array.isArray(job.verifyChecks) ? job.verifyChecks : [];
+  if (checks.length === 0) {
+    box.classList.remove('hidden');
+    box.textContent = `No verification checks recorded yet for "${job.title}".`;
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  const hdr = makeEl('div', '', `10-Point Verification Report — ${job.title} (${job.verifyPassed || 0}/10 passed)`);
+  hdr.style.fontWeight = '700';
+  hdr.style.marginBottom = '6px';
+  box.appendChild(hdr);
+  for (const c of checks) {
+    const row = makeEl('div', '', `${c.ok ? 'PASS' : 'FAIL'} #${c.num} ${c.name}: ${c.detail}`);
+    row.style.color = c.ok ? '#34d399' : '#fb7185';
+    row.style.padding = '2px 0';
+    box.appendChild(row);
+  }
+  if (job.lastError) {
+    const errDiv = makeEl('div', '', `Last error: ${job.lastError}`);
+    errDiv.style.color = '#fbbf24';
+    errDiv.style.marginTop = '6px';
+    box.appendChild(errDiv);
+  }
+}
+
+function hlsRenderJobs(jobs) {
+  hlsLastJobs = Array.isArray(jobs) ? jobs : [];
+  const body = document.getElementById('hlsJobsBody');
+  const sum = document.getElementById('hlsJobsSummary');
+  if (sum) {
+    const active = hlsLastJobs.filter((j) => !['done', 'error', 'cancelled'].includes(j.status)).length;
+    const done = hlsLastJobs.filter((j) => j.status === 'done').length;
+    sum.textContent = `${hlsLastJobs.length} job(s) • ${active} active • ${done} live & cleaned`;
+  }
+  body.innerHTML = '';
+  if (hlsLastJobs.length === 0) {
+    const tr = makeEl('tr');
+    const td = makeEl('td', '', 'No HLS pipeline jobs yet. Pick a video above to start!');
+    td.colSpan = 7;
+    td.style.opacity = '0.65';
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+
+  for (const j of hlsLastJobs) {
+    const tr = makeEl('tr');
+    const folderTd = makeEl('td');
+    const titleEl = makeEl('div', '', j.title || j.folderName);
+    titleEl.style.fontWeight = '700';
+    const subEl = makeEl('div', '', `/${j.folderName}/ • ${j.sourceResolution || j.quality || ''}`);
+    subEl.style.fontSize = '11px';
+    subEl.style.opacity = '0.65';
+    folderTd.append(titleEl, subEl);
+
+    const stLabel =
+      j.status === 'done' ? (j.cleanedUp ? 'LIVE & PC DELETED' : 'DONE')
+      : j.status === 'converting' ? `FFmpeg (${j.ffmpegMode || 'copy'})`
+      : j.status === 'verifying' ? '10x Verifying'
+      : j.status === 'uploading_tg' ? 'Uploading TG'
+      : j.status === 'publishing' ? 'Publishing'
+      : j.status === 'verifying_live' ? 'Live Check'
+      : j.status === 'receiving' ? 'Receiving'
+      : j.status === 'queued_hls' ? 'Queued'
+      : j.status === 'error' ? 'ERROR'
+      : j.status;
+    const stTd = makeEl('td', '', stLabel);
+    stTd.style.color = j.status === 'done' ? '#34d399' : j.status === 'error' ? '#fb7185' : '#38bdf8';
+
+    const pcUpTd = makeEl('td', '', `${j.uploadToPcPct || 0}%`);
+    const ffTxt = `${j.ffmpegPct || 0}%${j.ffmpegSpeed ? ` (${j.ffmpegSpeed})` : ''}${j.ffmpegEtaSec ? ` • ${j.ffmpegEtaSec}s` : ''}`;
+    const ffTd = makeEl('td', '', ffTxt);
+
+    const vTd = makeEl('td');
+    const vBtn = makeEl('button', 'btn-sec btn-sm', `${j.verifyPassed || 0}/10`);
+    vBtn.type = 'button';
+    vBtn.onclick = () => hlsShowChecks(j.id);
+    vTd.appendChild(vBtn);
+
+    const tgTxt = `${j.tgUploadPct || 0}% (${j.uploadedSegments || 0}/${j.totalSegments || j.segmentCount || 0})`;
+    const tgTd = makeEl('td', '', tgTxt);
+
+    const actTd = makeEl('td');
+    actTd.style.display = 'flex';
+    actTd.style.gap = '6px';
+    actTd.style.flexWrap = 'wrap';
+    if (j.status === 'done' && j.publishedSlug) {
+      const a = makeEl('a', 'btn-gold btn-sm', 'Live');
+      a.href = `${(state.siteUrl || 'https://vk.720725115113.workers.dev').replace(/\/+$/, '')}/?watch=${encodeURIComponent(j.publishedSlug)}`;
+      a.target = '_blank';
+      a.style.textDecoration = 'none';
+      actTd.appendChild(a);
+    }
+    if (j.status === 'error' || j.status === 'cancelled') {
+      const rb = makeEl('button', 'btn-sec btn-sm', 'Retry');
+      rb.type = 'button';
+      rb.onclick = () => void hlsJobAction(j.id, 'retry');
+      actTd.appendChild(rb);
+    } else if (j.status !== 'done') {
+      const cb = makeEl('button', 'btn-sec btn-sm', 'Cancel');
+      cb.type = 'button';
+      cb.onclick = () => void hlsJobAction(j.id, 'cancel');
+      actTd.appendChild(cb);
+    }
+    const db = makeEl('button', 'btn-sec btn-sm', 'Del');
+    db.type = 'button';
+    db.onclick = () => void hlsDeleteJob(j.id);
+    actTd.appendChild(db);
+
+    tr.append(folderTd, stTd, pcUpTd, ffTd, vTd, tgTd, actTd);
+    body.appendChild(tr);
+  }
+}
+
+async function hlsRefreshStatus() {
+  try {
+    const res = await fetch('/api/pc-hls/status', { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const ffPill = document.getElementById('hlsFfmpegPill');
+    const tgPill = document.getElementById('hlsTgPill');
+    const dkPill = document.getElementById('hlsDiskPill');
+    if (ffPill) {
+      ffPill.textContent = data.ffmpegAvailable ? 'FFmpeg: OK' : 'FFmpeg: MISSING';
+      ffPill.style.color = data.ffmpegAvailable ? '#34d399' : '#fb7185';
+    }
+    if (tgPill) {
+      tgPill.textContent = data.tgBridgeReady ? 'PC TG: READY' : 'PC TG: OFF';
+      tgPill.style.color = data.tgBridgeReady ? '#34d399' : '#fbbf24';
+    }
+    if (dkPill) {
+      dkPill.textContent = `PC Temp: ${fmtSizeBytes(data.hlsDiskBytes || 0)}`;
+    }
+    hlsRenderJobs(data.jobs || []);
+  } catch (err) {
+    showToast('hlsStatusToast', `PC HLS status error: ${err?.message || err}`, 'err');
+  }
+}
+
+async function hlsJobAction(jobId, action) {
+  try {
+    await fetch(`/api/pc-hls/jobs/${encodeURIComponent(jobId)}/${action}`, { method: 'POST', credentials: 'same-origin' });
+    await hlsRefreshStatus();
+  } catch (err) {
+    showToast('hlsStatusToast', `${action} failed: ${err?.message || err}`, 'err');
+  }
+}
+
+async function hlsDeleteJob(jobId) {
+  if (!confirm('Permanently delete this job folder from Home PC?')) return;
+  try {
+    await fetch(`/api/pc-hls/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE', credentials: 'same-origin' });
+    await hlsRefreshStatus();
+  } catch (err) {
+    showToast('hlsStatusToast', `Delete failed: ${err?.message || err}`, 'err');
+  }
+}
+
+async function hlsSubmitJobs() {
+  const input = document.getElementById('hlsFiles');
+  const files = Array.from(input?.files || []);
+  if (files.length === 0) {
+    showToast('hlsStatusToast', 'Select one or more video files first.', 'err');
+    return;
+  }
+  const tgChannel = document.getElementById('hlsTgChannel').value.trim();
+  if (!tgChannel) {
+    showToast('hlsStatusToast', 'Enter your Telegram Channel ID (-100...) first.', 'err');
+    return;
+  }
+  localStorage.setItem('lumina_hls_tg_ch', tgChannel);
+
+  const btn = document.getElementById('hlsStartBtn');
+  const barWrap = document.getElementById('hlsSendBarWrap');
+  const bar = document.getElementById('hlsSendBar');
+  btn.disabled = true;
+  barWrap.classList.remove('hidden');
+
+  const CHUNK_SIZE = 4 * 1024 * 1024;
+  try {
+    for (let fIdx = 0; fIdx < files.length; fIdx++) {
+      const file = files[fIdx];
+      const baseTitle = files.length === 1 && document.getElementById('hlsTitle').value.trim()
+        ? document.getElementById('hlsTitle').value.trim()
+        : String(file.name || 'video').replace(/\.[^.]+$/, '').replace(/[._]+/g, ' ').trim();
+
+      showToast('hlsStatusToast', `Creating folder "${baseTitle}" on Home PC (${fIdx + 1}/${files.length})...`);
+      const createRes = await fetch('/api/pc-hls/jobs', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: baseTitle,
+          fileName: file.name,
+          totalBytes: file.size,
+          category: document.getElementById('hlsCategory').value,
+          poster: document.getElementById('hlsPoster').value.trim(),
+          year: document.getElementById('hlsYear').value.trim(),
+          quality: document.getElementById('hlsQuality').value.trim() || '1080p',
+          description: document.getElementById('hlsDesc').value.trim(),
+          tags: document.getElementById('hlsTags').value.trim(),
+          tgChannel,
+        }),
+      });
+      const created = await createRes.json();
+      if (!createRes.ok || !created.jobId) {
+        throw new Error(created.error || 'Failed creating Home PC HLS job');
+      }
+
+      // Stream file in safe 4 MB chunks directly to Home PC (never directly to Telegram!)
+      let offset = 0;
+      while (offset < file.size) {
+        const end = Math.min(file.size, offset + CHUNK_SIZE);
+        const slice = file.slice(offset, end);
+        let ok = false;
+        for (let retry = 1; retry <= 4; retry++) {
+          const chRes = await fetch(`/api/pc-hls/jobs/${encodeURIComponent(created.jobId)}/chunk?offset=${offset}`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: slice,
+          });
+          if (chRes.ok) { ok = true; break; }
+          await new Promise((r) => setTimeout(r, retry * 1500));
+        }
+        if (!ok) throw new Error(`Chunk upload failed at ${fmtSizeBytes(offset)} for "${baseTitle}"`);
+        offset = end;
+        const pct = Math.min(100, Math.round((offset / Math.max(1, file.size)) * 100));
+        bar.style.width = `${pct}%`;
+        showToast('hlsStatusToast', `Sending "${baseTitle}" to Home PC — ${pct}% (${fmtSizeBytes(offset)} / ${fmtSizeBytes(file.size)})`);
+      }
+
+      const finRes = await fetch(`/api/pc-hls/jobs/${encodeURIComponent(created.jobId)}/finalize-upload`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (!finRes.ok) throw new Error(`Failed finalizing "${baseTitle}" on Home PC`);
+      showToast('hlsStatusToast', `"${baseTitle}" queued on Home PC! FFmpeg → 10× Verify → TG → Live → Auto-Delete running.`, 'ok');
+    }
+    input.value = '';
+    document.getElementById('hlsTitle').value = '';
+    bar.style.width = '100%';
+    await hlsRefreshStatus();
+  } catch (err) {
+    showToast('hlsStatusToast', `HLS pipeline submit failed: ${err?.message || err}`, 'err');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function checkTelegramStatus() {

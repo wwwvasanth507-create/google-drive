@@ -1,0 +1,1074 @@
+import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * LUMINA Home PC Lossless FFmpeg HLS Pipeline
+ * Flow per video (inside dedicated folder lumina-data/hls-jobs/<Safe_Video_Title>/):
+ *   1. Studio uploads video in 4 MB chunks + metadata (NOT directly to Telegram!)
+ *   2. FFmpeg converts to HLS (lossless -c copy first, fallback CRF 18 near-lossless)
+ *   3. Strict 10-Point Verification Gate runs BEFORE uploading a single byte to Telegram
+ *      - Any check fails -> wipes broken hls/ output & automatically re-runs FFmpeg!
+ *   4. Uploads verified .ts segments to Telegram via local Home PC bridge (:8790)
+ *   5. Publishes metadata + HLS segment manifest to Studio / Website / APK
+ *   6. Verifies LIVE playback (index.m3u8 + seg_00000.ts return HTTP 200)
+ *   7. Permanently deletes source/ & hls/ from Home PC disk (0 MB left behind!)
+ * Power-cut safe: job.json saved atomically on every step; resumes cleanly on boot!
+ */
+
+const SEGMENT_SECONDS = 6;
+const MAX_HLS_RETRIES = 3;
+const TG_UPLOAD_LOCAL_URL = String(process.env.TG_LOCAL_UPLOAD_URL || 'http://127.0.0.1:8790').replace(/\/+$/, '');
+const TG_BRIDGE_KEY = String(process.env.TG_BRIDGE_PC_KEY || process.env.BRIDGE_KEY || '').trim();
+const DEFAULT_TG_CHANNEL = String(process.env.TG_STORAGE_CHANNEL || '').trim();
+const STUDIO_URL = String(process.env.STUDIO_URL || 'https://lumina.www-vasanth2025.workers.dev').replace(/\/+$/, '');
+const SITE_URL = String(process.env.SITE_URL || 'https://vk.720725115113.workers.dev').replace(/\/+$/, '');
+const ADMIN_SYNC_KEY = String(process.env.ADMIN_SYNC_KEY || process.env.PC_NODE_KEY || '').trim();
+
+let hlsRoot = '';
+let historyFile = '';
+let activeJobId = null;
+let activeChild = null;
+let loopRunning = false;
+let toolStatusCache = null;
+
+function sanitizeFolderName(raw) {
+  const clean = String(raw || 'video')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '')
+    .slice(0, 72);
+  return clean || `video-${Date.now()}`;
+}
+
+function sanitizeFileName(raw) {
+  return String(raw || 'input.mp4').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'input.mp4';
+}
+
+function atomicWriteJson(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+function readJsonSafe(filePath, fallback = null) {
+  try {
+    if (fs.existsSync(filePath)) return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    // Ignore corrupt file
+  }
+  return fallback;
+}
+
+function detectTools(force = false) {
+  if (toolStatusCache && !force) return toolStatusCache;
+  let ffmpegAvailable = false;
+  let ffprobeAvailable = false;
+  let ffmpegVersion = '';
+  try {
+    const r = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8', timeout: 5000 });
+    if (r.status === 0) {
+      ffmpegAvailable = true;
+      ffmpegVersion = String(r.stdout || '').split('\n')[0].trim().slice(0, 80);
+    }
+  } catch {
+    ffmpegAvailable = false;
+  }
+  try {
+    const p = spawnSync('ffprobe', ['-version'], { encoding: 'utf8', timeout: 5000 });
+    ffprobeAvailable = p.status === 0;
+  } catch {
+    ffprobeAvailable = false;
+  }
+  toolStatusCache = { ffmpegAvailable, ffprobeAvailable, ffmpegVersion };
+  return toolStatusCache;
+}
+
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    while (true) {
+      const read = fs.readSync(fd, buf, 0, buf.length, null);
+      if (read <= 0) break;
+      hash.update(read === buf.length ? buf : buf.subarray(0, read));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+function folderSizeBytes(dirPath) {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, ent.name);
+    if (ent.isDirectory()) total += folderSizeBytes(full);
+    else {
+      try {
+        total += fs.statSync(full).size;
+      } catch {
+        // Ignore transient delete
+      }
+    }
+  }
+  return total;
+}
+
+function safeRmDir(dirPath) {
+  try {
+    if (fs.existsSync(dirPath)) fs.rmSync(dirPath, { recursive: true, force: true });
+  } catch {
+    // Ignore
+  }
+}
+
+function jobDirForFolder(folderName) {
+  return path.join(hlsRoot, folderName);
+}
+
+function findJobDirById(jobId) {
+  if (!hlsRoot || !fs.existsSync(hlsRoot)) return null;
+  for (const ent of fs.readdirSync(hlsRoot, { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue;
+    const jPath = path.join(hlsRoot, ent.name, 'job.json');
+    const job = readJsonSafe(jPath);
+    if (job && job.id === jobId) return { dir: path.join(hlsRoot, ent.name), job };
+  }
+  return null;
+}
+
+function saveJob(jobDir, job) {
+  job.updatedAt = new Date().toISOString();
+  atomicWriteJson(path.join(jobDir, 'job.json'), job);
+}
+
+function appendHistory(summary) {
+  const list = readJsonSafe(historyFile, []);
+  const next = [summary, ...(Array.isArray(list) ? list : []).filter((x) => x.id !== summary.id)].slice(0, 120);
+  atomicWriteJson(historyFile, next);
+}
+
+function listAllJobs() {
+  const jobs = [];
+  if (hlsRoot && fs.existsSync(hlsRoot)) {
+    for (const ent of fs.readdirSync(hlsRoot, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const job = readJsonSafe(path.join(hlsRoot, ent.name, 'job.json'));
+      if (job) {
+        jobs.push({
+          ...job,
+          diskBytes: folderSizeBytes(path.join(hlsRoot, ent.name)),
+          // Do not flood API response with huge segment hash arrays
+          segments: undefined,
+          segmentCount: Array.isArray(job.segments) ? job.segments.length : job.totalSegments || 0,
+        });
+      }
+    }
+  }
+  const hist = readJsonSafe(historyFile, []);
+  const activeIds = new Set(jobs.map((j) => j.id));
+  const merged = [...jobs];
+  if (Array.isArray(hist)) {
+    for (const h of hist) {
+      if (!activeIds.has(h.id)) merged.push(h);
+    }
+  }
+  return merged.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+}
+
+function ffprobeJson(filePath, timeoutMs = 20000) {
+  const res = spawnSync(
+    'ffprobe',
+    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+    { encoding: 'utf8', timeout: timeoutMs }
+  );
+  if (res.status !== 0) {
+    throw new Error(`ffprobe failed: ${String(res.stderr || res.error?.message || '').slice(0, 220)}`);
+  }
+  return JSON.parse(res.stdout || '{}');
+}
+
+function parseM3u8Segments(m3u8Text) {
+  const lines = String(m3u8Text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const segs = [];
+  let pendingDur = 0;
+  for (const line of lines) {
+    if (line.startsWith('#EXTINF:')) {
+      const num = parseFloat(line.slice(8).split(',')[0]);
+      pendingDur = Number.isFinite(num) ? num : 0;
+    } else if (!line.startsWith('#')) {
+      segs.push({ name: line, duration: pendingDur });
+      pendingDur = 0;
+    }
+  }
+  return { lines, segs };
+}
+
+function runFfmpegHls(sourcePath, hlsDir, durationSec, mode, job, jobDir) {
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(hlsDir, { recursive: true });
+    const outPlaylist = path.join(hlsDir, 'index.m3u8');
+    const segPattern = path.join(hlsDir, 'seg_%05d.ts');
+
+    const args = ['-y', '-hide_banner', '-loglevel', 'error', '-i', sourcePath];
+    args.push('-map', '0:v:0', '-map', '0:a?');
+    if (mode === 'copy') {
+      // Exact original quality — zero re-encoding, blazing fast!
+      args.push('-c', 'copy');
+    } else {
+      // Near-lossless fallback ONLY if -c copy fails verification on odd codecs/containers
+      args.push(
+        '-c:v', 'libx264',
+        '-crf', '18',
+        '-preset', 'veryfast',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-ac', '2'
+      );
+    }
+    args.push(
+      '-f', 'hls',
+      '-hls_time', String(SEGMENT_SECONDS),
+      '-hls_playlist_type', 'vod',
+      '-hls_flags', 'independent_segments',
+      '-hls_segment_filename', segPattern,
+      '-progress', 'pipe:1',
+      '-nostats',
+      outPlaylist
+    );
+
+    const child = spawn('ffmpeg', args, { windowsHide: true });
+    activeChild = child;
+    let stderrBuf = '';
+    let lastSaveAt = 0;
+    let curSpeed = '';
+
+    child.stdout.setEncoding('utf8');
+    let stdoutCarry = '';
+    child.stdout.on('data', (chunk) => {
+      stdoutCarry += chunk;
+      const lines = stdoutCarry.split(/\r?\n/);
+      stdoutCarry = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('out_time_us=')) {
+          const us = Number(line.slice(12));
+          if (Number.isFinite(us) && durationSec > 0) {
+            const pct = Math.max(0, Math.min(99, Math.round((us / (durationSec * 1_000_000)) * 100)));
+            job.ffmpegPct = pct;
+            if (curSpeed) job.ffmpegSpeed = curSpeed;
+            const speedNum = parseFloat(curSpeed) || 0;
+            if (speedNum > 0.05) {
+              const remSec = Math.max(0, durationSec - us / 1_000_000);
+              job.ffmpegEtaSec = Math.round(remSec / speedNum);
+            }
+          }
+        } else if (line.startsWith('speed=')) {
+          curSpeed = line.slice(6).trim();
+        }
+      }
+      const now = Date.now();
+      if (now - lastSaveAt >= 1200) {
+        lastSaveAt = now;
+        saveJob(jobDir, job);
+      }
+    });
+
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (d) => {
+      stderrBuf += d;
+      if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
+    });
+
+    child.on('error', (err) => {
+      activeChild = null;
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      activeChild = null;
+      if (job.status === 'cancelled') {
+        reject(new Error('CANCELLED'));
+        return;
+      }
+      if (code !== 0) {
+        reject(new Error(`ffmpeg exited ${code}: ${stderrBuf.trim().slice(0, 260)}`));
+        return;
+      }
+      job.ffmpegPct = 100;
+      job.ffmpegEtaSec = 0;
+      saveJob(jobDir, job);
+      resolve();
+    });
+  });
+}
+
+function runFfmpegDecodeCheck(playlistPath) {
+  return new Promise((resolve) => {
+    const child = spawn(
+      'ffmpeg',
+      ['-v', 'error', '-i', playlistPath, '-map', '0:v:0', '-f', 'null', '-'],
+      { windowsHide: true }
+    );
+    let errText = '';
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+    }, 180_000);
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (d) => {
+      errText += d;
+      if (errText.length > 1500) errText = errText.slice(0, 1500);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0 && errText.trim().length === 0, error: errText.trim().slice(0, 220) });
+    });
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ ok: false, error: String(e?.message || e) });
+    });
+  });
+}
+
+/**
+ * Strict 10-Point Verification Gate — runs ALL 10 checks before ANY segment uploads to Telegram!
+ */
+async function verifyHls10Checks(hlsDir, srcInfo, job, jobDir) {
+  const checks = [];
+  const record = (num, name, ok, detail) => {
+    checks.push({ num, name, ok, detail });
+    job.verifyChecks = checks;
+    job.verifyPassed = checks.filter((c) => c.ok).length;
+    saveJob(jobDir, job);
+  };
+
+  const playlistPath = path.join(hlsDir, 'index.m3u8');
+
+  // Check 1: index.m3u8 exists & starts with #EXTM3U
+  const playlistExists = fs.existsSync(playlistPath) && fs.statSync(playlistPath).size > 20;
+  const rawM3u8 = playlistExists ? fs.readFileSync(playlistPath, 'utf8') : '';
+  const { lines, segs } = parseM3u8Segments(rawM3u8);
+  record(1, 'Playlist Exists & #EXTM3U Header', playlistExists && lines[0] === '#EXTM3U', playlistExists ? `${segs.length} segments listed` : 'index.m3u8 missing/empty');
+
+  // Check 2: Playlist cleanly closed with #EXT-X-ENDLIST
+  const hasEnd = lines.includes('#EXT-X-ENDLIST') && segs.length > 0;
+  record(2, 'Playlist Closed (#EXT-X-ENDLIST)', hasEnd, hasEnd ? 'VOD playlist cleanly terminated' : 'Missing #EXT-X-ENDLIST or 0 segments');
+
+  // Check 3: Exact sequential segment numbering (zero gaps)
+  let seqOk = segs.length > 0;
+  let seqDetail = `seg_00000..seg_${String(Math.max(0, segs.length - 1)).padStart(5, '0')}`;
+  for (let i = 0; i < segs.length; i++) {
+    const expected = `seg_${String(i).padStart(5, '0')}.ts`;
+    if (segs[i].name !== expected) {
+      seqOk = false;
+      seqDetail = `Gap/mismatch at #${i}: got ${segs[i].name}`;
+      break;
+    }
+  }
+  record(3, 'Sequential Segment Numbers (Zero Gaps)', seqOk, seqDetail);
+
+  // Check 4: Every segment exists & non-zero bytes
+  let allExist = segs.length > 0;
+  let existDetail = `${segs.length}/${segs.length} present`;
+  let totalHlsBytes = 0;
+  const segSizes = [];
+  for (const seg of segs) {
+    const p = path.join(hlsDir, seg.name);
+    if (!fs.existsSync(p)) {
+      allExist = false;
+      existDetail = `Missing file: ${seg.name}`;
+      break;
+    }
+    const sz = fs.statSync(p).size;
+    if (sz <= 0) {
+      allExist = false;
+      existDetail = `Zero-byte corrupt file: ${seg.name}`;
+      break;
+    }
+    segSizes.push(sz);
+    totalHlsBytes += sz;
+  }
+  record(4, 'All Segment Files Exist & Non-Empty', allExist, allExist ? `${existDetail} (${(totalHlsBytes / (1024 * 1024)).toFixed(1)} MB)` : existDetail);
+
+  // Check 5: No corrupt tiny outlier segments (< 4 KB for non-final segments)
+  let sizeOk = segs.length > 0 && allExist;
+  let sizeDetail = 'All segment sizes healthy';
+  for (let i = 0; i < segSizes.length - 1; i++) {
+    if (segSizes[i] < 4096) {
+      sizeOk = false;
+      sizeDetail = `${segs[i].name} unusually tiny (${segSizes[i]} B)`;
+      break;
+    }
+  }
+  record(5, 'No Tiny / Truncated Corrupt Segments', sizeOk, sizeDetail);
+
+  // Check 6: Total declared duration matches source duration (±3% or ±6s)
+  const declaredDur = segs.reduce((acc, s) => acc + s.duration, 0);
+  const srcDur = srcInfo.durationSec || 0;
+  const diffSec = Math.abs(declaredDur - srcDur);
+  const tolSec = Math.max(6, srcDur * 0.03);
+  const durOk = srcDur <= 0 ? declaredDur > 0 : diffSec <= tolSec;
+  record(6, 'Duration Parity vs Original Video', durOk, `HLS ${declaredDur.toFixed(1)}s vs Original ${srcDur.toFixed(1)}s (diff ${diffSec.toFixed(1)}s)`);
+
+  // Check 7: FFprobe valid video stream on FIRST, MIDDLE & LAST segments
+  let probeOk = allExist && segs.length > 0;
+  let probeDetail = 'First/Middle/Last segments decoded OK';
+  if (probeOk) {
+    const idxs = Array.from(new Set([0, Math.floor(segs.length / 2), segs.length - 1]));
+    for (const idx of idxs) {
+      try {
+        const info = ffprobeJson(path.join(hlsDir, segs[idx].name), 15000);
+        const vStream = (info.streams || []).find((s) => s.codec_type === 'video');
+        if (!vStream || !Number(vStream.width)) {
+          probeOk = false;
+          probeDetail = `${segs[idx].name} missing valid video stream`;
+          break;
+        }
+      } catch (e) {
+        probeOk = false;
+        probeDetail = `${segs[idx].name} probe failed: ${e.message}`;
+        break;
+      }
+    }
+  }
+  record(7, 'FFprobe Decode (First, Middle, Last)', probeOk, probeDetail);
+
+  // Check 8: Audio stream parity (matches source)
+  let audioOk = true;
+  let audioDetail = srcInfo.hasAudio ? 'Audio stream verified' : 'Source has no audio';
+  if (srcInfo.hasAudio && allExist && segs.length > 0) {
+    try {
+      const info = ffprobeJson(path.join(hlsDir, segs[0].name), 15000);
+      const aStream = (info.streams || []).find((s) => s.codec_type === 'audio');
+      if (!aStream) {
+        audioOk = false;
+        audioDetail = 'Missing audio stream in HLS segment!';
+      }
+    } catch (e) {
+      audioOk = false;
+      audioDetail = `Audio check error: ${e.message}`;
+    }
+  }
+  record(8, 'Audio Stream Parity', audioOk, audioDetail);
+
+  // Check 9: Full playlist bitstream integrity check via ffmpeg -v error -f null -
+  let decodeOk = false;
+  let decodeDetail = 'Skipped (earlier check failed)';
+  if (playlistExists && allExist && hasEnd) {
+    const dec = await runFfmpegDecodeCheck(playlistPath);
+    decodeOk = dec.ok;
+    decodeDetail = dec.ok ? 'Zero bitstream/decode errors across playlist' : (dec.error || 'Decode error detected');
+  }
+  record(9, 'Full Playlist Bitstream Integrity', decodeOk, decodeDetail);
+
+  // Check 10: SHA-256 checksum & manifest lock for every file before Telegram upload
+  let hashOk = allExist && segs.length > 0;
+  let lockedSegments = [];
+  if (hashOk) {
+    try {
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const full = path.join(hlsDir, seg.name);
+        lockedSegments.push({
+          name: seg.name,
+          duration: Math.round(seg.duration * 1000) / 1000,
+          size: segSizes[i],
+          sha256: sha256File(full),
+          msgId: 0,
+        });
+      }
+      const playlistHash = sha256File(playlistPath);
+      job.playlistSha256 = playlistHash;
+      hashOk = lockedSegments.length === segs.length;
+    } catch (e) {
+      hashOk = false;
+      lockedSegments = [];
+      record(10, 'SHA-256 Manifest Lock', false, `Hash error: ${e.message}`);
+    }
+  }
+  if (checks.length === 9) {
+    record(10, 'SHA-256 Manifest Lock', hashOk, hashOk ? `Locked ${lockedSegments.length} segment hashes + playlist` : 'Could not compute SHA-256 lock');
+  }
+
+  const allPassed = checks.length === 10 && checks.every((c) => c.ok);
+  return { ok: allPassed, checks, totalHlsBytes, lockedSegments };
+}
+
+async function uploadSegmentToLocalBridge(filePath, channelId, fileName, caption) {
+  const buf = fs.readFileSync(filePath);
+  const headers = {
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': String(buf.byteLength),
+    'X-Lumina-Channel': channelId,
+    'X-Lumina-FileName': fileName,
+    'X-Lumina-Caption': caption,
+  };
+  if (TG_BRIDGE_KEY) headers['X-Lumina-Bridge-Key'] = TG_BRIDGE_KEY;
+
+  const res = await fetch(`${TG_UPLOAD_LOCAL_URL}/upload-segment`, {
+    method: 'POST',
+    headers,
+    body: buf,
+    signal: AbortSignal.timeout(180_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok || !data.msgId) {
+    throw new Error(data.error || data.detail || `TG bridge upload HTTP ${res.status}`);
+  }
+  return Number(data.msgId);
+}
+
+async function publishHlsJob(job) {
+  const payload = {
+    title: job.title,
+    category: job.category || 'Movies',
+    poster: job.poster || '',
+    year: job.year || String(new Date().getFullYear()),
+    quality: job.quality || '1080p',
+    description: job.description || `${job.title} in LUMINA Cinema.`,
+    tags: Array.isArray(job.tags) ? job.tags : [job.category || 'Movies'],
+    durationSec: job.durationSec || 0,
+    totalBytes: job.totalHlsBytes || 0,
+    tgChannel: job.tgChannel,
+    hlsSegments: (job.segments || []).map((s) => ({
+      name: s.name,
+      msgId: s.msgId,
+      size: s.size,
+      duration: s.duration,
+    })),
+  };
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (ADMIN_SYNC_KEY) headers['X-Lumina-Admin-Key'] = ADMIN_SYNC_KEY;
+
+  const res = await fetch(`${STUDIO_URL}/api/hls/publish`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok || !data.slug) {
+    throw new Error(data.error || `Studio publish HTTP ${res.status}`);
+  }
+  return data;
+}
+
+async function verifyLivePlayback(slug, firstSegName) {
+  const m3u8Res = await fetch(`${SITE_URL}/api/hls/${encodeURIComponent(slug)}/index.m3u8?fresh=1`, {
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!m3u8Res.ok) throw new Error(`Live playlist HTTP ${m3u8Res.status}`);
+  const m3u8Text = await m3u8Res.text();
+  if (!m3u8Text.includes('#EXTM3U') || !m3u8Text.includes('#EXT-X-ENDLIST')) {
+    throw new Error('Live playlist invalid or truncated');
+  }
+  const segRes = await fetch(`${SITE_URL}/api/hls/${encodeURIComponent(slug)}/${encodeURIComponent(firstSegName)}`, {
+    headers: { Range: 'bytes=0-1023' },
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!segRes.ok && segRes.status !== 206) {
+    throw new Error(`Live segment HTTP ${segRes.status}`);
+  }
+  const segBuf = await segRes.arrayBuffer();
+  if (segBuf.byteLength <= 0) {
+    throw new Error('Live segment returned 0 bytes');
+  }
+  return true;
+}
+
+async function processOneJob(jobDir, job) {
+  const sourcePath = path.join(jobDir, 'source', job.fileName);
+  const hlsDir = path.join(jobDir, 'hls');
+
+  // If resuming mid-uploading_tg and all segments already locked, jump straight to upload!
+  const canResumeUpload =
+    job.status === 'uploading_tg' &&
+    Array.isArray(job.segments) &&
+    job.segments.length > 0 &&
+    job.verifyPassed === 10 &&
+    fs.existsSync(hlsDir);
+
+  const canResumePublish =
+    (job.status === 'publishing' || job.status === 'verifying_live') &&
+    Array.isArray(job.segments) &&
+    job.segments.length > 0 &&
+    job.segments.every((s) => Number(s.msgId) > 0);
+
+  if (!canResumeUpload && !canResumePublish) {
+    if (!fs.existsSync(sourcePath)) {
+      job.status = 'error';
+      job.lastError = `Source video file missing: ${job.fileName}`;
+      saveJob(jobDir, job);
+      return;
+    }
+
+    const tools = detectTools(true);
+    if (!tools.ffmpegAvailable || !tools.ffprobeAvailable) {
+      job.status = 'error';
+      job.lastError = 'FFmpeg / FFprobe not installed on Home PC (run: winget install Gyan.FFmpeg)';
+      saveJob(jobDir, job);
+      return;
+    }
+
+    let srcProbe;
+    try {
+      srcProbe = ffprobeJson(sourcePath);
+    } catch (e) {
+      job.status = 'error';
+      job.lastError = `Source ffprobe error: ${e.message}`;
+      saveJob(jobDir, job);
+      return;
+    }
+    const durationSec = Math.max(0, Number(srcProbe.format?.duration || 0));
+    const hasAudio = (srcProbe.streams || []).some((s) => s.codec_type === 'audio');
+    const vStream = (srcProbe.streams || []).find((s) => s.codec_type === 'video') || {};
+    const srcInfo = {
+      durationSec,
+      hasAudio,
+      width: Number(vStream.width || 0),
+      height: Number(vStream.height || 0),
+      codec: String(vStream.codec_name || ''),
+    };
+    job.durationSec = Math.round(durationSec);
+    job.sourceCodec = srcInfo.codec;
+    job.sourceResolution = srcInfo.width && srcInfo.height ? `${srcInfo.width}x${srcInfo.height}` : '';
+    saveJob(jobDir, job);
+
+    // Retry loop: up to MAX_HLS_RETRIES — wipes broken hls/ and re-runs automatically!
+    let verified = null;
+    for (let attempt = (job.hlsAttempt || 0) + 1; attempt <= MAX_HLS_RETRIES; attempt++) {
+      if (job.status === 'cancelled') return;
+      safeRmDir(hlsDir);
+      job.hlsAttempt = attempt;
+      job.ffmpegMode = attempt === 1 ? 'copy' : 'reencode-crf18';
+      job.ffmpegPct = 0;
+      job.verifyPassed = 0;
+      job.verifyChecks = [];
+      job.lastError = '';
+      job.status = 'converting';
+      saveJob(jobDir, job);
+
+      try {
+        await runFfmpegHls(sourcePath, hlsDir, durationSec, attempt === 1 ? 'copy' : 'reencode', job, jobDir);
+      } catch (convErr) {
+        if (String(convErr?.message || '') === 'CANCELLED') return;
+        job.lastError = `FFmpeg attempt ${attempt}/${MAX_HLS_RETRIES} failed: ${convErr.message}`;
+        safeRmDir(hlsDir);
+        saveJob(jobDir, job);
+        continue;
+      }
+
+      // Run strict 10-Point Verification Gate!
+      job.status = 'verifying';
+      saveJob(jobDir, job);
+      const checkRes = await verifyHls10Checks(hlsDir, srcInfo, job, jobDir);
+      if (checkRes.ok) {
+        verified = checkRes;
+        break;
+      }
+      const failedList = checkRes.checks.filter((c) => !c.ok).map((c) => `#${c.num} ${c.name}: ${c.detail}`).join(' | ');
+      job.lastError = `Verification failed on attempt ${attempt}/${MAX_HLS_RETRIES} (${failedList}) — wiped & retrying HLS`;
+      safeRmDir(hlsDir);
+      saveJob(jobDir, job);
+    }
+
+    if (!verified) {
+      job.status = 'error';
+      job.lastError = job.lastError || `HLS failed all ${MAX_HLS_RETRIES} attempts`;
+      saveJob(jobDir, job);
+      return;
+    }
+
+    job.totalHlsBytes = verified.totalHlsBytes;
+    job.totalSegments = verified.lockedSegments.length;
+    job.segments = verified.lockedSegments;
+    job.uploadedSegments = 0;
+    job.uploadedHlsBytes = 0;
+    job.tgUploadPct = 0;
+    job.status = 'uploading_tg';
+    job.lastError = '';
+    saveJob(jobDir, job);
+  }
+
+  // Stage 3: Upload every verified segment to Telegram via local Home PC bridge (:8790)
+  if (!canResumePublish) {
+    const channelId = job.tgChannel || DEFAULT_TG_CHANNEL;
+    if (!channelId) {
+      job.status = 'error';
+      job.lastError = 'Telegram Channel ID is missing (enter -100... channel ID in Studio HLS form)';
+      saveJob(jobDir, job);
+      return;
+    }
+    const segs = job.segments || [];
+    let uploadedBytes = segs.filter((s) => Number(s.msgId) > 0).reduce((a, s) => a + s.size, 0);
+    let uploadedCount = segs.filter((s) => Number(s.msgId) > 0).length;
+    const totalBytes = Math.max(1, segs.reduce((a, s) => a + s.size, 0));
+
+    for (let i = 0; i < segs.length; i++) {
+      if (job.status === 'cancelled') return;
+      const seg = segs[i];
+      if (Number(seg.msgId) > 0) continue;
+
+      const segPath = path.join(hlsDir, seg.name);
+      if (!fs.existsSync(segPath)) {
+        job.status = 'error';
+        job.lastError = `Missing segment during upload: ${seg.name}`;
+        saveJob(jobDir, job);
+        return;
+      }
+
+      let msgId = 0;
+      let lastErr = null;
+      for (let retry = 1; retry <= 4; retry++) {
+        try {
+          msgId = await uploadSegmentToLocalBridge(
+            segPath,
+            channelId,
+            `${job.folderName}_${seg.name}`,
+            `[LUMINA-HLS] ${job.title} | ${seg.name}`
+          );
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (retry < 4) await new Promise((r) => setTimeout(r, retry * 3000));
+        }
+      }
+      if (!msgId) {
+        job.status = 'error';
+        job.lastError = `Telegram upload failed on ${seg.name}: ${lastErr?.message || 'unknown'}`;
+        saveJob(jobDir, job);
+        return;
+      }
+      seg.msgId = msgId;
+      uploadedCount++;
+      uploadedBytes += seg.size;
+      job.uploadedSegments = uploadedCount;
+      job.uploadedHlsBytes = uploadedBytes;
+      job.tgUploadPct = Math.min(100, Math.round((uploadedBytes / totalBytes) * 100));
+      saveJob(jobDir, job);
+    }
+
+    job.tgUploadPct = 100;
+    job.status = 'publishing';
+    saveJob(jobDir, job);
+  }
+
+  // Stage 4: Publish to Website + APK via Studio
+  if (!job.publishedSlug) {
+    try {
+      const pub = await publishHlsJob(job);
+      job.publishedSlug = pub.slug;
+      job.publishedVersion = pub.version || '';
+      job.status = 'verifying_live';
+      saveJob(jobDir, job);
+    } catch (pubErr) {
+      job.status = 'error';
+      job.lastError = `Publish failed: ${pubErr.message}`;
+      saveJob(jobDir, job);
+      return;
+    }
+  }
+
+  // Stage 5: Live End-to-End Playback Check (playlist + first segment HTTP 200!)
+  try {
+    const firstSeg = job.segments?.[0]?.name || 'seg_00000.ts';
+    await verifyLivePlayback(job.publishedSlug, firstSeg);
+  } catch (liveErr) {
+    job.status = 'error';
+    job.lastError = `Live verification failed (keeping PC copy safe!): ${liveErr.message}`;
+    saveJob(jobDir, job);
+    return;
+  }
+
+  // Stage 6: Live Verified -> PERMANENTLY DELETE source & hls files from Home PC!
+  const freedBytes = folderSizeBytes(jobDir);
+  job.status = 'done';
+  job.cleanedUp = true;
+  job.freedBytes = freedBytes;
+  job.completedAt = new Date().toISOString();
+  job.lastError = '';
+  saveJob(jobDir, job);
+  appendHistory({
+    ...job,
+    segments: undefined,
+    segmentCount: job.totalSegments || 0,
+    diskBytes: 0,
+  });
+  safeRmDir(jobDir);
+  console.log(`[hls] DONE & CLEANED: "${job.title}" -> /api/hls/${job.publishedSlug}/index.m3u8 (freed ${(freedBytes / (1024 * 1024)).toFixed(1)} MB)`);
+}
+
+async function runPipelineLoop() {
+  if (loopRunning) return;
+  loopRunning = true;
+  try {
+    while (true) {
+      let next = null;
+      if (hlsRoot && fs.existsSync(hlsRoot)) {
+        for (const ent of fs.readdirSync(hlsRoot, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          const dir = path.join(hlsRoot, ent.name);
+          const job = readJsonSafe(path.join(dir, 'job.json'));
+          if (job && ['queued_hls', 'converting', 'verifying', 'uploading_tg', 'publishing', 'verifying_live'].includes(job.status)) {
+            next = { dir, job };
+            break;
+          }
+        }
+      }
+      if (!next) break;
+      activeJobId = next.job.id;
+      try {
+        await processOneJob(next.dir, next.job);
+      } catch (err) {
+        next.job.status = 'error';
+        next.job.lastError = String(err?.message || err);
+        saveJob(next.dir, next.job);
+      } finally {
+        activeJobId = null;
+      }
+    }
+  } finally {
+    loopRunning = false;
+  }
+}
+
+export function initHlsPipeline(dataDir) {
+  hlsRoot = path.join(dataDir, 'hls-jobs');
+  historyFile = path.join(dataDir, 'hls-history.json');
+  fs.mkdirSync(hlsRoot, { recursive: true });
+
+  // Power-cut recovery on boot: wipe partial hls/ for interrupted converting/verifying jobs!
+  let resumed = 0;
+  for (const ent of fs.readdirSync(hlsRoot, { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue;
+    const dir = path.join(hlsRoot, ent.name);
+    const job = readJsonSafe(path.join(dir, 'job.json'));
+    if (!job) continue;
+    if (job.status === 'converting' || job.status === 'verifying') {
+      console.log(`[hls-recovery] Power cut detected during "${job.status}" for "${job.title}" — wiping broken hls/ and restarting FFmpeg!`);
+      safeRmDir(path.join(dir, 'hls'));
+      job.status = 'queued_hls';
+      job.ffmpegPct = 0;
+      job.verifyPassed = 0;
+      job.verifyChecks = [];
+      job.lastError = 'Recovered after power cut — restarting clean HLS conversion';
+      saveJob(dir, job);
+      resumed++;
+    } else if (['queued_hls', 'uploading_tg', 'publishing', 'verifying_live'].includes(job.status)) {
+      resumed++;
+    }
+  }
+  if (resumed > 0) {
+    console.log(`[hls-recovery] Resuming ${resumed} pending HLS job(s)...`);
+    setTimeout(() => void runPipelineLoop(), 4000);
+  }
+}
+
+export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, getDbSizeBytes, maxDbBytes }) {
+  if (!url.pathname.startsWith('/hls/')) return false;
+
+  if (req.method === 'GET' && url.pathname === '/hls/status') {
+    const tools = detectTools(false);
+    let tgBridgeReady = false;
+    try {
+      const tgRes = await fetch(`${TG_UPLOAD_LOCAL_URL}/health`, { signal: AbortSignal.timeout(1500) });
+      if (tgRes.ok) {
+        const tgJson = await tgRes.json();
+        tgBridgeReady = Boolean(tgJson.ok && tgJson.connected);
+      }
+    } catch {
+      tgBridgeReady = false;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      ...tools,
+      tgBridgeReady,
+      activeJobId,
+      diskUsedBytes: getDbSizeBytes(),
+      hlsDiskBytes: folderSizeBytes(hlsRoot),
+      maxDbBytes,
+      jobs: listAllJobs(),
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/hls/jobs') {
+    const body = await readJsonBody(req, 2 * 1024 * 1024);
+    const title = String(body.title || '').trim();
+    const totalBytes = Math.max(0, Number(body.totalBytes || 0));
+    if (!title || totalBytes <= 0) {
+      sendJson(res, 400, { error: 'title and totalBytes are required' });
+      return true;
+    }
+    if (getDbSizeBytes() + folderSizeBytes(hlsRoot) + totalBytes * 2 > maxDbBytes) {
+      sendJson(res, 507, { error: 'PC_STORAGE_LOCK_150GB', message: 'Not enough space inside 150 GB lock for video + HLS temp copy.' });
+      return true;
+    }
+    const baseFolder = sanitizeFolderName(title);
+    let folderName = baseFolder;
+    let suf = 2;
+    while (fs.existsSync(jobDirForFolder(folderName))) {
+      folderName = `${baseFolder} (${suf++})`;
+    }
+    const jobId = `hls-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+    const jobDir = jobDirForFolder(folderName);
+    fs.mkdirSync(path.join(jobDir, 'source'), { recursive: true });
+    const fileName = sanitizeFileName(body.fileName || `${folderName}.mp4`);
+
+    const job = {
+      id: jobId,
+      folderName,
+      title,
+      category: String(body.category || 'Movies').trim() || 'Movies',
+      poster: String(body.poster || '').trim(),
+      year: String(body.year || new Date().getFullYear()).trim(),
+      quality: String(body.quality || '1080p').trim(),
+      description: String(body.description || '').trim(),
+      tags: Array.isArray(body.tags)
+        ? body.tags.map((t) => String(t).trim()).filter(Boolean)
+        : String(body.tags || '').split(',').map((t) => t.trim()).filter(Boolean),
+      tgChannel: String(body.tgChannel || DEFAULT_TG_CHANNEL).trim(),
+      fileName,
+      totalBytes,
+      receivedBytes: 0,
+      uploadToPcPct: 0,
+      status: 'receiving',
+      hlsAttempt: 0,
+      ffmpegMode: 'copy',
+      ffmpegPct: 0,
+      ffmpegSpeed: '',
+      ffmpegEtaSec: null,
+      verifyPassed: 0,
+      verifyChecks: [],
+      totalSegments: 0,
+      uploadedSegments: 0,
+      tgUploadPct: 0,
+      publishedSlug: '',
+      cleanedUp: false,
+      freedBytes: 0,
+      lastError: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    saveJob(jobDir, job);
+    sendJson(res, 200, { ok: true, jobId, folderName, job });
+    return true;
+  }
+
+  const chunkMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/chunk$/);
+  if (req.method === 'POST' && chunkMatch) {
+    const found = findJobDirById(chunkMatch[1]);
+    if (!found) {
+      sendJson(res, 404, { error: 'Job not found' });
+      return true;
+    }
+    const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+    const sourcePath = path.join(found.dir, 'source', found.job.fileName);
+    fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+    const fd = fs.openSync(sourcePath, fs.existsSync(sourcePath) ? 'r+' : 'w+');
+    let written = 0;
+    try {
+      for await (const chunk of req) {
+        fs.writeSync(fd, chunk, 0, chunk.length, offset + written);
+        written += chunk.length;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    found.job.receivedBytes = Math.max(found.job.receivedBytes || 0, offset + written);
+    found.job.uploadToPcPct = found.job.totalBytes > 0
+      ? Math.min(100, Math.round((found.job.receivedBytes / found.job.totalBytes) * 100))
+      : 0;
+    saveJob(found.dir, found.job);
+    sendJson(res, 200, { ok: true, receivedBytes: found.job.receivedBytes, uploadToPcPct: found.job.uploadToPcPct });
+    return true;
+  }
+
+  const finalizeMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/finalize-upload$/);
+  if (req.method === 'POST' && finalizeMatch) {
+    const found = findJobDirById(finalizeMatch[1]);
+    if (!found) {
+      sendJson(res, 404, { error: 'Job not found' });
+      return true;
+    }
+    const sourcePath = path.join(found.dir, 'source', found.job.fileName);
+    const actualSize = fs.existsSync(sourcePath) ? fs.statSync(sourcePath).size : 0;
+    if (actualSize <= 0) {
+      sendJson(res, 400, { error: 'Uploaded source file is empty' });
+      return true;
+    }
+    found.job.receivedBytes = actualSize;
+    found.job.totalBytes = actualSize;
+    found.job.uploadToPcPct = 100;
+    found.job.status = 'queued_hls';
+    found.job.lastError = '';
+    saveJob(found.dir, found.job);
+    void runPipelineLoop();
+    sendJson(res, 200, { ok: true, status: 'queued_hls', job: found.job });
+    return true;
+  }
+
+  const retryMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/retry$/);
+  if (req.method === 'POST' && retryMatch) {
+    const found = findJobDirById(retryMatch[1]);
+    if (!found) {
+      sendJson(res, 404, { error: 'Job not found' });
+      return true;
+    }
+    safeRmDir(path.join(found.dir, 'hls'));
+    found.job.status = 'queued_hls';
+    found.job.hlsAttempt = 0;
+    found.job.ffmpegPct = 0;
+    found.job.verifyPassed = 0;
+    found.job.verifyChecks = [];
+    found.job.lastError = '';
+    saveJob(found.dir, found.job);
+    void runPipelineLoop();
+    sendJson(res, 200, { ok: true, job: found.job });
+    return true;
+  }
+
+  const cancelMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/cancel$/);
+  if (req.method === 'POST' && cancelMatch) {
+    const found = findJobDirById(cancelMatch[1]);
+    if (!found) {
+      sendJson(res, 404, { error: 'Job not found' });
+      return true;
+    }
+    found.job.status = 'cancelled';
+    found.job.lastError = 'Cancelled by user';
+    saveJob(found.dir, found.job);
+    if (activeJobId === found.job.id && activeChild) {
+      try { activeChild.kill('SIGKILL'); } catch {}
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  const delMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)$/);
+  if (req.method === 'DELETE' && delMatch) {
+    const found = findJobDirById(delMatch[1]);
+    if (found) {
+      if (activeJobId === found.job.id && activeChild) {
+        found.job.status = 'cancelled';
+        try { activeChild.kill('SIGKILL'); } catch {}
+      }
+      safeRmDir(found.dir);
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  sendJson(res, 404, { error: 'Unknown HLS endpoint' });
+  return true;
+}

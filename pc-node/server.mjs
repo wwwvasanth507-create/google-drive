@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { initHlsPipeline, handleHlsRoute } from './hlsPipeline.mjs';
 
 const PORT = Number(process.env.PORT || 8788);
 const DATA_DIR = path.resolve(process.env.LUMINA_DATA_DIR || './lumina-data');
@@ -403,6 +404,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 403, { error: 'Forbidden' });
     }
 
+    if (await handleHlsRoute(req, res, url, { sendJson, readJsonBody, getDbSizeBytes, maxDbBytes: MAX_DB_BYTES })) {
+      return;
+    }
+
     if (req.method === 'POST' && posterMatch) {
       const safeName = path.basename(posterMatch[1]);
       if (!safeName || safeName.startsWith('.') || safeName.includes('..') || !/\.(jpg|jpeg|png|webp|gif)$/i.test(safeName)) {
@@ -650,6 +655,7 @@ server.listen(PORT, '0.0.0.0', () => {
   if (!NODE_KEY) {
     console.warn('[lumina-pc-node] WARNING: PC_NODE_KEY is empty — all protected endpoints are locked (403) until PC_NODE_KEY is set.');
   }
+  initHlsPipeline(DATA_DIR);
 });
 
 function shutdown(sig) {
