@@ -70,11 +70,13 @@ fun SettingsScreen(
     onRestoreAutoBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTv = LocalIsTv.current
+    val hPad = if (isTv) 36.dp else 14.dp
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(LuminaColors.BgPage),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = hPad, end = hPad, top = 12.dp, bottom = if (isTv) 40.dp else 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {

@@ -78,6 +78,8 @@ fun LibraryScreen(
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTv = LocalIsTv.current
+    val hPad = if (isTv) 36.dp else 14.dp
     var tab by remember { mutableIntStateOf(0) } // 0 = Downloads, 1 = My List, 2 = History
     val activeCount = downloads.count { it.status == DownloadStatus.DOWNLOADING }
     val incompleteCount = downloads.count { it.status != DownloadStatus.COMPLETED }
@@ -87,7 +89,7 @@ fun LibraryScreen(
             .fillMaxSize()
             .background(LuminaColors.BgPage)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = hPad, vertical = 12.dp)) {
             Text(
                 text = "Library",
                 fontFamily = OutfitFamily,
@@ -115,7 +117,9 @@ fun LibraryScreen(
                         onClick = { tab = idx },
                         shape = RoundedCornerShape(10.dp),
                         color = if (active) LuminaColors.Ruby else Color.Transparent,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusRing(RoundedCornerShape(10.dp), borderWidth = 2.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 9.dp)) {
                             Text(

@@ -113,6 +113,8 @@ fun WatchScreen(
         streamUrl.contains("/api/hls/", ignoreCase = true) ||
         streamUrl.endsWith(".m3u8", ignoreCase = true) ||
         item.directUrl.contains(".m3u8", ignoreCase = true)
+    val isTv = LocalIsTv.current
+    val hPad = if (isTv) 36.dp else 14.dp
     val showDownloadBtn = !isHlsItem &&
         sourceInfo?.downloadable == true &&
         sourceInfo.sourceKind.lowercase() in setOf("r2", "drive")
@@ -149,7 +151,7 @@ fun WatchScreen(
         if (!isFullscreen) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 86.dp),
+                contentPadding = PaddingValues(start = hPad, end = hPad, top = 12.dp, bottom = if (isTv) 40.dp else 86.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "info_${item.slug}") {
@@ -210,6 +212,7 @@ fun WatchScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
+                                    .tvFocusRing(RoundedCornerShape(12.dp), borderWidth = 2.5.dp)
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -227,6 +230,7 @@ fun WatchScreen(
                                         IconButton(
                                             onClick = onOpenDownloads,
                                             modifier = Modifier
+                                                .tvFocusRing(RoundedCornerShape(12.dp), borderWidth = 2.dp)
                                                 .size(44.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(LuminaColors.Emerald.copy(alpha = 0.16f))
@@ -239,6 +243,7 @@ fun WatchScreen(
                                         IconButton(
                                             onClick = onPauseDownload,
                                             modifier = Modifier
+                                                .tvFocusRing(RoundedCornerShape(12.dp), borderWidth = 2.dp)
                                                 .size(44.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(LuminaColors.Ruby.copy(alpha = 0.18f))
@@ -252,6 +257,7 @@ fun WatchScreen(
                                             IconButton(
                                                 onClick = onResumeDownload,
                                                 modifier = Modifier
+                                                    .tvFocusRing(RoundedCornerShape(12.dp), borderWidth = 2.dp)
                                                     .size(44.dp)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(LuminaColors.BgSurface)
@@ -266,6 +272,7 @@ fun WatchScreen(
                                             IconButton(
                                                 onClick = onDownload,
                                                 modifier = Modifier
+                                                    .tvFocusRing(RoundedCornerShape(12.dp), borderWidth = 2.dp)
                                                     .size(44.dp)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(LuminaColors.BgSurface)
@@ -281,6 +288,7 @@ fun WatchScreen(
                             IconButton(
                                 onClick = onToggleSave,
                                 modifier = Modifier
+                                    .tvFocusRing(RoundedCornerShape(12.dp), borderWidth = 2.dp)
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(LuminaColors.BgSurface)
@@ -372,7 +380,8 @@ fun WatchScreen(
                                     Surface(
                                         onClick = { selectedSeason = sNum },
                                         shape = RoundedCornerShape(50),
-                                        color = if (active) LuminaColors.Ruby else LuminaColors.BgElevated
+                                        color = if (active) LuminaColors.Ruby else LuminaColors.BgElevated,
+                                        modifier = Modifier.tvFocusRing(RoundedCornerShape(50), borderWidth = 2.dp)
                                     ) {
                                         Text(
                                             text = "S$sNum",
@@ -392,7 +401,8 @@ fun WatchScreen(
                                         onClick = { onPlayItem(ep, 0L) },
                                         shape = RoundedCornerShape(10.dp),
                                         color = if (isCurr) LuminaColors.Ruby else LuminaColors.BgElevated,
-                                        border = if (isCurr) null else androidx.compose.foundation.BorderStroke(1.dp, LuminaColors.Border)
+                                        border = if (isCurr) null else androidx.compose.foundation.BorderStroke(1.dp, LuminaColors.Border),
+                                        modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), borderWidth = 2.dp)
                                     ) {
                                         Text(
                                             text = String.format("%02d", ep.episode.coerceAtLeast(1)),
@@ -422,6 +432,7 @@ fun WatchScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .tvFocusRing(RoundedCornerShape(11.dp), borderWidth = 2.dp)
                                         .clip(RoundedCornerShape(11.dp))
                                         .background(LuminaColors.BgElevated)
                                         .clickable { onPlayItem(item, ch.timeSeconds * 1000L) }
@@ -469,6 +480,7 @@ fun WatchScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tvFocusRing(RoundedCornerShape(14.dp), borderWidth = 2.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(LuminaColors.BgSurface)
                                 .border(1.dp, LuminaColors.Border, RoundedCornerShape(14.dp))

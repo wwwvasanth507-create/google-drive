@@ -1,6 +1,7 @@
 package com.lumina.stream
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +43,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,7 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,11 +77,14 @@ import com.lumina.stream.data.findAdjacentEpisode
 import com.lumina.stream.data.groupItemsIntoShows
 import com.lumina.stream.ui.HomeScreen
 import com.lumina.stream.ui.LibraryScreen
+import com.lumina.stream.ui.LocalIsTv
 import com.lumina.stream.ui.SettingsScreen
 import com.lumina.stream.ui.WatchScreen
+import com.lumina.stream.ui.isTelevisionDevice
 import com.lumina.stream.ui.theme.LuminaColors
 import com.lumina.stream.ui.theme.LuminaTheme
 import com.lumina.stream.ui.theme.OutfitFamily
+import com.lumina.stream.ui.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,10 +92,16 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val isTv = isTelevisionDevice(this)
+        if (isTv) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         enableEdgeToEdge()
         setContent {
             LuminaTheme {
-                LuminaRootApp()
+                CompositionLocalProvider(LocalIsTv provides isTv) {
+                    LuminaRootApp()
+                }
             }
         }
     }
@@ -102,6 +117,7 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 @Composable
 private fun LuminaRootApp() {
     val context = LocalContext.current
+    val isTv = LocalIsTv.current
     val app = LuminaApp.instance
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -220,7 +236,7 @@ private fun LuminaRootApp() {
         applyDb(cached)
         syncCatalog(fresh = false)
         checkHealth()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (!isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
@@ -291,6 +307,7 @@ private fun LuminaRootApp() {
         activeItem = item
         startPosMs = if (resumeEnabled) startAtMs else 0L
         prefs.addHistory(item)
+        if (isTv) isFullscreen = true
         currentTab = AppTab.WATCH
     }
 
@@ -301,6 +318,10 @@ private fun LuminaRootApp() {
         val prog = progressMap[latestEp.slug]
         val start = if (resumeEnabled && prog?.isResumable == true) prog.currentTimeMs else 0L
         playItem(latestEp, start)
+    }
+
+    BackHandler(enabled = isTv && currentTab != AppTab.HOME && !isFullscreen) {
+        currentTab = AppTab.HOME
     }
 
     if (siteConfig.maintenanceMode) {
@@ -325,15 +346,92 @@ private fun LuminaRootApp() {
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = if (isFullscreen) Modifier else Modifier.padding(bottom = 66.dp)
+                modifier = if (isFullscreen || isTv) Modifier.padding(bottom = 16.dp) else Modifier.padding(bottom = 66.dp)
             )
         }
     ) { _ ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (isFullscreen) Modifier else Modifier.statusBarsPadding())
+                .then(if (isFullscreen || isTv) Modifier else Modifier.statusBarsPadding())
         ) {
+            if (isTv && !isFullscreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xF5111116))
+                        .border(1.dp, LuminaColors.Border, RoundedCornerShape(0.dp))
+                        .padding(horizontal = 36.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.lumina_logo),
+                        contentDescription = "LUMINA",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Text(
+                        text = siteConfig.brandName,
+                        fontFamily = OutfitFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        color = LuminaColors.Ink
+                    )
+                    Spacer(Modifier.width(18.dp))
+                    AppTab.entries.forEach { tab ->
+                        val active = currentTab == tab
+                        Row(
+                            modifier = Modifier
+                                .tvFocusRing(RoundedCornerShape(50), borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) LuminaColors.Ruby else LuminaColors.BgSurface)
+                                .clickable {
+                                    currentTab = tab
+                                    if (tab == AppTab.WATCH && activeItem != null) {
+                                        isFullscreen = true
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = if (active) Color.White else LuminaColors.InkSoft,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = tab.label,
+                                color = if (active) Color.White else LuminaColors.InkSoft,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "TV MODE",
+                        color = LuminaColors.RubySoft,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(LuminaColors.Ruby.copy(alpha = 0.16f))
+                            .border(1.dp, LuminaColors.Ruby.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             when (currentTab) {
                 AppTab.HOME -> HomeScreen(
                     shows = shows,
@@ -506,8 +604,8 @@ private fun LuminaRootApp() {
                 }
             }
 
-            // Slim, compact centered Floating Obsidian Pill Bottom Dock
-            if (!isFullscreen) {
+            // Slim, compact centered Floating Obsidian Pill Bottom Dock (Mobile only — TV uses top nav bar)
+            if (!isTv && !isFullscreen) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -549,6 +647,7 @@ private fun LuminaRootApp() {
                         }
                     }
                 }
+            }
             }
         }
     }

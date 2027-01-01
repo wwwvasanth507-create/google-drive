@@ -18,6 +18,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -72,10 +74,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -117,6 +126,8 @@ import com.lumina.stream.data.MediaItem
 import com.lumina.stream.data.R2QuotaStatus
 import com.lumina.stream.data.formatClock
 import com.lumina.stream.data.formatCountdown
+import com.lumina.stream.ui.LocalIsTv
+import com.lumina.stream.ui.tvFocusRing
 import com.lumina.stream.ui.theme.LuminaColors
 import kotlinx.coroutines.delay
 import java.io.File
@@ -147,6 +158,8 @@ fun LuminaVideoPlayer(
     val context = LocalContext.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isTv = LocalIsTv.current
+    val playerFocusRequester = remember { FocusRequester() }
 
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -267,17 +280,21 @@ fun LuminaVideoPlayer(
             if (isFullscreen) {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                activity.requestedOrientation = if (portraitFullscreen) {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (!isTv) {
+                    activity.requestedOrientation = if (portraitFullscreen) {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
                 }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 if (!isPlaying) {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (!isTv) {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
         }
         onDispose {
@@ -294,7 +311,9 @@ fun LuminaVideoPlayer(
             activity?.window?.let { w ->
                 WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
                 w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (!isTv) {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
             latestOnProgress(currentItem.slug, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
@@ -305,6 +324,9 @@ fun LuminaVideoPlayer(
     BackHandler(enabled = isFullscreen) {
         portraitFullscreen = false
         onFullscreenChange(false)
+        if (isTv) {
+            onBack()
+        }
     }
 
     // Lifecycle pause/resume handling
@@ -515,11 +537,99 @@ fun LuminaVideoPlayer(
         }
     }
 
-    val containerMod = if (isFullscreen) {
+    // Auto-focus the player on Android TV so remote media/D-pad keys work immediately
+    LaunchedEffect(isTv, item.slug, isFullscreen) {
+        if (isTv && errorMsg == null && quotaBlock == null) {
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
+
+    val containerMod = (if (isFullscreen) {
         modifier.fillMaxSize().background(Color.Black)
     } else {
         modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
-    }
+    })
+        .focusRequester(playerFocusRequester)
+        .focusable()
+        .onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            fun seekBy(deltaMs: Long) {
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
+                exoPlayer.seekTo(target)
+                currentMs = target
+                seekFlash = if (deltaMs < 0L) "-10s" else "+10s"
+                hideTrigger += 1
+            }
+            when (ev.key) {
+                Key.MediaPlayPause, Key.Spacebar -> {
+                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    controlsVisible = true
+                    hideTrigger += 1
+                    true
+                }
+                Key.MediaPlay -> {
+                    exoPlayer.play()
+                    controlsVisible = true
+                    hideTrigger += 1
+                    true
+                }
+                Key.MediaPause -> {
+                    exoPlayer.pause()
+                    controlsVisible = true
+                    hideTrigger += 1
+                    true
+                }
+                Key.MediaRewind -> {
+                    seekBy(-10_000L)
+                    true
+                }
+                Key.MediaFastForward -> {
+                    seekBy(10_000L)
+                    true
+                }
+                Key.MediaNext -> {
+                    if (hasNext) {
+                        onNext()
+                        true
+                    } else false
+                }
+                Key.MediaPrevious -> {
+                    if (hasPrev) {
+                        onPrev()
+                        true
+                    } else false
+                }
+                Key.DirectionLeft -> {
+                    if (!controlsVisible && errorMsg == null && quotaBlock == null) {
+                        seekBy(-10_000L)
+                        true
+                    } else false
+                }
+                Key.DirectionRight -> {
+                    if (!controlsVisible && errorMsg == null && quotaBlock == null) {
+                        seekBy(10_000L)
+                        true
+                    } else false
+                }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                    if (!controlsVisible && errorMsg == null && quotaBlock == null) {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        controlsVisible = true
+                        hideTrigger += 1
+                        true
+                    } else false
+                }
+                Key.DirectionUp, Key.DirectionDown -> {
+                    if (!controlsVisible && errorMsg == null && quotaBlock == null) {
+                        controlsVisible = true
+                        hideTrigger += 1
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
 
     Box(modifier = containerMod) {
         AndroidView(
@@ -653,11 +763,14 @@ fun LuminaVideoPlayer(
                             if (isFullscreen) {
                                 portraitFullscreen = false
                                 onFullscreenChange(false)
+                                if (isTv) onBack()
                             } else {
                                 onBack()
                             }
                         },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier
+                            .tvFocusRing(CircleShape, borderWidth = 2.dp)
+                            .size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -702,7 +815,7 @@ fun LuminaVideoPlayer(
                         )
                     }
 
-                    if (isFullscreen) {
+                    if (isFullscreen && !isTv) {
                         IconButton(onClick = { portraitFullscreen = !portraitFullscreen }, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.ScreenRotation,
@@ -735,14 +848,13 @@ fun LuminaVideoPlayer(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .tvFocusRing(CircleShape, borderWidth = 2.5.dp, scaleOnFocus = 1.08f)
                         .size(64.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.6f))
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                hideTrigger += 1
-                            }
+                        .clickable {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            hideTrigger += 1
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -856,7 +968,10 @@ fun LuminaVideoPlayer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasPrev) {
-                            IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                onClick = onPrev,
+                                modifier = Modifier.tvFocusRing(CircleShape, borderWidth = 2.dp).size(32.dp)
+                            ) {
                                 Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
@@ -865,7 +980,7 @@ fun LuminaVideoPlayer(
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                 hideTrigger += 1
                             },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.tvFocusRing(CircleShape, borderWidth = 2.dp).size(34.dp)
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -875,7 +990,10 @@ fun LuminaVideoPlayer(
                             )
                         }
                         if (hasNext) {
-                            IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                onClick = onNext,
+                                modifier = Modifier.tvFocusRing(CircleShape, borderWidth = 2.dp).size(32.dp)
+                            ) {
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
@@ -898,7 +1016,8 @@ fun LuminaVideoPlayer(
                                 hideTrigger += 1
                             },
                             shape = RoundedCornerShape(7.dp),
-                            color = if (clarity4kEnabled) LuminaColors.Ruby.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f)
+                            color = if (clarity4kEnabled) LuminaColors.Ruby.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(7.dp), borderWidth = 2.dp)
                         ) {
                             Text(
                                 text = if (clarity4kEnabled) "4K" else "HD",
@@ -919,7 +1038,8 @@ fun LuminaVideoPlayer(
                                 hideTrigger += 1
                             },
                             shape = RoundedCornerShape(7.dp),
-                            color = Color.White.copy(alpha = 0.14f)
+                            color = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(7.dp), borderWidth = 2.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -939,7 +1059,7 @@ fun LuminaVideoPlayer(
                                 zoomMode = !zoomMode
                                 hideTrigger += 1
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.tvFocusRing(CircleShape, borderWidth = 2.dp).size(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AspectRatio,
@@ -949,25 +1069,27 @@ fun LuminaVideoPlayer(
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(2.dp))
+                        if (!isTv) {
+                            Spacer(modifier = Modifier.width(2.dp))
 
-                        // Single prominent Fullscreen toggle
-                        IconButton(
-                            onClick = {
-                                if (isFullscreen) portraitFullscreen = false
-                                onFullscreenChange(!isFullscreen)
-                            },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(LuminaColors.Ruby.copy(alpha = 0.85f))
-                        ) {
-                            Icon(
-                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = "Fullscreen",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
+                            // Single prominent Fullscreen toggle (Mobile only — TV runs fullscreen)
+                            IconButton(
+                                onClick = {
+                                    if (isFullscreen) portraitFullscreen = false
+                                    onFullscreenChange(!isFullscreen)
+                                },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(LuminaColors.Ruby.copy(alpha = 0.85f))
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = "Fullscreen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1020,7 +1142,8 @@ fun LuminaVideoPlayer(
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = { retryCount += 1 },
-                        colors = ButtonDefaults.buttonColors(containerColor = LuminaColors.CtaBg, contentColor = LuminaColors.CtaInk)
+                        colors = ButtonDefaults.buttonColors(containerColor = LuminaColors.CtaBg, contentColor = LuminaColors.CtaInk),
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(50), borderWidth = 2.5.dp)
                     ) {
                         Text("Recheck Status", fontWeight = FontWeight.Bold)
                     }
@@ -1047,7 +1170,8 @@ fun LuminaVideoPlayer(
                             errorMsg = null
                             retryCount += 1
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = LuminaColors.CtaBg, contentColor = LuminaColors.CtaInk)
+                        colors = ButtonDefaults.buttonColors(containerColor = LuminaColors.CtaBg, contentColor = LuminaColors.CtaInk),
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(50), borderWidth = 2.5.dp)
                     ) {
                         Text("Retry", fontWeight = FontWeight.Bold)
                     }

@@ -87,6 +87,7 @@ fun HomeScreen(
     onSyncNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTv = LocalIsTv.current
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -118,7 +119,9 @@ fun HomeScreen(
     }
 
     val showShelves = selectedCategory == "All" && searchQuery.isBlank()
-    val gridRows = remember(filteredShows) { filteredShows.chunked(2) }
+    val gridCols = if (isTv) 4 else 2
+    val hPad = if (isTv) 36.dp else 14.dp
+    val gridRows = remember(filteredShows, gridCols) { filteredShows.chunked(gridCols) }
 
     Column(
         modifier = modifier
@@ -130,7 +133,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(LuminaColors.BgGlass)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = hPad, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
@@ -171,6 +174,7 @@ fun HomeScreen(
             IconButton(
                 onClick = { searchOpen = !searchOpen },
                 modifier = Modifier
+                    .tvFocusRing(CircleShape, borderWidth = 2.dp)
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(LuminaColors.BgSurface)
@@ -187,6 +191,7 @@ fun HomeScreen(
                 onClick = onSyncNow,
                 enabled = !isSyncing,
                 modifier = Modifier
+                    .tvFocusRing(CircleShape, borderWidth = 2.dp)
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(LuminaColors.BgSurface)
@@ -224,14 +229,14 @@ fun HomeScreen(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = hPad, vertical = 6.dp)
             )
         }
 
         // Ultra-smooth single LazyColumn (zero nested vertical scroll!)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = if (isTv) 40.dp else 104.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Announcement Banner
@@ -244,7 +249,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
+                            .padding(horizontal = hPad)
                             .clip(RoundedCornerShape(12.dp))
                             .background(LuminaColors.Ruby.copy(alpha = 0.16f))
                             .border(1.dp, LuminaColors.Ruby.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
@@ -259,14 +264,18 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                            .height(340.dp)
+                            .padding(horizontal = hPad)
+                            .height(if (isTv) 290.dp else 340.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .border(1.dp, LuminaColors.Border, RoundedCornerShape(22.dp))
-                            .clickable { onPlayShow(heroShow) }
+                            .then(if (isTv) Modifier else Modifier.clickable { onPlayShow(heroShow) })
                     ) {
                         AsyncImage(
-                            model = heroShow.poster.ifBlank { heroShow.banner },
+                            model = if (isTv) {
+                                heroShow.banner.ifBlank { heroShow.poster }
+                            } else {
+                                heroShow.poster.ifBlank { heroShow.banner }
+                            },
                             contentDescription = heroShow.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -286,10 +295,10 @@ fun HomeScreen(
                         )
                         Column(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
+                                .align(if (isTv) Alignment.BottomStart else Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(if (isTv) 26.dp else 18.dp),
+                            horizontalAlignment = if (isTv) Alignment.Start else Alignment.CenterHorizontally
                         ) {
                             Text(
                                 text = heroShow.primaryItem.heroBadge.ifBlank { "FEATURED" }.uppercase(),
@@ -306,7 +315,7 @@ fun HomeScreen(
                                 text = heroShow.title,
                                 fontFamily = OutfitFamily,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 24.sp,
+                                fontSize = if (isTv) 30.sp else 24.sp,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -318,7 +327,7 @@ fun HomeScreen(
                                     heroShow.quality.ifBlank { null }
                                 ).joinToString(" • "),
                                 color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 12.sp
+                                fontSize = if (isTv) 13.sp else 12.sp
                             )
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -329,7 +338,8 @@ fun HomeScreen(
                                         contentColor = LuminaColors.CtaInk
                                     ),
                                     shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
+                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(50), borderWidth = 2.5.dp, scaleOnFocus = 1.05f)
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -339,6 +349,7 @@ fun HomeScreen(
                                 IconButton(
                                     onClick = { onToggleBookmark(heroShow) },
                                     modifier = Modifier
+                                        .tvFocusRing(CircleShape, borderWidth = 2.5.dp)
                                         .size(44.dp)
                                         .clip(CircleShape)
                                         .background(Color.White.copy(alpha = 0.16f))
@@ -358,7 +369,7 @@ fun HomeScreen(
             // Category Pills Rail
             item(key = "categories", contentType = "pills") {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    contentPadding = PaddingValues(horizontal = hPad),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(categories, key = { it }) { cat ->
@@ -367,12 +378,13 @@ fun HomeScreen(
                             onClick = { onCategoryChange(cat) },
                             shape = RoundedCornerShape(50),
                             color = if (active) LuminaColors.Ruby else LuminaColors.BgSurface,
-                            border = if (active) null else androidx.compose.foundation.BorderStroke(1.dp, LuminaColors.Border)
+                            border = if (active) null else androidx.compose.foundation.BorderStroke(1.dp, LuminaColors.Border),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(50), borderWidth = 2.dp)
                         ) {
                             Text(
                                 text = cat,
                                 color = if (active) Color.White else LuminaColors.InkSoft,
-                                fontSize = 12.sp,
+                                fontSize = if (isTv) 13.sp else 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp)
                             )
@@ -384,17 +396,19 @@ fun HomeScreen(
             // Continue Watching Rail
             if (continueItems.isNotEmpty() && searchQuery.isBlank()) {
                 item(key = "cw_head", contentType = "head") {
-                    SectionHeader("Continue Watching", "${continueItems.size}")
+                    SectionHeader("Continue Watching", "${continueItems.size}", hPad)
                 }
                 item(key = "cw_rail", contentType = "rail") {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (isTv) 16.dp else 12.dp)
                     ) {
                         items(continueItems, key = { it.second.slug }) { (show, ep, entry) ->
                             Column(
                                 modifier = Modifier
-                                    .width(210.dp)
+                                    .width(if (isTv) 250.dp else 210.dp)
+                                    .tvFocusRing(RoundedCornerShape(14.dp), borderWidth = 2.5.dp, scaleOnFocus = if (isTv) 1.04f else 1f)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { onPlayItem(ep, entry.currentTimeMs) }
                             ) {
                                 Box(
@@ -411,16 +425,18 @@ fun HomeScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    IconButton(
-                                        onClick = { onRemoveContinue(ep.slug) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.72f))
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(13.dp))
+                                    if (!isTv) {
+                                        IconButton(
+                                            onClick = { onRemoveContinue(ep.slug) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.72f))
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(13.dp))
+                                        }
                                     }
                                     LinearProgressIndicator(
                                         progress = { entry.percent },
@@ -439,12 +455,14 @@ fun HomeScreen(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                                 Text(
                                     text = "${formatClock((entry.durationMs - entry.currentTimeMs).coerceAtLeast(0L))} left",
                                     color = LuminaColors.InkMuted,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                                 )
                             }
                         }
@@ -456,17 +474,18 @@ fun HomeScreen(
             item(key = "explore_head", contentType = "head") {
                 SectionHeader(
                     title = if (selectedCategory == "All") siteConfig.exploreHeading else selectedCategory,
-                    badge = "${filteredShows.size}"
+                    badge = "${filteredShows.size}",
+                    hPad = hPad
                 )
             }
 
-            // Smooth 2-column poster rows
+            // Smooth adaptive poster rows (2 cols on mobile, 4 cols on Android TV)
             items(gridRows, key = { row -> row.joinToString("_") { it.id } }, contentType = { "grid_row" }) { row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = hPad),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 18.dp else 12.dp)
                 ) {
                     row.forEach { show ->
                         PosterGridCard(
@@ -476,10 +495,13 @@ fun HomeScreen(
                             progress = progressMap[show.primaryItem.slug],
                             onPlay = { onPlayShow(show) },
                             onToggleSave = { onToggleBookmark(show) },
+                            isTv = isTv,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                    repeat((gridCols - row.size).coerceAtLeast(0)) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
 
@@ -502,11 +524,11 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, badge: String) {
+private fun SectionHeader(title: String, badge: String, hPad: androidx.compose.ui.unit.Dp = 14.dp) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = hPad),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -534,9 +556,15 @@ fun PosterGridCard(
     progress: WatchProgressEntry?,
     onPlay: () -> Unit,
     onToggleSave: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isTv: Boolean = false
 ) {
-    Column(modifier = modifier.clickable(onClick = onPlay)) {
+    Column(
+        modifier = modifier
+            .tvFocusRing(RoundedCornerShape(16.dp), borderWidth = 2.5.dp, scaleOnFocus = if (isTv) 1.04f else 1f)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onPlay)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -585,21 +613,23 @@ fun PosterGridCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
-            IconButton(
-                onClick = onToggleSave,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.68f))
-            ) {
-                Icon(
-                    imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                    contentDescription = "Save",
-                    tint = if (isSaved) LuminaColors.Emerald else Color.White,
-                    modifier = Modifier.size(15.dp)
-                )
+            if (!isTv) {
+                IconButton(
+                    onClick = onToggleSave,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f))
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = "Save",
+                        tint = if (isSaved) LuminaColors.Emerald else Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
             if (progress != null && progress.percent > 0.02f) {
                 LinearProgressIndicator(
@@ -617,17 +647,19 @@ fun PosterGridCard(
         Text(
             text = show.title,
             color = LuminaColors.Ink,
-            fontSize = 13.sp,
+            fontSize = if (isTv) 14.sp else 13.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = if (isTv) 4.dp else 0.dp)
         )
         Text(
             text = if (show.isSeries) show.subtitle else listOfNotNull(show.category, show.primaryItem.year.ifBlank { null }).joinToString(" • "),
             color = LuminaColors.InkMuted,
             fontSize = 11.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = if (isTv) 4.dp else 0.dp, vertical = if (isTv) 2.dp else 0.dp)
         )
     }
 }
