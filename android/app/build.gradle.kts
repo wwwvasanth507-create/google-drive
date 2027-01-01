@@ -32,8 +32,8 @@ android {
         applicationId = "com.lumina.stream"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.2.0"
+        versionCode = 5
+        versionName = "2.2.1"
 
         buildConfigField("String", "SITE_BASE_URL", "\"https://vk.720725115113.workers.dev\"")
 

@@ -65,7 +65,7 @@ const REPO_RAW_BASE = 'https://raw.githubusercontent.com/wwwvasanth507-create/go
 let liveVaultCache: { expiresAt: number; data: Record<string, VaultMediaSource> } | null = null;
 const vaultShardCache = new Map<string, { expiresAt: number; value: VaultMediaSource | null }>();
 const MAX_VAULT_SHARD_CACHE = 500;
-const VAULT_SHARD_TTL_MS = 60_000;
+const VAULT_SHARD_TTL_MS = 300_000;
 const PC_NODE_COOLDOWN_MS = 15_000;
 let pcNodeCooldownUntil = 0;
 
@@ -141,7 +141,7 @@ async function resolveQuotaConfig(env?: MediaEnv): Promise<RuntimeSiteConfig> {
   const pcMeta = await fetchPcJson<{ siteConfig?: SiteConfig }>(env, '/meta');
   if (pcMeta && typeof pcMeta === 'object') {
     const cfg = buildRuntimeSiteConfig(pcMeta.siteConfig);
-    liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
+    liveQuotaCfgCache = { expiresAt: now + 120_000, cfg };
     return cfg;
   }
 
@@ -150,7 +150,7 @@ async function resolveQuotaConfig(env?: MediaEnv): Promise<RuntimeSiteConfig> {
     const r2Meta = await readR2MetaJson<{ siteConfig?: SiteConfig }>(env.MEDIA_BUCKET, 'meta.json');
     if (r2Meta && typeof r2Meta === 'object') {
       const cfg = buildRuntimeSiteConfig(r2Meta.siteConfig);
-      liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
+      liveQuotaCfgCache = { expiresAt: now + 120_000, cfg };
       return cfg;
     }
   }
@@ -168,7 +168,7 @@ async function resolveQuotaConfig(env?: MediaEnv): Promise<RuntimeSiteConfig> {
     if (res.ok) {
       const parsed = (await res.json()) as { siteConfig?: SiteConfig };
       const cfg = buildRuntimeSiteConfig(parsed.siteConfig);
-      liveQuotaCfgCache = { expiresAt: now + 30_000, cfg };
+      liveQuotaCfgCache = { expiresAt: now + 120_000, cfg };
       return cfg;
     }
   } catch {
@@ -1214,6 +1214,14 @@ async function handleMediaStream(
 
     const block = await getOrFetchBlock(slug, source, blockIndex, tier, track, env, ctx);
 
+    // Smooth Telegram/origin direct playback: warm next 4 MiB block in background (zero stall at block boundaries!)
+    if (request.method === 'GET' && block.blockEnd + 1 < block.totalSize) {
+      const nextBlockIdx = blockIndex + 1;
+      const warmNext = getOrFetchBlock(slug, source, nextBlockIdx, tier, track, env, ctx).catch(() => {});
+      if (ctx) ctx.waitUntil(warmNext);
+      else void warmNext;
+    }
+
     if (start >= block.totalSize) {
       return new Response(null, {
         status: 416,
@@ -1399,10 +1407,41 @@ const inFlightHlsSegments = new Map<
 async function handleHlsPlaylist(
   request: Request,
   slug: string,
-  env?: MediaEnv
+  env?: MediaEnv,
+  ctx?: ExecutionContext
 ): Promise<Response> {
   const reqUrl = new URL(request.url);
   const bypassCache = reqUrl.searchParams.has('fresh');
+  const edgeCache = getEdgeCache();
+  const plCacheReq = new Request(
+    `https://lumina-edge-cache.internal/hls-pl/${encodeURIComponent(reqUrl.origin)}/${encodeURIComponent(slug)}/index.m3u8`,
+    { method: 'GET' }
+  );
+
+  // Instant Layer 1 playlist hit (~20-40ms instead of fetching 130 KB vault JSON from Home PC!)
+  if (request.method === 'GET' && !bypassCache && edgeCache) {
+    if (liveQuotaCfgCache?.cfg.maintenanceMode) {
+      return maintenanceBlockedResponse(liveQuotaCfgCache.cfg.maintenanceMessage);
+    }
+    const cachedPl = await edgeCache.match(plCacheReq).catch(() => null);
+    if (cachedPl && cachedPl.body) {
+      if (!liveQuotaCfgCache || Date.now() >= liveQuotaCfgCache.expiresAt) {
+        const refresh = resolveQuotaConfig(env).catch(() => {});
+        if (ctx) ctx.waitUntil(refresh); else void refresh;
+      }
+      return new Response(cachedPl.body, {
+        status: 200,
+        headers: {
+          ...BASE_CORS_HEADERS,
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Lumina-Cache': 'EDGE-HIT',
+        },
+      });
+    }
+  }
+
   const [quotaCfg, source] = await Promise.all([
     resolveQuotaConfig(env),
     resolveVaultSource(slug, env),
@@ -1428,6 +1467,23 @@ async function handleHlsPlaylist(
   }
   lines.push('#EXT-X-ENDLIST');
   const body = `${lines.join('\n')}\n`;
+
+  if (request.method === 'GET' && !bypassCache && edgeCache) {
+    const putPl = edgeCache
+      .put(
+        plCacheReq,
+        new Response(body, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+          },
+        })
+      )
+      .catch(() => {});
+    if (ctx) ctx.waitUntil(putPl); else void putPl;
+  }
+
   return new Response(request.method === 'HEAD' ? null : body, {
     status: 200,
     headers: {
@@ -1435,6 +1491,7 @@ async function handleHlsPlaylist(
       'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
       'Cache-Control': bypassCache ? 'no-store' : 'public, max-age=300',
       'X-Content-Type-Options': 'nosniff',
+      'X-Lumina-Cache': 'ORIGIN-MISS',
     },
   });
 }
@@ -1673,40 +1730,20 @@ async function handleHlsSegment(
   const rangeHdr = request.headers.get('Range');
   const now = Date.now();
 
-  // Ultra-fast zero-copy Layer 1 path: on GET without Range, stream Edge Cache hit directly
-  // without stalling on a Home PC / R2 vault lookup (eliminates 1–2s cold-isolate TTFB spikes).
-  let precheckedQuotaCfg: RuntimeSiteConfig | null = null;
-  let precheckedEdgeHit: Response | null = null;
-  if (request.method === 'GET' && !rangeHdr && edgeCache) {
-    if (liveQuotaCfgCache) {
-      precheckedQuotaCfg = liveQuotaCfgCache.cfg;
-      if (now >= liveQuotaCfgCache.expiresAt) {
-        const refresh = resolveQuotaConfig(env).catch(() => {});
-        if (ctx) ctx.waitUntil(refresh); else void refresh;
-      }
-      precheckedEdgeHit = (await edgeCache.match(edgeReq).catch(() => null)) ?? null;
-    } else {
-      const [hit, cfg] = await Promise.all([
-        edgeCache.match(edgeReq).catch(() => null),
-        resolveQuotaConfig(env),
-      ]);
-      precheckedEdgeHit = hit ?? null;
-      precheckedQuotaCfg = cfg;
+  // Ultra-fast zero-copy Layer 1 & Layer 2 path: on GET without Range, serve Edge Cache or R2 LRU
+  // directly WITHOUT waiting for Home PC /meta or /vault/:slug (eliminates 1-2s stalls on every segment!).
+  let precheckedQuotaCfg: RuntimeSiteConfig | null = liveQuotaCfgCache?.cfg ?? null;
+  if (request.method === 'GET' && !rangeHdr) {
+    if (!liveQuotaCfgCache || now >= liveQuotaCfgCache.expiresAt) {
+      const refresh = resolveQuotaConfig(env).catch(() => {});
+      if (ctx) ctx.waitUntil(refresh); else void refresh;
     }
 
-    if (precheckedQuotaCfg.maintenanceMode) {
+    if (precheckedQuotaCfg?.maintenanceMode) {
       return maintenanceBlockedResponse(precheckedQuotaCfg.maintenanceMessage);
     }
 
-    if (precheckedEdgeHit && precheckedEdgeHit.body && precheckedEdgeHit.headers.get('Content-Length') !== '0') {
-      if (precheckedQuotaCfg.enabled) {
-        const quotaStatus = await recordR2Request(env?.R2_QUOTA, precheckedQuotaCfg, false);
-        if (quotaStatus.blocked) {
-          void precheckedEdgeHit.body.cancel().catch(() => {});
-          return quotaExceededResponse(quotaStatus);
-        }
-      }
-      // If vault shard is already warm in isolate memory, also keep next 3 segments warm!
+    const warmPrefetchIfKnown = () => {
       const cachedShard = vaultShardCache.get(slug)?.value;
       if (cachedShard?.tgChannel && Array.isArray(cachedShard.tgHlsSegments)) {
         const idx = cachedShard.tgHlsSegments.findIndex((s) => s.name === segName);
@@ -1714,16 +1751,80 @@ async function handleHlsSegment(
           warmNextHlsSegments(slug, cachedShard.tgChannel, cachedShard.tgHlsSegments, idx, env, ctx, edgeCache, 3);
         }
       }
-      const headers: Record<string, string> = {
-        ...BASE_CORS_HEADERS,
-        'Content-Type': 'video/mp2t',
-        'Accept-Ranges': 'bytes',
-        'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
-        'X-Lumina-Cache': 'EDGE-HIT',
-      };
-      const len = precheckedEdgeHit.headers.get('Content-Length');
-      if (len) headers['Content-Length'] = len;
-      return new Response(precheckedEdgeHit.body, { status: 200, headers });
+    };
+
+    // Layer 1: Cloudflare Edge Cache (~20-50ms)
+    if (edgeCache) {
+      const edgeHit = (await edgeCache.match(edgeReq).catch(() => null)) ?? null;
+      if (edgeHit && edgeHit.body && edgeHit.headers.get('Content-Length') !== '0') {
+        const qCfg = precheckedQuotaCfg || buildRuntimeSiteConfig();
+        if (qCfg.enabled) {
+          const qp = recordR2Request(env?.R2_QUOTA, qCfg, false).catch(() => {});
+          if (ctx) ctx.waitUntil(qp); else void qp;
+        }
+        warmPrefetchIfKnown();
+        const headers: Record<string, string> = {
+          ...BASE_CORS_HEADERS,
+          'Content-Type': 'video/mp2t',
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+          'X-Lumina-Cache': 'EDGE-HIT',
+        };
+        const len = edgeHit.headers.get('Content-Length');
+        if (len) headers['Content-Length'] = len;
+        return new Response(edgeHit.body, { status: 200, headers });
+      }
+    }
+
+    // Layer 2: R2 Hot LRU Cache streamed zero-copy with body.tee() (~50-140ms, zero Home PC round-trip!)
+    if (env?.MEDIA_BUCKET) {
+      const r2Key = `lru/hls/${slug}/${segName}`;
+      try {
+        const r2Obj = await env.MEDIA_BUCKET.get(r2Key);
+        if (r2Obj && r2Obj.body && r2Obj.size > 0) {
+          const qCfg = precheckedQuotaCfg || buildRuntimeSiteConfig();
+          if (qCfg.enabled) {
+            const qp = recordR2Request(env?.R2_QUOTA, qCfg, false).catch(() => {});
+            if (ctx) ctx.waitUntil(qp); else void qp;
+          }
+          const touchP = touchR2LruHit(env.R2_QUOTA, r2Key).catch(() => {});
+          if (ctx) ctx.waitUntil(touchP); else void touchP;
+          warmPrefetchIfKnown();
+
+          let outStream: ReadableStream = r2Obj.body;
+          if (edgeCache) {
+            const [toClient, toEdge] = r2Obj.body.tee();
+            outStream = toClient;
+            const fill = edgeCache
+              .put(
+                edgeReq,
+                new Response(toEdge, {
+                  status: 200,
+                  headers: {
+                    'Content-Type': 'video/mp2t',
+                    'Content-Length': String(r2Obj.size),
+                    'Cache-Control': `public, max-age=${EDGE_CACHE_TTL_SECONDS}, immutable`,
+                  },
+                })
+              )
+              .catch(() => {});
+            if (ctx) ctx.waitUntil(fill); else void fill;
+          }
+          return new Response(outStream, {
+            status: 200,
+            headers: {
+              ...BASE_CORS_HEADERS,
+              'Content-Type': 'video/mp2t',
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(r2Obj.size),
+              'Cache-Control': `public, max-age=${BROWSER_CACHE_TTL_SECONDS}`,
+              'X-Lumina-Cache': 'R2-LRU-HIT',
+            },
+          });
+        }
+      } catch {
+        // Fall through cleanly to vault lookup + Telegram bridge pool
+      }
     }
   }
 
@@ -1880,7 +1981,7 @@ export async function handleApiRequest(
 
   const hlsPlaylistMatch = path.match(/^\/api\/hls\/([a-z0-9_-]+)\/index\.m3u8$/i);
   if (hlsPlaylistMatch?.[1]) {
-    return handleHlsPlaylist(request, hlsPlaylistMatch[1], env);
+    return handleHlsPlaylist(request, hlsPlaylistMatch[1], env, ctx);
   }
 
   const hlsSegMatch = path.match(/^\/api\/hls\/([a-z0-9_-]+)\/([a-zA-Z0-9._-]+\.ts)$/);

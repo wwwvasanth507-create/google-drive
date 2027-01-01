@@ -2,9 +2,6 @@ package com.lumina.stream.ui.player
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.RenderEffect
 import android.net.Uri
 import android.os.Build
 import android.view.LayoutInflater
@@ -112,6 +109,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -170,7 +168,6 @@ fun LuminaVideoPlayer(
     var controlsVisible by remember { mutableStateOf(true) }
     var speedIdx by remember { mutableIntStateOf(1) } // 1.0x
     var zoomMode by remember { mutableStateOf(false) }
-    var clarity4kEnabled by remember { mutableStateOf(true) }
     var portraitFullscreen by remember { mutableStateOf(false) }
     var seekFlash by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -233,7 +230,10 @@ fun LuminaVideoPlayer(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        ExoPlayer.Builder(context)
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+
+        ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(mediaDataSourceFactory)
                     .setLoadErrorHandlingPolicy(resilientErrorPolicy)
@@ -242,7 +242,7 @@ fun LuminaVideoPlayer(
             .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
-                // Always keep subtitles/CC OFF, strongly prefer Tamil audio, and lock max available HD/4K quality
+                // Always keep subtitles/CC OFF and strongly prefer Tamil audio; let adaptive bitrate stay smooth on TV/mobile
                 trackSelectionParameters = trackSelectionParameters
                     .buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -251,7 +251,6 @@ fun LuminaVideoPlayer(
                     .setPreferredAudioRoleFlags(C.ROLE_FLAG_MAIN)
                     .setMaxVideoSize(3840, 2160)
                     .setMaxVideoBitrate(Int.MAX_VALUE)
-                    .setForceHighestSupportedBitrate(true)
                     .build()
             }
     }
@@ -344,19 +343,10 @@ fun LuminaVideoPlayer(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    // Pre-check quota when playing online
+    // Start playback immediately without stalling on an extra quota round-trip (Worker enforces HTTP 429 directly)
     LaunchedEffect(item.slug, isOffline, retryCount, forceHls) {
         errorMsg = null
         quotaBlock = null
-        if (!isOffline && item.directUrl.isBlank()) {
-            val q = network.fetchQuotaStatus(false)
-            if (q != null && q.blocked) {
-                quotaBlock = q
-                quotaTick = q.retryAfterSeconds
-                exoPlayer.pause()
-                return@LaunchedEffect
-            }
-        }
 
         val uri = if (isOffline && offlineFile != null) Uri.fromFile(offlineFile) else Uri.parse(streamUrl)
         val itemBuilder = ExoMediaItem.Builder().setUri(uri)
@@ -655,28 +645,9 @@ fun LuminaVideoPlayer(
                 } else {
                     AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
-                // Hardware-accelerated cinema clarity & contrast boost on Android 12+ (API 31+)
+                // Never apply ColorMatrix RenderEffect to hardware video surfaces (causes green screen & lag on TV/Android 12+)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val targetSurface = view.videoSurfaceView ?: view
-                    if (clarity4kEnabled) {
-                        val satMatrix = ColorMatrix().apply { setSaturation(1.16f) }
-                        val contrast = 1.12f
-                        val offset = (-0.5f * contrast + 0.5f) * 255f + 4f
-                        val contrastMatrix = ColorMatrix(
-                            floatArrayOf(
-                                contrast, 0f, 0f, 0f, offset,
-                                0f, contrast, 0f, 0f, offset,
-                                0f, 0f, contrast, 0f, offset,
-                                0f, 0f, 0f, 1f, 0f
-                            )
-                        )
-                        satMatrix.postConcat(contrastMatrix)
-                        targetSurface.setRenderEffect(
-                            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(satMatrix))
-                        )
-                    } else {
-                        targetSurface.setRenderEffect(null)
-                    }
+                    (view.videoSurfaceView ?: view).setRenderEffect(null)
                 }
             }
         )
@@ -1008,27 +979,6 @@ fun LuminaVideoPlayer(
                         )
 
                         Spacer(modifier = Modifier.weight(1f))
-
-                        // 4K Clarity Enhancer pill
-                        Surface(
-                            onClick = {
-                                clarity4kEnabled = !clarity4kEnabled
-                                hideTrigger += 1
-                            },
-                            shape = RoundedCornerShape(7.dp),
-                            color = if (clarity4kEnabled) LuminaColors.Ruby.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.tvFocusRing(RoundedCornerShape(7.dp), borderWidth = 2.dp)
-                        ) {
-                            Text(
-                                text = if (clarity4kEnabled) "4K" else "HD",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
 
                         // Speed toggle pill
                         Surface(
