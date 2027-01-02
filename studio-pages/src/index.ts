@@ -1645,12 +1645,14 @@ export async function handleStudioApi(request: Request, env: StudioEnv): Promise
       if (cfg.pcNodeKey) fwdHeaders.set('X-Lumina-PC-Key', cfg.pcNodeKey);
       const ct = request.headers.get('Content-Type');
       if (ct) fwdHeaders.set('Content-Type', ct);
+      const cl = request.headers.get('Content-Length');
+      if (cl) fwdHeaders.set('Content-Length', cl);
       try {
         const res = await fetch(`${cfg.pcNodeUrl}${subPath}`, {
           method: request.method,
           headers: fwdHeaders,
           body: request.method === 'GET' || request.method === 'HEAD' || request.method === 'DELETE' ? undefined : request.body,
-          signal: AbortSignal.timeout(45_000),
+          signal: AbortSignal.timeout(180_000),
         });
         const text = await res.text();
         return new Response(text, {

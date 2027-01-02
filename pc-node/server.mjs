@@ -659,6 +659,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Keep HTTP sockets warm across parallel 16 MB / 32 MB HLS chunk uploads
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 70_000;
+server.requestTimeout = 300_000;
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[lumina-pc-node] Listening on http://0.0.0.0:${PORT} (${storageMode}) • data=${DATA_DIR}`);
   if (!NODE_KEY) {

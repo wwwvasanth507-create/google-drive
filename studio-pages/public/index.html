@@ -1080,7 +1080,24 @@
             <label>Tags (comma separated)</label>
             <input id="hlsTags" placeholder="Tamil, Action, 2026" />
           </div>
-          <div style="display:flex; align-items:flex-end;">
+          <div style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+            <div style="min-width:86px;">
+              <label>Chunk</label>
+              <select id="hlsChunkSize">
+                <option value="8">8 MB</option>
+                <option value="16" selected>16 MB</option>
+                <option value="32">32 MB</option>
+              </select>
+            </div>
+            <div style="min-width:86px;">
+              <label>Parallel</label>
+              <select id="hlsUploadConcurrency">
+                <option value="2">2× Fast</option>
+                <option value="4" selected>4× Turbo</option>
+                <option value="6">6× Max</option>
+                <option value="8">8× Ultra</option>
+              </select>
+            </div>
             <button class="btn-gold" type="button" id="hlsStartBtn" onclick="hlsSubmitJobs()">Send to Home PC Pipeline</button>
           </div>
         </div>
@@ -1581,6 +1598,12 @@ function switchTab(name) {
     const savedCh = localStorage.getItem('lumina_hls_tg_ch') || document.getElementById('tgChannelIdOut')?.value || '';
     const chInput = document.getElementById('hlsTgChannel');
     if (chInput && !chInput.value && savedCh && savedCh !== 'me') chInput.value = savedCh;
+    const savedChunkMb = localStorage.getItem('lumina_hls_chunk_mb');
+    const chunkSel = document.getElementById('hlsChunkSize');
+    if (chunkSel && savedChunkMb && ['8', '16', '32'].includes(savedChunkMb)) chunkSel.value = savedChunkMb;
+    const savedConc = localStorage.getItem('lumina_hls_parallel');
+    const concSel = document.getElementById('hlsUploadConcurrency');
+    if (concSel && savedConc && ['2', '4', '6', '8'].includes(savedConc)) concSel.value = savedConc;
     hlsStartPolling();
   } else {
     hlsStopPolling();
@@ -4156,6 +4179,43 @@ async function hlsDeleteJob(jobId) {
   }
 }
 
+function hlsFmtEta(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '0s';
+  const s = Math.ceil(sec);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `${m}m ${rem}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
+function hlsUploadChunkXhr(url, slice, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    xhr.timeout = 180000;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && typeof onProgress === 'function') {
+        onProgress(ev.loaded);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(xhr.responseText);
+      } else {
+        reject(new Error(`HTTP ${xhr.status}: ${(xhr.responseText || '').slice(0, 120)}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during chunk upload'));
+    xhr.ontimeout = () => reject(new Error('Chunk upload timed out (180s)'));
+    xhr.onabort = () => reject(new Error('Chunk upload aborted'));
+    xhr.send(slice);
+  });
+}
+
 async function hlsSubmitJobs() {
   const input = document.getElementById('hlsFiles');
   const files = Array.from(input?.files || []);
@@ -4170,13 +4230,29 @@ async function hlsSubmitJobs() {
   }
   localStorage.setItem('lumina_hls_tg_ch', tgChannel);
 
+  const chunkMbEl = document.getElementById('hlsChunkSize');
+  const concEl = document.getElementById('hlsUploadConcurrency');
+  const chunkMb = Math.max(4, Math.min(32, Number(chunkMbEl?.value || localStorage.getItem('lumina_hls_chunk_mb') || 16)));
+  const concurrency = Math.max(1, Math.min(8, Number(concEl?.value || localStorage.getItem('lumina_hls_parallel') || 4)));
+  localStorage.setItem('lumina_hls_chunk_mb', String(chunkMb));
+  localStorage.setItem('lumina_hls_parallel', String(concurrency));
+
   const btn = document.getElementById('hlsStartBtn');
   const barWrap = document.getElementById('hlsSendBarWrap');
   const bar = document.getElementById('hlsSendBar');
   btn.disabled = true;
   barWrap.classList.remove('hidden');
 
-  const CHUNK_SIZE = 4 * 1024 * 1024;
+  let wakeLock = null;
+  try {
+    if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+      wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {
+    // Ignore wakeLock errors on unsupported browsers
+  }
+
+  const CHUNK_SIZE = chunkMb * 1024 * 1024;
   try {
     for (let fIdx = 0; fIdx < files.length; fIdx++) {
       const file = files[fIdx];
@@ -4207,34 +4283,92 @@ async function hlsSubmitJobs() {
         throw new Error(created.error || 'Failed creating Home PC HLS job');
       }
 
-      // Stream file in safe 4 MB chunks directly to Home PC (never directly to Telegram!)
-      let offset = 0;
-      while (offset < file.size) {
-        const end = Math.min(file.size, offset + CHUNK_SIZE);
-        const slice = file.slice(offset, end);
-        let ok = false;
-        for (let retry = 1; retry <= 4; retry++) {
-          const chRes = await fetch(`/api/pc-hls/jobs/${encodeURIComponent(created.jobId)}/chunk?offset=${offset}`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: slice,
-          });
-          if (chRes.ok) { ok = true; break; }
-          await new Promise((r) => setTimeout(r, retry * 1500));
-        }
-        if (!ok) throw new Error(`Chunk upload failed at ${fmtSizeBytes(offset)} for "${baseTitle}"`);
-        offset = end;
-        const pct = Math.min(100, Math.round((offset / Math.max(1, file.size)) * 100));
-        bar.style.width = `${pct}%`;
-        showToast('hlsStatusToast', `Sending "${baseTitle}" to Home PC — ${pct}% (${fmtSizeBytes(offset)} / ${fmtSizeBytes(file.size)})`);
+      // Build chunk list and upload in parallel worker pool (real-time XHR progress + speed + ETA!)
+      const chunks = [];
+      for (let off = 0, idx = 0; off < file.size; off += CHUNK_SIZE, idx++) {
+        chunks.push({ idx, offset: off, end: Math.min(file.size, off + CHUNK_SIZE) });
       }
+      const totalBytes = Math.max(1, file.size);
+      const doneBytes = new Map();
+      const inFlightBytes = new Map();
+      const samples = [{ t: performance.now(), b: 0 }];
+      let nextPtr = 0;
+      let firstErr = null;
+      let lastPaint = 0;
+
+      const paintProgress = (force = false) => {
+        const now = performance.now();
+        if (!force && now - lastPaint < 180) return;
+        lastPaint = now;
+        let sent = 0;
+        for (const v of doneBytes.values()) sent += v;
+        for (const v of inFlightBytes.values()) sent += v;
+        sent = Math.min(totalBytes, sent);
+        samples.push({ t: now, b: sent });
+        const cutoff = now - 3500;
+        while (samples.length > 2 && samples[0].t < cutoff) samples.shift();
+        const dt = Math.max(0.1, (now - samples[0].t) / 1000);
+        const bps = Math.max(0, (sent - samples[0].b) / dt);
+        const mbps = bps / (1024 * 1024);
+        const remainBytes = Math.max(0, totalBytes - sent);
+        const etaTxt = bps > 1024 ? ` • ETA ${hlsFmtEta(remainBytes / bps)}` : '';
+        const pct = Math.min(100, Math.round((sent / totalBytes) * 100));
+        bar.style.width = `${pct}%`;
+        showToast(
+          'hlsStatusToast',
+          `Turbo Upload "${baseTitle}" — ${pct}% (${fmtSizeBytes(sent)} / ${fmtSizeBytes(totalBytes)}) • ${mbps.toFixed(1)} MB/s • ${concurrency}×${chunkMb}MB${etaTxt}`
+        );
+      };
+
+      const workerCount = Math.min(concurrency, chunks.length);
+      const runWorker = async () => {
+        while (!firstErr) {
+          const ptr = nextPtr++;
+          if (ptr >= chunks.length) break;
+          const ch = chunks[ptr];
+          const chLen = ch.end - ch.offset;
+          const slice = file.slice(ch.offset, ch.end);
+          const url = `/api/pc-hls/jobs/${encodeURIComponent(created.jobId)}/chunk?offset=${ch.offset}`;
+          let ok = false;
+          let lastChunkErr = null;
+          for (let retry = 1; retry <= 5; retry++) {
+            if (firstErr) break;
+            inFlightBytes.set(ch.idx, 0);
+            try {
+              await hlsUploadChunkXhr(url, slice, (loaded) => {
+                inFlightBytes.set(ch.idx, Math.min(chLen, loaded));
+                paintProgress(false);
+              });
+              inFlightBytes.delete(ch.idx);
+              doneBytes.set(ch.idx, chLen);
+              paintProgress(true);
+              ok = true;
+              break;
+            } catch (err) {
+              inFlightBytes.delete(ch.idx);
+              lastChunkErr = err;
+              if (/^HTTP (404|409|400):/.test(err?.message || '')) break;
+              await new Promise((r) => setTimeout(r, retry * 800));
+            }
+          }
+          if (!ok && !firstErr) {
+            firstErr = new Error(`Chunk ${ch.idx + 1}/${chunks.length} failed at ${fmtSizeBytes(ch.offset)} for "${baseTitle}": ${lastChunkErr?.message || 'upload failed'}`);
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+      if (firstErr) throw firstErr;
+      paintProgress(true);
 
       const finRes = await fetch(`/api/pc-hls/jobs/${encodeURIComponent(created.jobId)}/finalize-upload`, {
         method: 'POST',
         credentials: 'same-origin',
       });
-      if (!finRes.ok) throw new Error(`Failed finalizing "${baseTitle}" on Home PC`);
+      if (!finRes.ok) {
+        const finErr = await finRes.json().catch(() => ({}));
+        throw new Error(finErr.message || finErr.error || `Failed finalizing "${baseTitle}" on Home PC`);
+      }
       showToast('hlsStatusToast', `"${baseTitle}" queued on Home PC! FFmpeg → 10× Verify → TG → Live → Auto-Delete running.`, 'ok');
     }
     input.value = '';
@@ -4244,6 +4378,9 @@ async function hlsSubmitJobs() {
   } catch (err) {
     showToast('hlsStatusToast', `HLS pipeline submit failed: ${err?.message || err}`, 'err');
   } finally {
+    if (wakeLock) {
+      try { await wakeLock.release(); } catch {}
+    }
     btn.disabled = false;
   }
 }

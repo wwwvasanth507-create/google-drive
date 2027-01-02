@@ -6,7 +6,7 @@ import path from 'node:path';
 /**
  * LUMINA Home PC Lossless FFmpeg HLS Pipeline
  * Flow per video (inside dedicated folder lumina-data/hls-jobs/<Safe_Video_Title>/):
- *   1. Studio uploads video in 4 MB chunks + metadata (NOT directly to Telegram!)
+ *   1. Studio uploads video in parallel 16 MB chunks + metadata (NOT directly to Telegram!)
  *   2. FFmpeg converts to HLS (lossless -c copy first, fallback CRF 18 near-lossless)
  *   3. Strict 10-Point Verification Gate runs BEFORE uploading a single byte to Telegram
  *      - Any check fails -> wipes broken hls/ output & automatically re-runs FFmpeg!
@@ -86,6 +86,45 @@ let activeJobId = null;
 let activeChild = null;
 let loopRunning = false;
 let toolStatusCache = null;
+
+// Fast-path caches for parallel chunk uploads (zero directory scans / zero per-chunk fsync thrashing)
+const CHUNK_JOB_SAVE_INTERVAL_MS = 2500;
+const WRITE_COALESCE_BYTES = 1024 * 1024; // 1 MB write batches reduce libuv syscalls by ~16x
+const jobDirCache = new Map();
+const receivingJobsCache = new Map();
+const jobRangesMap = new Map();
+const lastChunkSaveMap = new Map();
+
+function mergeByteRange(ranges, start, end) {
+  if (!(end > start)) return ranges;
+  const list = ranges.slice();
+  list.push([start, end]);
+  list.sort((a, b) => a[0] - b[0]);
+  const merged = [list[0]];
+  for (let i = 1; i < list.length; i++) {
+    const prev = merged[merged.length - 1];
+    const cur = list[i];
+    if (cur[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], cur[1]);
+    } else {
+      merged.push(cur);
+    }
+  }
+  return merged;
+}
+
+function sumByteRanges(ranges) {
+  let total = 0;
+  for (const [s, e] of ranges) total += Math.max(0, e - s);
+  return total;
+}
+
+function clearUploadCaches(jobId) {
+  jobDirCache.delete(jobId);
+  receivingJobsCache.delete(jobId);
+  jobRangesMap.delete(jobId);
+  lastChunkSaveMap.delete(jobId);
+}
 
 function sanitizeFolderName(raw) {
   const clean = String(raw || 'video')
@@ -260,11 +299,24 @@ function jobDirForFolder(folderName) {
 
 function findJobDirById(jobId) {
   if (!hlsRoot || !fs.existsSync(hlsRoot)) return null;
+  const cachedDir = jobDirCache.get(jobId);
+  if (cachedDir) {
+    const cachedJob = receivingJobsCache.get(jobId) || readJsonSafe(path.join(cachedDir, 'job.json'));
+    if (cachedJob && cachedJob.id === jobId) {
+      return { dir: cachedDir, job: cachedJob };
+    }
+    jobDirCache.delete(jobId);
+    receivingJobsCache.delete(jobId);
+  }
   for (const ent of fs.readdirSync(hlsRoot, { withFileTypes: true })) {
     if (!ent.isDirectory()) continue;
-    const jPath = path.join(hlsRoot, ent.name, 'job.json');
+    const dir = path.join(hlsRoot, ent.name);
+    const jPath = path.join(dir, 'job.json');
     const job = readJsonSafe(jPath);
-    if (job && job.id === jobId) return { dir: path.join(hlsRoot, ent.name), job };
+    if (job && job.id === jobId) {
+      jobDirCache.set(jobId, dir);
+      return { dir, job };
+    }
   }
   return null;
 }
@@ -287,8 +339,17 @@ function listAllJobs() {
       if (!ent.isDirectory()) continue;
       const job = readJsonSafe(path.join(hlsRoot, ent.name, 'job.json'));
       if (job) {
+        const liveRanges = jobRangesMap.get(job.id);
+        const liveReceived = job.status === 'receiving' && liveRanges
+          ? sumByteRanges(liveRanges)
+          : job.receivedBytes;
+        const livePct = job.status === 'receiving' && job.totalBytes > 0
+          ? Math.min(100, Math.round((liveReceived / job.totalBytes) * 100))
+          : job.uploadToPcPct;
         jobs.push({
           ...job,
+          receivedBytes: liveReceived,
+          uploadToPcPct: livePct,
           diskBytes: folderSizeBytes(path.join(hlsRoot, ent.name)),
           // Do not flood API response with huge segment hash arrays
           segments: undefined,
@@ -1213,6 +1274,9 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
     const jobDir = jobDirForFolder(folderName);
     fs.mkdirSync(path.join(jobDir, 'source'), { recursive: true });
     const fileName = sanitizeFileName(body.fileName || `${folderName}.mp4`);
+    // Pre-create empty source file once so parallel chunk writes safely open with 'r+' (no truncation race)
+    const sourcePath = path.join(jobDir, 'source', fileName);
+    fs.closeSync(fs.openSync(sourcePath, 'w'));
 
     const job = {
       id: jobId,
@@ -1250,37 +1314,89 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
       updatedAt: new Date().toISOString(),
     };
     saveJob(jobDir, job);
+    jobDirCache.set(jobId, jobDir);
+    receivingJobsCache.set(jobId, job);
+    jobRangesMap.set(jobId, []);
+    lastChunkSaveMap.set(jobId, Date.now());
     sendJson(res, 200, { ok: true, jobId, folderName, job });
     return true;
   }
 
   const chunkMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/chunk$/);
   if (req.method === 'POST' && chunkMatch) {
-    const found = findJobDirById(chunkMatch[1]);
+    const jobId = chunkMatch[1];
+    const found = findJobDirById(jobId);
     if (!found) {
       sendJson(res, 404, { error: 'Job not found' });
+      return true;
+    }
+    if (found.job.status !== 'receiving') {
+      sendJson(res, 409, { error: `Job is not receiving uploads (status: ${found.job.status})` });
       return true;
     }
     const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
     const sourcePath = path.join(found.dir, 'source', found.job.fileName);
     fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
-    const fd = fs.openSync(sourcePath, fs.existsSync(sourcePath) ? 'r+' : 'w+');
+    // Ensure file exists before opening 'r+' (handles jobs created before pre-create patch or after cleanup)
+    if (!fs.existsSync(sourcePath)) {
+      fs.closeSync(fs.openSync(sourcePath, 'w'));
+    }
+    const fh = await fs.promises.open(sourcePath, 'r+');
     let written = 0;
+    let pendingParts = [];
+    let pendingBytes = 0;
+    const flushPending = async () => {
+      if (pendingBytes <= 0) return;
+      const merged = pendingParts.length === 1 ? pendingParts[0] : Buffer.concat(pendingParts, pendingBytes);
+      pendingParts = [];
+      pendingBytes = 0;
+      await fh.write(merged, 0, merged.length, offset + written);
+      written += merged.length;
+    };
     try {
       for await (const chunk of req) {
-        fs.writeSync(fd, chunk, 0, chunk.length, offset + written);
-        written += chunk.length;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (buf.length === 0) continue;
+        pendingParts.push(buf);
+        pendingBytes += buf.length;
+        if (pendingBytes >= WRITE_COALESCE_BYTES) {
+          await flushPending();
+        }
       }
-      fs.fsyncSync(fd); // Flush chunk to disk so power cuts never lose acknowledged bytes!
+      await flushPending();
+      // No per-chunk fsync: single fsync happens once inside /finalize-upload for maximum upload speed!
     } finally {
-      fs.closeSync(fd);
+      await fh.close();
     }
-    found.job.receivedBytes = Math.max(found.job.receivedBytes || 0, offset + written);
-    found.job.uploadToPcPct = found.job.totalBytes > 0
-      ? Math.min(100, Math.round((found.job.receivedBytes / found.job.totalBytes) * 100))
+
+    // If user cancelled or deleted this job while chunk was in flight, do not recreate job.json or update caches
+    if (!jobDirCache.has(jobId) || found.job.status !== 'receiving') {
+      sendJson(res, 409, { error: 'Job was cancelled or removed during chunk upload' });
+      return true;
+    }
+
+    // Track exact unique byte ranges (safe for parallel out-of-order chunks!)
+    const prevRanges = jobRangesMap.get(jobId) || (found.job.receivedBytes > 0 ? [[0, found.job.receivedBytes]] : []);
+    const nextRanges = mergeByteRange(prevRanges, offset, offset + written);
+    jobRangesMap.set(jobId, nextRanges);
+    const exactReceived = sumByteRanges(nextRanges);
+    const pct = found.job.totalBytes > 0
+      ? Math.min(100, Math.round((exactReceived / found.job.totalBytes) * 100))
       : 0;
-    saveJob(found.dir, found.job);
-    sendJson(res, 200, { ok: true, receivedBytes: found.job.receivedBytes, uploadToPcPct: found.job.uploadToPcPct });
+
+    found.job.receivedBytes = exactReceived;
+    found.job.uploadToPcPct = pct;
+    receivingJobsCache.set(jobId, found.job);
+
+    // Throttle atomic job.json writes to at most once every 2.5s per job (eliminates 95%+ blocking disk flushes)
+    const now = Date.now();
+    const lastSaved = lastChunkSaveMap.get(jobId) || 0;
+    if (now - lastSaved >= CHUNK_JOB_SAVE_INTERVAL_MS || (found.job.totalBytes > 0 && exactReceived >= found.job.totalBytes)) {
+      lastChunkSaveMap.set(jobId, now);
+      saveJob(found.dir, found.job);
+    }
+
+    sendJson(res, 200, { ok: true, receivedBytes: exactReceived, uploadToPcPct: pct, chunkBytes: written });
     return true;
   }
 
@@ -1305,22 +1421,59 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
 
   const finalizeMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)\/finalize-upload$/);
   if (req.method === 'POST' && finalizeMatch) {
-    const found = findJobDirById(finalizeMatch[1]);
+    const jobId = finalizeMatch[1];
+    const found = findJobDirById(jobId);
     if (!found) {
       sendJson(res, 404, { error: 'Job not found' });
       return true;
     }
     const sourcePath = path.join(found.dir, 'source', found.job.fileName);
-    const actualSize = fs.existsSync(sourcePath) ? fs.statSync(sourcePath).size : 0;
+    if (!fs.existsSync(sourcePath)) {
+      sendJson(res, 400, { error: 'Uploaded source file is missing on disk' });
+      return true;
+    }
+    // Single power-cut-safe fsync after all parallel chunks finish
+    const fh = await fs.promises.open(sourcePath, 'r+');
+    try {
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    const actualSize = fs.statSync(sourcePath).size;
     if (actualSize <= 0) {
       sendJson(res, 400, { error: 'Uploaded source file is empty' });
       return true;
+    }
+    const expectedTotal = Number(found.job.totalBytes || 0);
+    if (expectedTotal > 0 && actualSize !== expectedTotal) {
+      sendJson(res, 400, {
+        error: 'INCOMPLETE_UPLOAD',
+        message: `Expected ${expectedTotal} bytes but disk file is ${actualSize} bytes. Retry upload before HLS conversion.`,
+        actualSize,
+        expectedTotal,
+      });
+      return true;
+    }
+    const trackedRanges = jobRangesMap.get(jobId);
+    if (trackedRanges && trackedRanges.length > 0) {
+      const covered = sumByteRanges(trackedRanges);
+      const contiguous = trackedRanges.length === 1 && trackedRanges[0][0] === 0 && trackedRanges[0][1] === actualSize;
+      if (!contiguous || covered !== actualSize) {
+        sendJson(res, 400, {
+          error: 'INCOMPLETE_CHUNKS',
+          message: `Missing chunk range detected (${covered} / ${actualSize} bytes received). Please re-send missing chunks.`,
+          receivedBytes: covered,
+          expectedTotal: actualSize,
+        });
+        return true;
+      }
     }
     found.job.receivedBytes = actualSize;
     found.job.totalBytes = actualSize;
     found.job.uploadToPcPct = 100;
     found.job.status = 'queued_hls';
     found.job.lastError = '';
+    clearUploadCaches(jobId);
     saveJob(found.dir, found.job);
     void runPipelineLoop();
     sendJson(res, 200, { ok: true, status: 'queued_hls', job: found.job });
@@ -1368,6 +1521,7 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
       sendJson(res, 404, { error: 'Job not found' });
       return true;
     }
+    clearUploadCaches(found.job.id);
     found.job.status = 'cancelled';
     found.job.lastError = 'Cancelled by user';
     saveJob(found.dir, found.job);
@@ -1381,6 +1535,7 @@ export async function handleHlsRoute(req, res, url, { sendJson, readJsonBody, ge
   const delMatch = url.pathname.match(/^\/hls\/jobs\/([a-zA-Z0-9_-]+)$/);
   if (req.method === 'DELETE' && delMatch) {
     const found = findJobDirById(delMatch[1]);
+    clearUploadCaches(delMatch[1]);
     if (found) {
       if (activeJobId === found.job.id && activeChild) {
         found.job.status = 'cancelled';
